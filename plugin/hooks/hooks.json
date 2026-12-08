@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/server/run.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/primer-hook.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/server/run.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/primer-session-end.mjs\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

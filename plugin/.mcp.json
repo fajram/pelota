@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "primer": {
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/run.sh", "${CLAUDE_PLUGIN_ROOT}/server/primer-mcp.mjs"]
+    }
+  }
+}

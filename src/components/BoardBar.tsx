@@ -1,0 +1,103 @@
+import { useEffect, useRef, useState } from 'react'
+import { useStore } from '../store'
+import { deleteBoard, newBoard, renameBoard, switchBoard } from '../sync'
+
+/** Top-left: the open board's name (click to rename) and a menu to switch, add or delete boards. */
+export function BoardBar() {
+  const boards = useStore((s) => s.boards)
+  const boardId = useStore((s) => s.boardId)
+  const offline = useStore((s) => s.offline)
+  const board = boards.find((b) => b.id === boardId)
+  const [renaming, setRenaming] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
+
+  // A new board starts with its name selected, ready to type over.
+  const fresh = useStore((s) => s.freshBoardId === boardId)
+  const [prevBoardId, setPrevBoardId] = useState(boardId)
+  if (prevBoardId !== boardId) {
+    setPrevBoardId(boardId)
+    setRenaming(fresh || !board?.name)
+  }
+  useEffect(() => {
+    if (renaming) inputRef.current?.select()
+  }, [renaming])
+
+  // Close the menu on outside click.
+  useEffect(() => {
+    if (!menu) return
+    const close = (e: PointerEvent) => !barRef.current?.contains(e.target as Node) && setMenu(false)
+    window.addEventListener('pointerdown', close)
+    return () => window.removeEventListener('pointerdown', close)
+  }, [menu])
+
+  if (!board) return null
+  const nameOf = (name: string, i = boards.findIndex((b) => b.id === board.id)) => name.trim() || `Canvas #${i + 1}`
+
+  return (
+    <div className="board-bar" ref={barRef}>
+      {renaming ? (
+        <input
+          ref={inputRef}
+          className="board-name"
+          value={board.name}
+          placeholder="Name this canvas"
+          aria-label="Canvas name"
+          onChange={(e) => renameBoard(e.target.value)}
+          onBlur={() => setRenaming(false)}
+          onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && e.currentTarget.blur()}
+        />
+      ) : (
+        <button className="board-name" onClick={() => setRenaming(true)} title="Rename canvas">
+          {nameOf(board.name)}
+        </button>
+      )}
+      <button className="board-switch" onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-label="Canvases">
+        ▾
+      </button>
+      {offline && <span className="offline">Not saving: is the Primer server running?</span>}
+      {menu && (
+        <div className="menu board-menu" role="menu">
+          {boards.map((b, i) => (
+            <button
+              key={b.id}
+              role="menuitemradio"
+              aria-checked={b.id === boardId}
+              onClick={() => {
+                switchBoard(b.id)
+                setMenu(false)
+              }}
+            >
+              <span className="check">{b.id === boardId ? '✓' : ''}</span>
+              {nameOf(b.name, i)}
+            </button>
+          ))}
+          <hr />
+          <button
+            role="menuitem"
+            onClick={() => {
+              newBoard()
+              setMenu(false)
+            }}
+          >
+            <span className="check">+</span>New canvas
+          </button>
+          {boards.length > 1 && (
+            <button
+              role="menuitem"
+              className="danger"
+              onClick={() => {
+                if (window.confirm(`Delete “${nameOf(board.name)}” and everything on it?`)) deleteBoard()
+                setMenu(false)
+              }}
+            >
+              <span className="check" />
+              Delete this board
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

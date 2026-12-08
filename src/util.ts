@@ -1,0 +1,45 @@
+export const newId = () => crypto.randomUUID()
+
+/** Local date as yyyy-MM-dd. */
+export const today = () => {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/** "Claude Code" → "CC", "Claude (API)" → "CA". */
+export const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .map((w) => w.match(/[\p{L}\p{N}]/u)?.[0] ?? '')
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase()
+
+/** A stable color per agent name (known tools get their brand-ish color). */
+export function agentColor(name: string): string {
+  const known: Record<string, string> = { 'claude code': '#d97757', claude: '#d97757', 'claude.ai': '#d97757', chatgpt: '#10a37f', codex: '#4b5563', cursor: '#6b6b6b', you: '#3b82f6' }
+  const k = name.trim().toLowerCase()
+  if (known[k]) return known[k]
+  const palette = ['#8b5cf6', '#0ea5e9', '#f59e0b', '#ec4899', '#14b8a6', '#64748b']
+  let h = 0
+  for (const c of k) h = (h * 31 + c.charCodeAt(0)) >>> 0
+  return palette[h % palette.length]!
+}
+
+/** "just now", "5m ago", "3h ago", "Dec 6". */
+export function ago(at: string): string {
+  const s = (Date.now() - new Date(at).getTime()) / 1000
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
+  return new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
+/** Last part of a path: "/Users/me/code/site" → "site". */
+export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+
+/** A saved conversation's title: when it happened. */
+export const conversationTitle = (at?: string) =>
+  at ? `Conversation · ${new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'Conversation'

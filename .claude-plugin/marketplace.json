@@ -1,0 +1,11 @@
+{
+  "name": "primer",
+  "owner": { "name": "Primer" },
+  "plugins": [
+    {
+      "name": "primer",
+      "source": "./plugin",
+      "description": "Load your Primer boards (AGENTS.md, post-its, sources) into Claude Code, and let Claude keep them current."
+    }
+  ]
+}

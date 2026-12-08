@@ -1,0 +1,509 @@
+#!/usr/bin/env node
+// End-to-end smoke test: the canvas, the local API, the MCP server (as an agent sees it), and the
+// Claude Code hook, all against a throwaway data folder. Starts its own dev server; your
+// ~/.primer is never touched.  `npm run smoke`
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { spawn, spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { chromium } from 'playwright'
+
+const HOME = mkdtempSync(join(tmpdir(), 'primer-smoke-'))
+const FILE = join(HOME, 'primer.json')
+const PORT = 5199
+const URL = `http://localhost:${PORT}`
+const REPO = '/Users/someone/code/primer-site'
+
+// ---------- Fixture: two boxes on one board ----------
+writeFileSync(
+  FILE,
+  JSON.stringify({
+    version: 1,
+    boards: [
+      {
+        id: 'b1',
+        name: 'Side projects',
+        nodes: [
+          { id: 'site', type: 'primer', position: { x: 0, y: 0 }, width: 480, height: 280, data: { title: 'Website relaunch', agentsMd: '# AGENTS.md\n\n## Goal\nShip the new site.\n', folders: [] } },
+          { id: 'app', type: 'primer', position: { x: 620, y: 0 }, width: 420, height: 260, data: { title: 'Mobile app', agentsMd: '# AGENTS.md\n', folders: [], log: [{ id: 'h0', at: '2026-12-01T10:00:00Z', by: 'ChatGPT', text: 'Chose Expo for the app.' }] } },
+          { id: 'i1', type: 'idea', parentId: 'site', position: { x: 24, y: 64 }, data: { text: 'Keep the old URLs working' } },
+        ],
+      },
+    ],
+  }),
+)
+const disk = () => JSON.parse(readFileSync(FILE, 'utf8'))
+const diskNodes = (board = 'b1') => disk().boards.find((b) => b.id === board).nodes
+const diskBox = (id) => disk().boards.flatMap((b) => b.nodes).find((n) => n.id === id)
+
+let failed = 0
+const check = (c, m) => {
+  if (!c) failed++
+  console.log((c ? 'PASS ' : 'FAIL ') + m)
+}
+const until = async (fn, ms = 4000) => {
+  const end = Date.now() + ms
+  for (;;) {
+    try {
+      if (await fn()) return true
+    } catch {
+      // not yet
+    }
+    if (Date.now() > end) return false
+    await new Promise((r) => setTimeout(r, 100))
+  }
+}
+
+// ---------- A fake home and a fake `claude` CLI, so Connect never touches your real apps ----------
+const FAKE_HOME = join(HOME, 'home')
+const BIN = join(HOME, 'bin')
+const CLAUDE_LOG = join(HOME, 'claude-calls.txt')
+mkdirSync(join(FAKE_HOME, '.codex'), { recursive: true })
+writeFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "other"\n')
+writeFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), '# My rules\n\nUse British spelling.\n')
+mkdirSync(BIN)
+writeFileSync(join(BIN, 'codex'), '#!/bin/sh\nexit 0\n')
+chmodSync(join(BIN, 'codex'), 0o755)
+writeFileSync(
+  join(BIN, 'claude'),
+  `#!/bin/sh\necho "$*" >> "${CLAUDE_LOG}"\nif [ "$1 $2" = "plugin list" ]; then\n  if grep -q "plugin install primer@primer" "${CLAUDE_LOG}"; then echo '[{"id":"primer@primer","enabled":true}]'; else echo '[]'; fi\nfi\n`,
+)
+chmodSync(join(BIN, 'claude'), 0o755)
+
+// ---------- Dev server and an agent (MCP client, named like Claude Code) ----------
+const env = { ...process.env, PRIMER_HOME: HOME }
+const LAUNCH_LOG = join(HOME, 'launches.txt')
+const PICKED = join(HOME, 'code', 'mobile-app')
+mkdirSync(PICKED, { recursive: true })
+const viteEnv = { ...env, HOME: FAKE_HOME, PATH: `${BIN}:${process.env.PATH}`, PRIMER_LAUNCH_LOG: LAUNCH_LOG, PRIMER_PICK_FOLDER: PICKED }
+const vite = spawn('node_modules/.bin/vite', ['--port', String(PORT), '--strictPort', '--bypass-lock'], { env: viteEnv, stdio: 'pipe' })
+let viteOut = ''
+vite.stdout.on('data', (d) => (viteOut += d))
+vite.stderr.on('data', (d) => (viteOut += d))
+if (!(await until(() => viteOut.includes('ready'), 20000))) throw new Error(`Vite didn't start:\n${viteOut}`)
+
+const agent = new Client({ name: 'claude-code', version: 'test' })
+await agent.connect(new StdioClientTransport({ command: 'node', args: ['server/mcp.ts'], env }))
+const call = async (name, args = {}) => {
+  const r = await agent.callTool({ name, arguments: args })
+  return { text: r.content[0].text, error: !!r.isError }
+}
+
+const b = await chromium.launch()
+const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] })
+const page = await ctx.newPage()
+const errors = []
+page.on('pageerror', (e) => errors.push(e.message))
+page.on('console', (m) => m.type() === 'error' && !m.text().includes('Failed to load resource') && errors.push(m.text()))
+const box = (title) => page.locator('.primer', { hasText: title }).first()
+
+try {
+  await page.goto(URL)
+  await page.waitForSelector('.react-flow__node')
+  check((await page.locator('.primer').count()) === 2, 'the canvas loads boxes from the data file')
+  const migrated = diskNodes().find((n) => n.id === 'h0')
+  check(migrated?.type === 'idea' && migrated.parentId === 'app' && migrated.data.by === 'ChatGPT' && !('log' in diskBox('app').data), 'an old handoff log becomes signed post-its')
+  const agentsFile = (boxId) => diskNodes().find((n) => n.type === 'file' && n.parentId === boxId && n.data.name === 'AGENTS.md')
+  check(!!agentsFile('site') && !!agentsFile('app') && !('agentsMd' in diskBox('site').data), 'every box has an AGENTS.md file (old ones moved into it)')
+  check((await page.locator('.file-card.is-agents-md').count()) === 2, 'and it shows as a file card in the box')
+  const sq = await page.locator('.idea', { hasText: 'Keep the old URLs' }).boundingBox()
+  check(Math.round(sq.width) === Math.round(sq.height), 'post-its are square')
+
+  // 1. The person adds an idea → saved to disk
+  const sb = await box('Website relaunch').boundingBox()
+  await page.mouse.dblclick(sb.x + 300, sb.y + sb.height - 40)
+  await page.waitForSelector('.idea textarea:focus')
+  await page.keyboard.type('Launch checklist before Friday')
+  await page.keyboard.press('Enter')
+  check(
+    await until(() => diskNodes().some((n) => n.data.text === 'Launch checklist before Friday' && n.parentId === 'site')),
+    "the person's idea is saved to disk, inside its box",
+  )
+
+  // 2. The agent sees it
+  const tools = (await agent.listTools()).tools.map((t) => t.name)
+  check(['list_boards', 'get_board', 'add_note', 'update_note', 'remove_note', 'link_folder', 'search'].every((t) => tools.includes(t)) && !tools.includes('save_handoff'), 'the MCP server offers post-it tools (no handoffs)')
+  check(!tools.some((t) => t.includes('box')), "agents' tools say board, not box (list_boards, get_board, create_board)")
+  const got = await call('get_board', { board: 'website' })
+  check(got.text.includes('Ship the new site') && got.text.includes('Launch checklist before Friday'), 'an agent reads the box: AGENTS.md and the new idea')
+
+  // 3. The agent writes → the canvas updates without a reload, signed
+  const added = await call('add_note', { board: 'Website relaunch', text: 'Next: set up analytics' })
+  const noteId = added.text.match(/id ([\w-]+)/)[1]
+  const agentNote = page.locator('.idea', { hasText: 'Next: set up analytics' })
+  check(await until(() => agentNote.count().then((c) => c === 1)), "an agent's post-it appears on the canvas")
+  check((await agentNote.locator('.idea-by').textContent()) === 'Claude Code', "and it's signed by the agent")
+  check((await call('get_board', { board: 'site' })).text.includes(`id ${noteId}, by Claude Code`), 'get_board gives agents post-it ids and authors')
+  await call('update_note', { id: noteId, text: 'Analytics done; next: status page' })
+  check(await until(() => page.locator('.idea', { hasText: 'Analytics done' }).count().then((c) => c === 1)), 'an agent updates a post-it in place')
+  await call('add_note', { board: 'site', text: 'Add a status page' })
+
+  // 4. Both write at once: nothing is lost
+  const before = diskNodes().length
+  const ib = await box('Mobile app').boundingBox()
+  await page.mouse.dblclick(ib.x + ib.width - 50, ib.y + ib.height - 30)
+  await page.waitForSelector('.idea textarea:focus')
+  await page.keyboard.type('Offline mode')
+  await call('add_note', { board: 'Mobile app', text: 'Push notifications' })
+  await page.keyboard.press('Enter')
+  check(
+    await until(() => {
+      const t = diskNodes().map((n) => n.data.text)
+      return t.includes('Offline mode') && t.includes('Push notifications') && diskNodes().length === before + 2
+    }),
+    'edits from the person and an agent at the same time both survive',
+  )
+  check(await until(() => page.locator('.idea', { hasText: 'Push notifications' }).count().then((c) => c === 1)), 'and both show on the canvas')
+
+  // 6. Folders: link from the agent, load via the hook, unlink in the app
+  await call('link_folder', { board: 'site', folder: REPO })
+  check(await until(() => box('Website relaunch').locator('.folder-badge').textContent().then((t) => t === 'primer-site')), 'a folder linked by an agent shows on the box')
+  const hook = spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: `${REPO}/src/pages` }), encoding: 'utf8' })
+  const ctxText = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext
+  check(ctxText.includes('Website relaunch') && ctxText.includes('Ship the new site') && ctxText.includes('Analytics done') && ctxText.includes('add_note'), 'the Claude Code hook loads the linked box in a subfolder')
+  const other = spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: '/somewhere/else' }), encoding: 'utf8' })
+  check(JSON.parse(other.stdout).hookSpecificOutput.additionalContext.includes('/primer:link'), 'in an unlinked folder it suggests /primer:link')
+  const direct = spawnSync('node', ['server/hook.ts'], { env: { ...env, PRIMER_BOX: 'app' }, input: JSON.stringify({ cwd: '/somewhere/else' }), encoding: 'utf8' })
+  check(JSON.parse(direct.stdout).hookSpecificOutput.additionalContext.includes('"Mobile app"'), 'PRIMER_BOX loads a box in any folder, no link needed')
+  const scoped = new Client({ name: 'codex-mcp-client', version: 'test' })
+  await scoped.connect(new StdioClientTransport({ command: 'node', args: ['server/mcp.ts'], env: { ...env, PRIMER_BOX: 'app' } }))
+  const own = await scoped.callTool({ name: 'get_board', arguments: {} })
+  await scoped.close()
+  check(own.content[0].text.includes('# Mobile app'), "get_board with no arguments returns the session's box")
+  await box('Website relaunch').locator('.folder-badge').click()
+  await page.locator('.folder-menu button', { hasText: 'Unlink' }).click()
+  check(await until(() => diskBox('site').data.folders.length === 0), 'unlinking a folder in the app saves it')
+
+  // 7. The person edits AGENTS.md and an agent's post-it
+  const card = (id) => page.locator(`.react-flow__node[data-id="${id}"]`)
+  await card(agentsFile('site').id).dblclick()
+  await page.waitForFunction(() => document.querySelector('.doc-editor')?.value.includes('Ship the new site'))
+  await page.locator('.doc-editor').fill('# AGENTS.md\n\n## Goal\nShip the new site by Friday.\n')
+  await page.keyboard.press('Escape')
+  check(await until(() => readFileSync(join(HOME, 'files', agentsFile('site').id, 'AGENTS.md'), 'utf8').includes('by Friday')), 'AGENTS.md is a real file on disk')
+  check(await until(async () => (await call('get_board', { board: 'site' })).text.includes('by Friday')), "an agent sees the person's AGENTS.md edit")
+  await page.locator('.idea', { hasText: 'Analytics done' }).dblclick()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' (checked)')
+  await page.keyboard.press('Enter')
+  check(await until(() => diskNodes().some((n) => n.data.text?.endsWith('(checked)') && !n.data.by)), "editing an agent's post-it makes it yours")
+
+  // 8. Errors are helpful
+  const bad = await call('get_board', { board: 'nope' })
+  check(bad.error && bad.text.includes('Website relaunch'), 'an unknown box lists the real ones')
+  const secret = await call('add_source', { board: 'site', url: 'https://x.dev/mcp', kind: 'mcp', name: 'X', token: 'sk-live-123' })
+  check(secret.error, 'a raw token is refused (only $NAME references)')
+
+  // 9. Delete and undo
+  await page.locator('.idea', { hasText: 'Add a status page' }).click()
+  await page.keyboard.press('Backspace')
+  check(await until(() => !diskNodes().some((n) => n.data.text === 'Add a status page')), 'deleting a card saves')
+  await page.locator('.toast button', { hasText: 'Undo' }).click()
+  check(await until(() => diskNodes().some((n) => n.data.text === 'Add a status page')), 'undo brings it back on disk')
+
+  // 10. Boards
+  await page.locator('.board-switch').click()
+  await page.locator('.board-menu button', { hasText: 'New canvas' }).click()
+  await page.waitForSelector('input.board-name:focus')
+  check((await page.locator('input.board-name').inputValue()) === 'Canvas #2', 'a new canvas is numbered (Canvas #2), ready to rename')
+  await page.keyboard.type('Client work')
+  await page.keyboard.press('Enter')
+  check(await until(() => disk().boards.some((x) => x.name === 'Client work' && x.nodes.length === 0)), 'a new board is created and named on disk')
+  const created = await call('create_board', { title: 'Brand refresh', canvas: 'Client work' })
+  check(!created.error && (await until(() => page.locator('.primer', { hasText: 'Brand refresh' }).count().then((c) => c === 1))), 'an agent can create a box on the open board')
+  await call('add_note', { board: 'Brand refresh', text: 'Collected the logo files', agent: 'ChatGPT' })
+  check(await until(() => page.locator('.idea .idea-by', { hasText: 'ChatGPT' }).count().then((c) => c === 1)), 'agents can sign as another tool')
+  await call('remove_note', { id: (await call('search', { query: 'logo files' })).text.match(/post-it ([\w-]+)/)[1] })
+  check(await until(() => page.locator('.idea', { hasText: 'Collected the logo' }).count().then((c) => c === 0)), 'an agent removes a post-it that is done')
+
+  await page.locator('.board-switch').click()
+  await page.locator('.board-menu button', { hasText: 'Side projects' }).click()
+  await page.waitForSelector('.primer', { hasText: 'Website relaunch' })
+
+  // 12. Connect: Claude Code and Codex, one click each
+  await page.locator('.dock-connect').click()
+  await page.waitForSelector('.agent-row button.primary')
+  const row = (name) => page.locator('.agent-row', { hasText: name })
+  check((await page.locator('.agent-row').count()) === 2, 'Connect offers exactly Claude Code and Codex')
+  await row('Claude Code').locator('button.primary').click()
+  check(await until(() => row('Claude Code').locator('.connected').count().then((c) => c === 1)), 'one click connects Claude Code')
+  const calls = readFileSync(CLAUDE_LOG, 'utf8')
+  check(calls.includes('plugin marketplace add') && calls.includes('plugin install primer@primer'), 'by adding and installing the plugin')
+  await row('Codex').locator('button.primary').click()
+  check(await until(() => row('Codex').locator('.connected').count().then((c) => c === 1)), 'one click connects Codex')
+  const toml = readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8')
+  const guide = readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8')
+  check(toml.includes('[mcp_servers.primer]') && toml.includes('run.sh') && toml.includes('[mcp_servers.other]') && toml.includes('model = "gpt-5"'), "Codex gets Primer's MCP server, keeping its other settings")
+  check(guide.includes('Use British spelling.') && guide.includes('call `get_board`') && guide.includes('add_note'), "Codex's AGENTS.md tells it to load the box and keep it current, keeping the person's rules")
+  await row('Codex').locator('button', { hasText: 'Disconnect' }).click()
+  check(await until(() => row('Codex').locator('button.primary').count().then((c) => c === 1)), 'Disconnect works')
+  const toml2 = readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8')
+  const guide2 = readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8')
+  check(!toml2.includes('primer') && toml2.includes('[mcp_servers.other]') && !guide2.includes('primer') && guide2.includes('British'), 'and removes only what Primer added')
+  await row('Codex').locator('button.primary').click()
+  await until(() => row('Codex').locator('.connected').count().then((c) => c === 1))
+  await page.keyboard.press('Escape')
+
+  // 13. Drag an agent onto a box to open it there
+  const dockNames = await page.locator('.dock-name').allTextContents()
+  check(dockNames.join(',') === 'Claude Code,Codex,Connect', 'the dock has Claude Code and Codex')
+  const dragTo = async (agent, title) => {
+    const a = await page.locator('.dock-agent', { hasText: agent }).first().boundingBox()
+    const t = await box(title).boundingBox()
+    await page.mouse.move(a.x + a.width / 2, a.y + 20)
+    await page.mouse.down()
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 12 })
+    const highlighted = await box(title).evaluate((el) => el.classList.contains('is-drop-target'))
+    await page.mouse.up()
+    return highlighted
+  }
+  check(await dragTo('Claude Code', 'Mobile app'), 'the box lights up while an agent is dragged over it')
+  const WS = join(FAKE_HOME, 'Primer', 'Mobile app')
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`terminal ${WS} :: PRIMER_BOX='app' claude`)), 'dropping Claude Code on a box without a folder opens Claude in a new workspace for it, with the box')
+  check(existsSync(WS), 'the workspace folder is created, no picker')
+  check(await until(() => box('Mobile app').locator('.folder-badge').textContent().then((t) => t === 'Mobile app')), 'and links that folder to the box')
+  await dragTo('Codex', 'Mobile app')
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`PRIMER_BOX='app' codex 'Load my Primer box`)), 'dropping Codex opens it in the same folder, told to load the box')
+  rmSync(WS, { recursive: true, force: true })
+  await dragTo('Claude Code', 'Mobile app')
+  check(await until(() => existsSync(WS) && readFileSync(LAUNCH_LOG, 'utf8').split(`terminal ${WS} :: PRIMER_BOX='app' claude`).length > 2), "if the box's workspace folder was deleted, it's made again")
+  await box('Mobile app').locator('.folder-badge').click()
+  await page.locator('.folder-menu button', { hasText: 'Show in Finder' }).click()
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`reveal ${WS}`)), 'Show in Finder opens the folder')
+  await box('Mobile app').locator('.folder-badge').click()
+  await page.locator('.folder-menu button', { hasText: 'Choose another folder' }).click()
+  check(await until(() => box('Mobile app').locator('.folder-badge').textContent().then((t) => t === 'mobile-app')), 'Choose another folder switches the box to your repo')
+  check(diskBox('app').data.folders.length === 1 && diskBox('app').data.folders[0] === PICKED, 'and replaces the workspace link')
+  await page.locator('.react-flow__pane').click({ position: { x: 1300, y: 700 } })
+  await page.locator('.dock-agent', { hasText: 'Claude Code' }).click()
+  check((await page.locator('.toast').textContent()).includes('Drag Claude Code onto a board'), 'clicking an agent with no box selected explains the drag')
+  check((await box('Website relaunch').locator('.box-agents .avatar').count()) >= 1, 'a box shows which agents have worked in it')
+
+  // 16. Files, images and sketches: the box is a desktop
+  const siteBox = await box('Website relaunch').boundingBox()
+  const over = { x: siteBox.x + siteBox.width - 200, y: siteBox.y + siteBox.height - 80 }
+  // Drop a text file on the box
+  const dt = await page.evaluateHandle(() => {
+    const d = new DataTransfer()
+    d.items.add(new File(['# Copy deck\n\nHeadline: Faster checkout, fewer steps.'], 'Copy deck.md', { type: 'text/markdown' }))
+    return d
+  })
+  await page.dispatchEvent('.board', 'drop', { dataTransfer: dt, clientX: over.x, clientY: over.y })
+  check(await until(() => diskNodes().some((n) => n.type === 'file' && n.data.name === 'Copy deck.md' && n.parentId === 'site')), 'a dropped text file lands in the box')
+  check(await until(() => page.locator('.file-card', { hasText: 'Copy deck.md' }).count().then((c) => c === 1)), 'and shows on the canvas')
+  // Paste an image
+  await page.mouse.move(siteBox.x + siteBox.width - 60, siteBox.y + siteBox.height - 60)
+  await page.evaluate(async () => {
+    const c = document.createElement('canvas')
+    c.width = 400
+    c.height = 200
+    const g = c.getContext('2d')
+    g.fillStyle = '#5b5bd6'
+    g.fillRect(0, 0, 400, 200)
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+    const d = new DataTransfer()
+    d.items.add(new File([blob], 'image.png', { type: 'image/png' }))
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true }))
+  })
+  check(await until(() => diskNodes().some((n) => n.type === 'file' && n.data.kind === 'image' && n.parentId === 'site')), 'a pasted image is saved into the box')
+  const imgNode = diskNodes().find((n) => n.type === 'file' && n.data.kind === 'image')
+  check(imgNode.width === 320 && imgNode.height === 160, 'at a sensible size, keeping its shape')
+  check(await until(() => page.locator('.file-card.kind-image img').evaluate((i) => i.complete && i.naturalWidth === 400).catch(() => false)), 'and the image shows on the canvas')
+  const withFiles = (await call('get_board', { board: 'site' })).text
+  check(withFiles.includes('Headline: Faster checkout') && withFiles.includes('## Images') && withFiles.includes(`files/${imgNode.id}/Pasted image`), 'agents get the text file inline and the image path')
+  const seen = await agent.callTool({ name: 'read_file', arguments: { id: imgNode.id } })
+  check(seen.content[0].type === 'image' && seen.content[0].mimeType === 'image/png', 'read_file shows an agent the image itself')
+  // The last thing clicked stays on top; boxes are solid
+  // Deselect by clicking empty canvas, wherever there is some
+  const clickEmpty = async () => {
+    const pt = await page.evaluate(() => {
+      for (let y = 120; y < innerHeight - 120; y += 20)
+        for (let x = 20; x < innerWidth - 20; x += 20) if (document.elementFromPoint(x, y)?.classList.contains('react-flow__pane')) return { x, y }
+      return null
+    })
+    await page.mouse.click(pt.x, pt.y)
+  }
+  // Click wherever a partly covered card still shows
+  const clickVisible = async (loc) => {
+    const r = await loc.boundingBox()
+    const pt = await loc.evaluate((el, r) => {
+      for (let y = r.y + 6; y < r.y + r.height; y += 12)
+        for (let x = r.x + 6; x < r.x + r.width; x += 12) if (el.contains(document.elementFromPoint(x, y))) return { x, y }
+      return null
+    }, r)
+    if (!pt) throw new Error('card fully covered')
+    await page.mouse.click(pt.x, pt.y)
+  }
+  const zOf = (sel) => page.locator(sel).first().evaluate((el) => Number(getComputedStyle(el.closest('.react-flow__node')).zIndex) || 0)
+  const imgBox = await page.locator('.file-card.kind-image').boundingBox()
+  await page.mouse.move(imgBox.x + imgBox.width / 2, imgBox.y + imgBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(imgBox.x + imgBox.width / 2 + 140, imgBox.y + imgBox.height / 2 - 60, { steps: 6 })
+  await page.mouse.up()
+  await clickVisible(page.locator('.file-card', { hasText: 'Copy deck.md' }))
+  await clickEmpty()
+  check((await zOf('.file-card:has-text("Copy deck.md")')) > (await zOf('.file-card.kind-image')), 'the last card clicked stays on top, even after deselecting')
+  await clickVisible(page.locator('.file-card.kind-image'))
+  await clickEmpty()
+  check((await zOf('.file-card.kind-image')) > (await zOf('.file-card:has-text("Copy deck.md")')), 'and clicking the other brings it back up')
+  // Pressing a card in a box lifts the whole box above the other one
+  const zBox = (title) => box(title).evaluate((el) => Number(getComputedStyle(el.closest('.react-flow__node')).zIndex) || 0)
+  await clickVisible(page.locator('.idea', { hasText: 'Push notifications' }))
+  await clickVisible(page.locator('.file-card', { hasText: 'Copy deck.md' }))
+  await clickEmpty()
+  const appIdea = await zOf('.idea:has-text("Push notifications")')
+  check((await zBox('Website relaunch')) > appIdea, "clicking a card brings its whole box to the front, above the other box's cards")
+  check(await zOf('.idea:has-text("Keep the old URLs")') > (await zBox('Website relaunch')), "and the box's cards stay above it")
+  // A new card lifts its box; toolbar cards go into the selected box
+  await clickVisible(box('Mobile app').locator('.primer-title'))
+  check((await zBox('Mobile app')) > (await zBox('Website relaunch')), 'pressing a box lifts it')
+  const sb2 = await box('Website relaunch').boundingBox()
+  await page.mouse.move(sb2.x + sb2.width - 120, sb2.y + 70)
+  await page.keyboard.press('n')
+  await page.waitForSelector('.idea textarea:focus')
+  await page.keyboard.type('Check the new pricing page')
+  await page.keyboard.press('Enter')
+  await clickEmpty()
+  check((await zBox('Website relaunch')) > (await zBox('Mobile app')), 'adding a card to a box brings that box to the front')
+  // MCP: add GitHub to a box; agents opened on it start with GitHub connected
+  await clickVisible(box('Mobile app').locator('.primer-title'))
+  await page.locator('.toolbar button', { hasText: 'MCP' }).click()
+  await page.waitForSelector('.source input:focus')
+  await page.locator('.source .preset', { hasText: 'GitHub' }).click()
+  await page.locator('.source button[type="submit"]').click()
+  check(
+    await until(() => diskNodes().some((n) => n.type === 'source' && n.data.kind === 'mcp' && n.data.name === 'GitHub' && n.data.token === '$GITHUB_TOKEN' && n.parentId === 'app')),
+    "the toolbar's MCP adds a server to the selected box (GitHub in one click), not loose on the canvas",
+  )
+  check((await call('get_board', { board: 'app' })).text.includes('## MCP servers for this project'), 'agents see the MCP servers in the box')
+  await dragTo('Claude Code', 'Mobile app')
+  check(
+    await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`claude --mcp-config '{"mcpServers":{"github":{"type":"http","url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer \${GITHUB_TOKEN}"}}}}'`)),
+    "Claude Code opens with the box's GitHub connected, token read from the environment",
+  )
+  await dragTo('Codex', 'Mobile app')
+  check(
+    await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`codex -c 'mcp_servers.github.url="https://api.githubcopilot.com/mcp/"' -c 'mcp_servers.github.bearer_token_env_var="GITHUB_TOKEN"'`)),
+    'and so does Codex',
+  )
+  check(readFileSync(LAUNCH_LOG, 'utf8').includes(`[ -z "\${GITHUB_TOKEN:-}" ]`), 'with a warning if the token is missing')
+  check(await box('Website relaunch').evaluate((el) => !/rgba\(.*, 0(\.\d+)?\)$/.test(getComputedStyle(el).backgroundColor)), 'boxes are opaque')
+  // A box can't be made smaller than its content
+  await box('Website relaunch').locator('header').click({ position: { x: 300, y: 20 } })
+  const handle = page.locator('.react-flow__node-primer.selected .react-flow__resize-control.bottom.right, .react-flow__node-primer.selected .react-flow__resize-control.handle.bottom.right').first()
+  const hb = await handle.boundingBox()
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(hb.x - 500, hb.y - 400, { steps: 8 })
+  await page.mouse.up()
+  await new Promise((r) => setTimeout(r, 600))
+  const siteNow = diskBox('site')
+  const kids = diskNodes().filter((n) => n.parentId === 'site')
+  const sizeOf = (n) => (n.type === 'idea' ? { w: 160, h: 160 } : n.type === 'source' ? { w: 200, h: 58 } : { w: n.width ?? 200, h: n.height ?? 132 })
+  check(kids.every((n) => n.position.x + sizeOf(n).w <= siteNow.width && n.position.y + sizeOf(n).h <= siteNow.height), "resizing a box stops at its content: it's never smaller than what's inside")
+  // A new text file from the toolbar
+  await card(agentsFile('site').id).click()
+  await page.locator('.toolbar button', { hasText: 'Text' }).click()
+  await page.waitForSelector('.file-title')
+  await page.locator('.file-title').fill('Research.md')
+  await page.locator('.doc-editor').click()
+  await page.keyboard.type('Competitors: Shopify checkout is 3 steps.')
+  await page.keyboard.press('Escape')
+  check(
+    await until(() => diskNodes().some((n) => n.type === 'file' && n.data.name === 'Research.md' && n.parentId === 'site' && n.data.preview?.includes('3 steps'))),
+    'Text makes a new file in the selected box, named and saved as you type',
+  )
+  // The pencil
+  await page.locator('.toolbar button', { hasText: 'Pencil' }).click()
+  const bb = await box('Website relaunch').boundingBox()
+  await page.mouse.move(bb.x + 40, bb.y + bb.height - 30)
+  await page.mouse.down()
+  for (let i = 1; i <= 12; i++) await page.mouse.move(bb.x + 40 + i * 10, bb.y + bb.height - 30 - Math.sin(i / 2) * 14)
+  await page.mouse.up()
+  await page.keyboard.press('Escape')
+  check(await until(() => diskNodes().some((n) => n.type === 'drawing' && n.parentId === 'site' && n.data.paths.length === 1)), 'a pencil sketch is saved into the box it was drawn on')
+  const sketch = (await call('get_board', { board: 'site' })).text.match(/## Sketches[\s\S]*?- (\S+\.svg)/)?.[1]
+  check(!!sketch && readFileSync(sketch, 'utf8').includes('<path d="M'), 'agents get the sketch as an SVG file')
+  // AGENTS.md stays
+  await card(agentsFile('site').id).click()
+  await page.keyboard.press('Backspace')
+  await new Promise((r) => setTimeout(r, 600))
+  check(!!agentsFile('site'), "a box's AGENTS.md can't be deleted")
+  // A dialog covers the canvas, whatever's been brought to the front
+  await card(agentsFile('site').id).dblclick()
+  await page.waitForSelector('.modal')
+  const mb = await page.locator('.modal').boundingBox()
+  check(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.modal'), { x: mb.x + mb.width / 2, y: mb.y + mb.height - 40 }), 'open files sit above every card')
+  await page.keyboard.press('Escape')
+
+  // 17. Conversations are saved into the box when they end
+  const transcript = join(HOME, 'session.jsonl')
+  writeFileSync(
+    transcript,
+    [
+      { type: 'user', message: { role: 'user', content: 'Add Sign in with Apple to the login screen' } },
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'private' }, { type: 'text', text: 'Added it to app/login.tsx.' }, { type: 'tool_use', name: 'Edit', input: { file_path: 'app/login.tsx' } }] } },
+    ].map((l) => JSON.stringify(l)).join('\n'),
+  )
+  const ended = spawnSync('node', ['server/session-end.ts'], { env, input: JSON.stringify({ transcript_path: transcript, cwd: PICKED, session_id: 'sess-1' }) })
+  check(ended.status === 0, 'the session-end hook runs')
+  check(await until(() => page.locator('.file-card.kind-conversation', { hasText: 'Claude Code' }).count().then((c) => c === 1)), "a finished Claude Code conversation appears in its folder's box")
+  const talk = diskNodes().find((n) => n.data.kind === 'conversation')
+  const talkText = readFileSync(join(HOME, 'files', talk.id, talk.data.name), 'utf8')
+  check(talk.parentId === 'app' && talkText.includes('**You:** Add Sign in with Apple') && talkText.includes('Edit: app/login.tsx') && !talkText.includes('private'), 'as readable text: what was said and what was done, no hidden thinking')
+  spawnSync('node', ['server/session-end.ts'], { env, input: JSON.stringify({ transcript_path: transcript, cwd: PICKED, session_id: 'sess-1' }) })
+  check(diskNodes().filter((n) => n.data.kind === 'conversation').length === 1, 'a resumed session updates its file instead of adding another')
+  check((await call('get_board', { board: 'app' })).text.includes('## Past conversations'), 'agents see past conversations listed in the box')
+  // Codex, after Primer opened it
+  check(readFileSync(LAUNCH_LOG, 'utf8').includes('primer-codex-import.mjs'), "Primer's Codex launch saves the conversation when Codex exits")
+  const codexRun = join(HOME, 'codex-run')
+  const sessions = join(FAKE_HOME, '.codex', 'sessions', '2026', '12', '08')
+  mkdirSync(codexRun, { recursive: true })
+  mkdirSync(sessions, { recursive: true })
+  writeFileSync(
+    join(sessions, 'rollout-1.jsonl'),
+    [
+      { type: 'session_meta', payload: { cwd: realpathSync(codexRun) } },
+      { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Fix the Android build' }] } },
+      { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Fixed the Gradle version.' }] } },
+    ].map((l) => JSON.stringify(l)).join('\n'),
+  )
+  spawnSync('node', [join(process.cwd(), 'server/codex-import.ts'), 'app', String(Date.now() - 60_000)], { env: { ...env, HOME: FAKE_HOME }, cwd: codexRun })
+  check(await until(() => page.locator('.file-card.kind-conversation', { hasText: 'Codex' }).count().then((c) => c === 1)), 'a Codex conversation is saved into the box too')
+
+  // 18. Zoom to 100%
+  await page.locator('.zoom button[aria-label="Zoom out"]').click()
+  await page.locator('.zoom button[aria-label="Zoom out"]').click()
+  check(await until(() => page.locator('.zoom-pct').textContent().then((t) => t !== '100%')), 'zoom out changes the percentage')
+  await page.locator('.zoom-pct').click()
+  check(await until(() => page.locator('.zoom-pct').textContent().then((t) => t === '100%')), 'clicking the percentage zooms to 100%')
+  await page.locator('.zoom button[aria-label="Zoom in"]').click()
+  await page.locator('.react-flow__pane').click({ position: { x: 1400, y: 700 } })
+  await page.keyboard.press('Shift+Digit0')
+  check(await until(() => page.locator('.zoom-pct').textContent().then((t) => t === '100%')), 'Shift+0 zooms to 100%')
+
+  // 14. Reload keeps everything
+  await page.reload()
+  await page.waitForSelector('.react-flow__node')
+  check((await page.locator('.idea', { hasText: 'Offline mode' }).count()) === 1, 'a reload shows the same board')
+
+  // 15. The bundled plugin server works on its own
+  const bundled = new Client({ name: 'claude-code', version: 'test' })
+  // Through the launcher, with a bare PATH (as when Claude Code starts without nvm)
+  const bare = { HOME: process.env.HOME, PATH: '/usr/bin:/bin', PRIMER_HOME: HOME }
+  await bundled.connect(new StdioClientTransport({ command: 'sh', args: ['plugin/server/run.sh', 'plugin/server/primer-mcp.mjs'], env: bare }))
+  const listed = await bundled.callTool({ name: 'list_boards', arguments: {} })
+  check(listed.content[0].text.includes('Brand refresh'), 'the bundled plugin server starts without node on PATH and reads the same data')
+  await bundled.close()
+
+  check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`)
+} finally {
+  await b.close()
+  await agent.close()
+  vite.kill()
+  rmSync(HOME, { recursive: true, force: true })
+}
+console.log(failed ? `${failed} failed` : 'All passed')
+process.exit(failed ? 1 : 0)

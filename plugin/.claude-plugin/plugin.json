@@ -1,0 +1,7 @@
+{
+  "name": "primer",
+  "version": "0.1.0",
+  "description": "Keep project context (AGENTS.md, post-its, sources) in Primer and load it into every Claude Code session, so no agent starts from scratch.",
+  "license": "UNLICENSED",
+  "keywords": ["context", "memory", "post-its", "mcp"]
+}

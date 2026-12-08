@@ -1,0 +1,13 @@
+// Run after a Codex session that Primer opened: save its conversation into the box.
+//   node codex-import.ts <box id> <started-at ms>
+import { importCodex } from './conversations.ts'
+
+const [box, since] = process.argv.slice(2)
+try {
+  if (box) {
+    const n = importCodex(box, Number(since) || Date.now() - 60_000)
+    if (n) process.stdout.write(`Primer saved this conversation to the box.\n`)
+  }
+} catch (e) {
+  process.stderr.write(`Primer: couldn't save the conversation: ${e instanceof Error ? e.message : String(e)}\n`)
+}
