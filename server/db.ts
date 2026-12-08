@@ -1,18 +1,18 @@
-// Primer's storage, shared by the web app's local API and the MCP server (which may run in
+// Pelota's storage, shared by the web app's local API and the MCP server (which may run in
 // another process, e.g. inside Claude Code). Boards live in their own folders (server/folders.ts);
-// ~/.primer/primer.json is only the index of canvases and board folders, and cache.json helps
+// ~/.pelota/pelota.json is only the index of canvases and board folders, and cache.json helps
 // renamed files keep their place. Every change is read-modify-write under a lock directory.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Board, PrimerState } from '../src/model.ts'
 import { assemble, fromOldState, hasBoard, locsOf, move, moveBoard, persist, type Cache, type Index } from './folders.ts'
 import { PrimerError } from './errors.ts'
-import { primerHome } from './home.ts'
+import { pelotaHome } from './home.ts'
 import { migrateLogs } from './ops.ts'
 
-export { primerHome }
-export const dataFile = () => join(primerHome(), 'primer.json')
-const cacheFile = () => join(primerHome(), 'cache.json')
+export { pelotaHome }
+export const dataFile = () => join(pelotaHome(), 'pelota.json')
+const cacheFile = () => join(pelotaHome(), 'cache.json')
 
 const LOCK_STALE_MS = 10_000
 const LOCK_WAIT_MS = 5_000
@@ -22,7 +22,7 @@ function sleep(ms: number) {
 }
 
 function withLock<T>(fn: () => T): T {
-  mkdirSync(primerHome(), { recursive: true })
+  mkdirSync(pelotaHome(), { recursive: true })
   const lock = `${dataFile()}.lock`
   const start = Date.now()
   for (;;) {
@@ -35,7 +35,7 @@ function withLock<T>(fn: () => T): T {
       } catch {
         // lock vanished between calls; retry
       }
-      if (Date.now() - start > LOCK_WAIT_MS) throw new Error('Primer data is busy; try again.')
+      if (Date.now() - start > LOCK_WAIT_MS) throw new Error('Pelota data is busy; try again.')
       sleep(15)
     }
   }
@@ -78,15 +78,15 @@ function loadIndex(): Index {
   }
   // Old data: every board moves into its folder. The old file and files are kept as a backup.
   const old = raw as { version?: number; boards?: Board[] }
-  if (!old || !Array.isArray(old.boards)) throw new Error(`${dataFile()} isn't Primer data.`)
+  if (!old || !Array.isArray(old.boards)) throw new Error(`${dataFile()} isn't Pelota data.`)
   migrateLogs(old as PrimerState)
-  const backup = join(primerHome(), `backup-${new Date().toISOString().slice(0, 10)}`)
+  const backup = join(pelotaHome(), `backup-${new Date().toISOString().slice(0, 10)}`)
   mkdirSync(backup, { recursive: true })
-  const state = fromOldState({ boards: old.boards }, join(primerHome(), 'files'))
+  const state = fromOldState({ boards: old.boards }, join(pelotaHome(), 'files'))
   const cache: Cache = { boxes: {} }
   const index = persist({ boards: [], locs: new Map() }, state, { format: 2, version: (old.version ?? 0) + 1, canvases: [] }, cache)
-  writeFileSync(join(backup, 'primer.json'), readFileSync(dataFile()))
-  for (const dir of ['files', 'trash']) if (existsSync(join(primerHome(), dir))) move(join(primerHome(), dir), join(backup, dir))
+  writeFileSync(join(backup, 'pelota.json'), readFileSync(dataFile()))
+  for (const dir of ['files', 'trash']) if (existsSync(join(pelotaHome(), dir))) move(join(pelotaHome(), dir), join(backup, dir))
   writeJson(cacheFile(), cache)
   writeJson(dataFile(), index)
   return index
@@ -103,7 +103,7 @@ export function readState(): PrimerState {
   return assemble(readJson(dataFile()) as Index, readCache()).state
 }
 
-/** The boards as last saved or seen, in the process that watches folders (the Primer server). */
+/** The boards as last saved or seen, in the process that watches folders (the Pelota server). */
 let lastSeen = ''
 let watching = false
 
@@ -126,7 +126,7 @@ export function mutate<T>(fn: (state: PrimerState) => T): { result: T; version: 
 }
 
 /**
- * Give a board another folder. A folder that already holds a board (its primer/ folder) is shown
+ * Give a board another folder. A folder that already holds a board (its pelota/ folder) is shown
  * as it is, and the board's old folder keeps its files; otherwise the board's cards move there.
  */
 export function setFolder(boxId: string, to: string): 'shown' | 'moved' {
@@ -164,7 +164,7 @@ export function readVersion(): number {
 }
 
 /**
- * After something changed in a board's folder outside Primer (Finder, an editor, git): if the
+ * After something changed in a board's folder outside Pelota (Finder, an editor, git): if the
  * boards read differently now, save (new cards get places) and bump the version so the canvas
  * reloads. Returns whether anything changed.
  */

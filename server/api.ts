@@ -21,9 +21,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import type { Connect, Plugin } from 'vite'
 import { z } from 'zod'
-import { agentStatuses, connectAgent, disconnectAgent, refreshClaudePlugin } from './connect.ts'
+import { agentStatuses, connectAgent, disconnectAgent, agentsFromPrimer, refreshClaudePlugin } from './connect.ts'
 import { dataFile, mutate, readState, readVersion } from './db.ts'
-import { chooseFolder, dockAgents, dropFolder, launch, openFile, revealFolder, startProject } from './launch.ts'
+import { chooseFolder, dockAgents, dropFolder, launch, openFile, revealFolder } from './launch.ts'
+import { startsAtLogin, takeAutoNotice } from './login.ts'
 import { pathOf, putFile, readBytes, renameFile, writeText } from './files.ts'
 import { extOf, IMAGE_MIME } from './folders.ts'
 import { applyPatch, boardOp, findBox, PrimerError } from './ops.ts'
@@ -102,6 +103,7 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
     if (req.method === 'GET' && path === '/state') return send(res, 200, { ...readState(), file: dataFile(), root: ROOT })
     if (req.method === 'GET' && path === '/agents') return send(res, 200, { agents: await agentStatuses() })
     if (req.method === 'GET' && path === '/dock') return send(res, 200, { agents: await dockAgents() })
+    if (req.method === 'GET' && path === '/login-item') return send(res, 200, { on: startsAtLogin(), auto: takeAutoNotice() })
     if (req.method === 'GET' && path.startsWith('/file/')) {
       const got = readBytes(readState(), decodeURIComponent(path.slice(6)))
       if (!got) return send(res, 404, { error: 'Missing.' })
@@ -180,10 +182,6 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         const o = z.object({ name: z.string().min(1).max(255), entries: z.array(z.string().max(255)).max(2000), canvas: z.string().optional(), x: z.number(), y: z.number() }).parse(body)
         return send(res, 200, { dropped: await dropFolder(o) })
       }
-      if (path === '/start') {
-        const { pick, canvas } = z.object({ pick: z.boolean(), canvas: z.string().optional() }).parse(body)
-        return send(res, 200, { started: await startProject(pick, canvas) })
-      }
       if (path === '/box') {
         const op = BoxOp.parse(body)
         if (op.op === 'choose-folder') {
@@ -205,11 +203,11 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
 
 export function apiPlugin(): Plugin {
   return {
-    name: 'primer-api',
+    name: 'pelota-api',
     configureServer(server) {
       server.middlewares.use('/api', handler)
       ensureWatching()
-      void refreshClaudePlugin() // Claude Code's copy of the plugin, if Primer changed since
+      void agentsFromPrimer().then(refreshClaudePlugin) // agents set up by Primer (the old name), then Claude Code's copy of the plugin, if Pelota changed since
     },
   }
 }

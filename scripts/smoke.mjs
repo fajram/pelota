@@ -1,26 +1,26 @@
 #!/usr/bin/env node
 // End-to-end smoke test: the canvas, the local API, the MCP server (as an agent sees it), and the
 // Claude Code hook, all against a throwaway data folder. Starts its own dev server; your
-// ~/.primer is never touched.  `npm run smoke`
+// ~/.pelota is never touched.  `npm run smoke`
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 
 const HOME = realpathSync(mkdtempSync(join(tmpdir(), 'primer-smoke-')))
-const FILE = join(HOME, 'primer.json')
+const FILE = join(HOME, 'pelota.json')
 const PORT = 5199
 const URL = `http://localhost:${PORT}`
 const REPO = join(HOME, 'code', 'primer-site')
 const TRASH = join(HOME, 'Trash')
-const WORKSPACES = join(HOME, 'home', 'Primer')
+const WORKSPACES = join(HOME, 'home', 'Pelota')
 mkdirSync(REPO, { recursive: true })
 mkdirSync(TRASH, { recursive: true })
 // The smoke test reads boards the way the server does (they live in folders now).
-Object.assign(process.env, { PRIMER_HOME: HOME, PRIMER_WORKSPACES: WORKSPACES, PRIMER_TRASH: TRASH })
+Object.assign(process.env, { PELOTA_HOME: HOME, PELOTA_WORKSPACES: WORKSPACES, PELOTA_TRASH: TRASH })
 const { readState } = await import('../server/db.ts')
 
 // ---------- Fixture: two boxes on one board, in the old single-file format (migrated on first read) ----------
@@ -75,16 +75,17 @@ writeFileSync(join(BIN, 'codex'), '#!/bin/sh\nexit 0\n')
 chmodSync(join(BIN, 'codex'), 0o755)
 writeFileSync(
   join(BIN, 'claude'),
-  `#!/bin/sh\necho "$*" >> "${CLAUDE_LOG}"\nif [ "$1 $2" = "plugin list" ]; then\n  if grep -q "plugin install primer@primer" "${CLAUDE_LOG}"; then echo '[{"id":"primer@primer","enabled":true}]'; else echo '[]'; fi\nfi\n`,
+  // With claude-fail present, installing the plugin fails the way a broken marketplace does.
+  `#!/bin/sh\necho "$*" >> "${CLAUDE_LOG}"\nif [ -f "${join(HOME, 'claude-fail')}" ] && [ "$1 $2" = "plugin install" ]; then echo 'Error: Marketplace "pelota" not found' >&2; exit 1; fi\nif [ "$1 $2" = "plugin list" ]; then\n  if grep -q "plugin install pelota@pelota" "${CLAUDE_LOG}"; then echo '[{"id":"pelota@pelota","enabled":true}]'; else echo '[]'; fi\nfi\n`,
 )
 chmodSync(join(BIN, 'claude'), 0o755)
 
 // ---------- Dev server and an agent (MCP client, named like Claude Code) ----------
-const env = { ...process.env, PRIMER_HOME: HOME, PRIMER_WORKSPACES: WORKSPACES, PRIMER_TRASH: TRASH }
+const env = { ...process.env, PELOTA_HOME: HOME, PELOTA_WORKSPACES: WORKSPACES, PELOTA_TRASH: TRASH }
 const LAUNCH_LOG = join(HOME, 'launches.txt')
 const PICKED = join(HOME, 'code', 'mobile-app')
 mkdirSync(PICKED, { recursive: true })
-const viteEnv = { ...env, HOME: FAKE_HOME, PATH: `${BIN}:${process.env.PATH}`, PRIMER_LAUNCH_LOG: LAUNCH_LOG, PRIMER_PICK_FOLDER: PICKED, PRIMER_PICK_FILE: join(HOME, 'pick.txt'), PRIMER_FIND_ROOTS: `${join(HOME, 'code')}:${join(HOME, 'elsewhere')}` }
+const viteEnv = { ...env, PELOTA_LAUNCH_AGENTS: join(HOME, 'LaunchAgents'), HOME: FAKE_HOME, PATH: `${BIN}:${process.env.PATH}`, PELOTA_LAUNCH_LOG: LAUNCH_LOG, PELOTA_PICK_FOLDER: PICKED, PELOTA_PICK_FILE: join(HOME, 'pick.txt'), PELOTA_FIND_ROOTS: `${join(HOME, 'code')}:${join(HOME, 'elsewhere')}` }
 const vite = spawn('node_modules/.bin/vite', ['--port', String(PORT), '--strictPort', '--bypass-lock'], { env: viteEnv, stdio: 'pipe' })
 let viteOut = ''
 vite.stdout.on('data', (d) => (viteOut += d))
@@ -115,7 +116,7 @@ try {
   const agentsFile = (boxId) => diskNodes().find((n) => n.type === 'file' && n.parentId === boxId && n.data.guide)
   check(!!agentsFile('site') && !!agentsFile('app') && !('agentsMd' in diskBox('site').data), 'every box has an AGENTS.md file (old ones moved into it)')
   check(diskBox('site').data.folder === join(WORKSPACES, 'Website relaunch') && readFileSync(join(WORKSPACES, 'Website relaunch', 'AGENTS.md'), 'utf8').includes('Ship the new site'), 'old data moves into folders: each board gets one, with its AGENTS.md')
-  check(readdirSync(join(WORKSPACES, 'Website relaunch', 'primer', 'notes')).includes('keep-the-old-urls-working.md'), 'and every post-it is a file in primer/notes')
+  check(readdirSync(join(WORKSPACES, 'Website relaunch', 'pelota', 'notes')).includes('keep-the-old-urls-working.md'), 'and every post-it is a file in pelota/notes')
   check(readdirSync(HOME).some((f) => f.startsWith('backup-')), 'the old data file is kept as a backup')
   check((await page.locator('.file-card.is-agents-md').count()) === 2, 'and it shows as a file card in the box')
   const sq = await page.locator('.idea', { hasText: 'Keep the old URLs' }).boundingBox()
@@ -144,7 +145,8 @@ try {
   const noteId = added.text.match(/id ([\w-]+)/)[1]
   const agentNote = page.locator('.idea', { hasText: 'Next: set up analytics' })
   check(await until(() => agentNote.count().then((c) => c === 1)), "an agent's post-it appears on the canvas")
-  check((await agentNote.locator('.idea-by').textContent()) === 'Claude Code', "and it's signed by the agent")
+  check((await agentNote.locator('.idea-by').textContent()) === 'Claude' && diskNodes().find((n) => n.id === noteId)?.data.by === 'Claude Code', 'and it\'s signed by the agent, shown short ("Claude") to save room')
+  check(await agentNote.evaluate((e) => Math.abs(e.querySelector('footer .avatar').getBoundingClientRect().left - e.querySelector('p').getBoundingClientRect().left) < 1), 'its dot lines up with the text above it')
   check((await call('get_board', { board: 'site' })).text.includes(`id ${noteId}, by Claude Code`), 'get_board gives agents post-it ids and authors')
   await call('update_note', { id: noteId, text: 'Analytics done; next: status page' })
   check(await until(() => page.locator('.idea', { hasText: 'Analytics done' }).count().then((c) => c === 1)), 'an agent updates a post-it in place')
@@ -170,31 +172,31 @@ try {
   // 6. Folders: an agent moves a board into a repo, the hook loads it there
   await call('link_folder', { board: 'site', folder: REPO })
   check(await until(() => box('Website relaunch').locator('.folder-badge').textContent().then((t) => t === 'primer-site')), 'a folder set by an agent shows on the box')
-  check(existsSync(join(REPO, 'primer', 'notes', 'next-set-up-analytics.md')) && existsSync(join(REPO, 'AGENTS.md')) && !existsSync(join(WORKSPACES, 'Website relaunch', 'primer')), "the board's files move into the repo (primer/ and AGENTS.md)")
+  check(existsSync(join(REPO, 'pelota', 'notes', 'next-set-up-analytics.md')) && existsSync(join(REPO, 'AGENTS.md')) && !existsSync(join(WORKSPACES, 'Website relaunch', 'pelota')), "the board's files move into the repo (pelota/ and AGENTS.md)")
   const hook = spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: `${REPO}/src/pages` }), encoding: 'utf8' })
   const ctxText = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext
   check(ctxText.includes('Website relaunch') && ctxText.includes('Ship the new site') && ctxText.includes('Analytics done') && ctxText.includes('add_note'), 'the Claude Code hook loads the linked box in a subfolder')
   const other = spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: '/somewhere/else' }), encoding: 'utf8' })
-  check(JSON.parse(other.stdout).hookSpecificOutput.additionalContext.includes('/primer:link'), 'in an unlinked folder it suggests /primer:link')
-  const direct = spawnSync('node', ['server/hook.ts'], { env: { ...env, PRIMER_BOX: 'app' }, input: JSON.stringify({ cwd: '/somewhere/else' }), encoding: 'utf8' })
-  check(JSON.parse(direct.stdout).hookSpecificOutput.additionalContext.includes('"Mobile app"'), 'PRIMER_BOX loads a box in any folder, no link needed')
+  check(JSON.parse(other.stdout).hookSpecificOutput.additionalContext.includes('link_folder'), 'in an unlinked folder it offers to link a board')
+  const direct = spawnSync('node', ['server/hook.ts'], { env: { ...env, PELOTA_BOX: 'app' }, input: JSON.stringify({ cwd: '/somewhere/else' }), encoding: 'utf8' })
+  check(JSON.parse(direct.stdout).hookSpecificOutput.additionalContext.includes('"Mobile app"'), 'PELOTA_BOX loads a box in any folder, no link needed')
   const scoped = new Client({ name: 'codex-mcp-client', version: 'test' })
-  await scoped.connect(new StdioClientTransport({ command: 'node', args: ['server/mcp.ts'], env: { ...env, PRIMER_BOX: 'app' } }))
+  await scoped.connect(new StdioClientTransport({ command: 'node', args: ['server/mcp.ts'], env: { ...env, PELOTA_BOX: 'app' } }))
   const own = await scoped.callTool({ name: 'get_board', arguments: {} })
   await scoped.close()
   check(own.content[0].text.includes('# Mobile app'), "get_board with no arguments returns the session's box")
 
-  // 6b. The folder is the board: changes made outside Primer show on the canvas
-  writeFileSync(join(REPO, 'primer', 'notes', 'from-finder.md'), 'Written in an editor\n')
+  // 6b. The folder is the board: changes made outside Pelota show on the canvas
+  writeFileSync(join(REPO, 'pelota', 'notes', 'from-finder.md'), 'Written in an editor\n')
   check(await until(() => page.locator('.idea', { hasText: 'Written in an editor' }).count().then((c) => c === 1)), 'a post-it file added in the folder appears on the canvas')
   const finderNote = () => diskNodes().find((n) => n.data.text === 'Written in an editor')
   const placed = finderNote().position
-  renameSync(join(REPO, 'primer', 'notes', 'from-finder.md'), join(REPO, 'primer', 'notes', 'renamed-in-finder.md'))
+  renameSync(join(REPO, 'pelota', 'notes', 'from-finder.md'), join(REPO, 'pelota', 'notes', 'renamed-in-finder.md'))
   await new Promise((r) => setTimeout(r, 600))
   check(await until(() => finderNote()?.position.x === placed.x && finderNote()?.position.y === placed.y), 'renaming the file in Finder keeps its card in place')
-  writeFileSync(join(REPO, 'primer', 'notes', 'renamed-in-finder.md'), 'Edited in an editor\n')
+  writeFileSync(join(REPO, 'pelota', 'notes', 'renamed-in-finder.md'), 'Edited in an editor\n')
   check(await until(() => page.locator('.idea', { hasText: 'Edited in an editor' }).count().then((c) => c === 1)), 'editing the file updates the card')
-  rmSync(join(REPO, 'primer', 'notes', 'renamed-in-finder.md'))
+  rmSync(join(REPO, 'pelota', 'notes', 'renamed-in-finder.md'))
   check(await until(() => page.locator('.idea', { hasText: 'Edited in an editor' }).count().then((c) => c === 0)), 'deleting the file removes the card')
 
   // 7. The person edits AGENTS.md and an agent's post-it
@@ -226,15 +228,16 @@ try {
 
   // 10. Boards
   await page.locator('.board-switch').click()
-  await page.locator('.board-menu button[aria-label="New canvas"]').click()
+  await page.locator('.board-menu .board-new').click()
   await page.waitForSelector('input.board-name:focus')
   check((await page.locator('input.board-name').inputValue()) === 'Canvas #2', 'a new canvas is numbered (Canvas #2), ready to rename')
+  check((await page.locator('.board-empty').textContent()) === 'Drop a project folder here, or double-click to add a board' && (await page.locator('[role="dialog"]').count()) === 0, 'an empty canvas says how to start in one line, with no welcome screen or tips')
   await page.keyboard.type('Client work')
   await page.keyboard.press('Enter')
   check(await until(() => disk().boards.some((x) => x.name === 'Client work' && x.nodes.length === 0)), 'a new board is created and named on disk')
   const created = await call('create_board', { title: 'Brand refresh', canvas: 'Client work' })
   check(!created.error && (await until(() => page.locator('.primer', { hasText: 'Brand refresh' }).count().then((c) => c === 1))), 'an agent can create a box on the open board')
-  check(existsSync(join(WORKSPACES, 'Brand refresh', 'primer', '.board.json')) && readFileSync(join(WORKSPACES, 'Brand refresh', 'primer', '.gitignore'), 'utf8').includes('conversations/'), 'a board made without a folder gets ~/Primer/<title>, with conversations kept out of git')
+  check(existsSync(join(WORKSPACES, 'Brand refresh', 'pelota', '.board.json')) && readFileSync(join(WORKSPACES, 'Brand refresh', 'pelota', '.gitignore'), 'utf8').includes('conversations/'), 'a board made without a folder gets ~/Pelota/<title>, with conversations kept out of git')
   await call('add_note', { board: 'Brand refresh', text: 'Collected the logo files', agent: 'ChatGPT' })
   check(await until(() => page.locator('.idea .idea-by', { hasText: 'ChatGPT' }).count().then((c) => c === 1)), 'agents can sign as another tool')
   await call('remove_note', { id: (await call('search', { query: 'logo files' })).text.match(/post-it ([\w-]+)/)[1] })
@@ -252,25 +255,39 @@ try {
   await page.locator('.react-flow__pane').click({ position: { x: 1300, y: 700 } })
   const agentsApi = (body) => page.evaluate(async (b) => (await (await fetch(b ? '/api/agents/connect' : '/api/agents', b ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) } : {})).json()).agents, body)
   const statusOf = (agents, id) => agents.find((a) => a.id === id)?.status
-  check((await agentsApi()).length === 2, 'Primer offers exactly Claude Code and Codex')
+  check((await agentsApi()).length === 2, 'Pelota offers exactly Claude Code and Codex')
+  // This folder was Primer's marketplace (the old name): it's removed first, or Pelota's plugin isn't found.
+  const KNOWN = join(FAKE_HOME, '.claude', 'plugins', 'known_marketplaces.json')
+  mkdirSync(join(FAKE_HOME, '.claude', 'plugins'), { recursive: true })
+  const knownBefore = existsSync(KNOWN) ? readFileSync(KNOWN, 'utf8') : null
+  writeFileSync(KNOWN, JSON.stringify({ primer: { source: { source: 'directory', path: process.cwd() } } }))
   check(statusOf(await agentsApi({ id: 'claude-code' }), 'claude-code') === 'connected', 'connecting Claude Code works')
   const calls = readFileSync(CLAUDE_LOG, 'utf8')
-  check(calls.includes('plugin marketplace add') && calls.includes('plugin install primer@primer'), 'by adding and installing the plugin')
+  check(calls.indexOf('plugin marketplace remove primer') > -1 && calls.indexOf('plugin marketplace remove primer') < calls.indexOf('plugin marketplace add'), "Primer's marketplace (the old name) is removed before Pelota's is added")
+  if (knownBefore === null) rmSync(KNOWN)
+  else writeFileSync(KNOWN, knownBefore)
+  check(calls.includes('plugin marketplace add') && calls.includes('plugin install pelota@pelota'), 'by adding and installing the plugin')
   check(statusOf(await agentsApi({ id: 'codex' }), 'codex') === 'connected', 'connecting Codex works')
   const toml = readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8')
   const guide = readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8')
-  check(toml.includes('[mcp_servers.primer]') && toml.includes('run.sh') && toml.includes('[mcp_servers.other]') && toml.includes('model = "gpt-5"'), "Codex gets Primer's MCP server, keeping its other settings")
+  check(toml.includes('[mcp_servers.pelota]') && toml.includes('run.sh') && toml.includes('[mcp_servers.other]') && toml.includes('model = "gpt-5"'), "Codex gets Pelota's MCP server, keeping its other settings")
   check(guide.includes('Use British spelling.') && guide.includes('call `get_board`') && guide.includes('add_note'), "Codex's AGENTS.md tells it to load the box and keep it current, keeping the person's rules")
+  const skill = readFileSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-tidy', 'SKILL.md'), 'utf8')
+  check(skill.startsWith('---\nname: pelota-tidy\n') && skill.includes('arrange_board') && skill.includes('tidy_board') && !skill.includes('$ARGUMENTS') && guide.includes('pelota-tidy'), 'Codex gets the same tidy as Claude Code, as a skill ($pelota-tidy)')
+  const skill2 = readFileSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-consolidate', 'SKILL.md'), 'utf8')
+  check(skill2.startsWith('---\nname: pelota-consolidate\n') && skill2.includes('pile_board') && guide.includes('pelota-consolidate'), 'and the same consolidate ($pelota-consolidate)')
   check(statusOf(await agentsApi({ id: 'codex', off: true }), 'codex') === 'ready', 'Disconnect works')
+  check(!existsSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-tidy')) && !existsSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-consolidate')), 'and removes the skills')
   const toml2 = readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8')
   const guide2 = readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8')
-  check(!toml2.includes('primer') && toml2.includes('[mcp_servers.other]') && !guide2.includes('primer') && guide2.includes('British'), 'and removes only what Primer added')
+  check(!toml2.includes('pelota') && toml2.includes('[mcp_servers.other]') && !guide2.includes('pelota') && guide2.includes('British'), 'and removes only what Pelota added')
   await agentsApi({ id: 'codex' })
 
   // 13. Drag an agent onto a box to open it there
   const dockNames = await page.locator('.dock-agent').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
   check(dockNames.join(',') === 'Claude Code,Codex', 'the agents are Claude Code and Codex')
   check(await page.locator('.dock').evaluate((d) => { const t = document.querySelector('.toolbar').getBoundingClientRect(), r = d.getBoundingClientRect(); return r.left >= t.right && Math.abs(r.top - t.top) < 4 }), 'they sit to the right of the toolbar')
+  check(await page.locator('.brand').evaluate((e) => { const r = e.getBoundingClientRect(), b = document.querySelector('.board-bar').getBoundingClientRect(); return e.textContent === 'Pelotabeta' && r.left < 40 && r.right < b.left && Math.abs((r.top + r.bottom) / 2 - (b.top + b.bottom) / 2) < 2 }), 'the Pelota wordmark and "beta" sit top left, level with the top bar')
   check((await page.locator('.dock-name').count()) === 0, 'as icons only, without names')
   const dragTo = async (agent, title) => {
     const a = await page.locator('.dock-agent', { hasText: agent }).first().boundingBox()
@@ -283,36 +300,127 @@ try {
     return highlighted
   }
   // Claude Code without the plugin: dragging it onto a board installs it first.
-  const installs = () => readFileSync(CLAUDE_LOG, 'utf8').split('plugin install primer@primer').length - 1
+  const installs = () => readFileSync(CLAUDE_LOG, 'utf8').split('plugin install pelota@pelota').length - 1
   const installedBefore = installs()
+  const headerDots = () => box('Mobile app').locator('.box-agents .avatar').evaluateAll((els) => els.map((e) => e.getAttribute('title')))
   await dragTo('Claude Code', 'Mobile app')
-  check(await until(() => page.locator('.toast', { hasText: 'Connected Claude Code to Primer' }).count().then((c) => c === 1)) && installs() === installedBefore + 1, 'dragging Claude Code without the plugin installs it first, and says so')
-  // Claude Code's own copy of the plugin is stale (Primer changed since it was installed).
-  const STALE = join(FAKE_HOME, '.claude', 'plugins', 'cache', 'primer', 'primer', '0.1.0')
+  check(await until(() => page.locator('.toast', { hasText: 'Connected Claude Code to Pelota' }).count().then((c) => c === 1)) && installs() === installedBefore + 1, 'dragging Claude Code without the plugin installs it first, and says so')
+  // Claude Code's own copy of the plugin is stale (Pelota changed since it was installed).
+  const STALE = join(FAKE_HOME, '.claude', 'plugins', 'cache', 'pelota', 'pelota', '0.1.0')
   mkdirSync(join(STALE, 'server'), { recursive: true })
-  writeFileSync(join(STALE, 'server', 'primer-mcp.mjs'), '// an old build\n')
-  writeFileSync(join(FAKE_HOME, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'primer@primer': [{ scope: 'user', installPath: STALE, version: '0.1.0' }] } }))
-  const uninstalls = () => readFileSync(CLAUDE_LOG, 'utf8').split('plugin uninstall primer@primer').length - 1
+  writeFileSync(join(STALE, 'server', 'pelota-mcp.mjs'), '// an old build\n')
+  writeFileSync(join(FAKE_HOME, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'pelota@pelota': [{ scope: 'user', installPath: STALE, version: '0.1.0' }] } }))
+  const uninstalls = () => readFileSync(CLAUDE_LOG, 'utf8').split('plugin uninstall pelota@pelota').length - 1
   const uninstalledBefore = uninstalls()
   check(await dragTo('Claude Code', 'Mobile app'), 'the box lights up while an agent is dragged over it')
-  check(await until(() => uninstalls() === uninstalledBefore + 1 && readFileSync(CLAUDE_LOG, 'utf8').trimEnd().endsWith('plugin install primer@primer')), "opening Claude Code refreshes its stale copy of the plugin first")
-  const WS = join(FAKE_HOME, 'Primer', 'Mobile app')
-  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`terminal ${WS} :: PRIMER_BOX='app' claude`)), "dropping Claude Code on a box opens Claude in the box's folder, with the box")
-  check(await until(() => box('Mobile app').locator('.folder-badge').textContent().then((t) => t === '~/Primer/Mobile app')), 'a box in ~/Primer shows that folder')
+  check(await until(() => uninstalls() === uninstalledBefore + 1 && readFileSync(CLAUDE_LOG, 'utf8').trimEnd().endsWith('plugin install pelota@pelota')), "opening Claude Code refreshes its stale copy of the plugin first")
+  const WS = join(FAKE_HOME, 'Pelota', 'Mobile app')
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`terminal ${WS} :: PELOTA_BOX='app' claude`)), "dropping Claude Code on a box opens Claude in the box's folder, with the box")
+  check(await until(() => box('Mobile app').locator('.folder-badge').textContent().then((t) => t === '~/Pelota/Mobile app')), 'a box in ~/Pelota shows that folder')
   // Codex not connected (or its config reset): dragging it connects it, keeping its other settings.
   writeFileSync(join(FAKE_HOME, '.codex', 'config.toml'), '[tui]\nscreen_reader_detection_done = true\n')
   rmSync(join(FAKE_HOME, '.codex', 'AGENTS.md'))
+  const dotsBefore = await headerDots()
   await dragTo('Codex', 'Mobile app')
-  check(await until(() => page.locator('.toast', { hasText: 'Connected Codex to Primer' }).count().then((c) => c === 1)), 'dragging an unconnected Codex onto a board connects it, and says so')
-  check(readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8').includes('[mcp_servers.primer]') && readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8').includes('[tui]') && readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8').includes('get_board'), "so Codex sessions started outside Primer load boards too, keeping Codex's settings")
-  check(await until(() => /PRIMER_BOX='app' codex -c 'mcp_servers\.primer\.command="sh"' -c 'mcp_servers\.primer\.args=\["[^"]+run\.sh","[^"]+primer-mcp\.mjs"\]' -c 'developer_instructions="This session was opened from Primer.*get_board.*wait for the person.*' 'Load the Primer board “Mobile app”\.'/.test(readFileSync(LAUNCH_LOG, 'utf8'))), 'dropping Codex opens it in the same folder with Primer connected, told to load the board and wait')
+  check(!dotsBefore.includes('Codex') && (await until(() => headerDots().then((d) => d.includes('Codex')))) && diskBox('app').data.agents?.includes('Codex'), "dropping an agent on a board shows its dot in the board's header right away, before it signs anything")
+  check(await until(() => page.locator('.toast', { hasText: 'Connected Codex to Pelota' }).count().then((c) => c === 1)), 'dragging an unconnected Codex onto a board connects it, and says so')
+  check(readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8').includes('[mcp_servers.pelota]') && readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8').includes('[tui]') && readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8').includes('get_board'), "so Codex sessions started outside Pelota load boards too, keeping Codex's settings")
+  check(await until(() => /PELOTA_BOX='app' codex -c 'mcp_servers\.pelota\.command="sh"' -c 'mcp_servers\.pelota\.args=\["[^"]+run\.sh","[^"]+pelota-mcp\.mjs"\]' -c 'developer_instructions="This session was opened from Pelota.*get_board.*wait for the person.*' 'Load the Pelota board “Mobile app”\.'/.test(readFileSync(LAUNCH_LOG, 'utf8'))), 'dropping Codex opens it in the same folder with Pelota connected, told to load the board and wait')
+  // Clear errors: each setup failure says what happened and what to do, and marks the agent's icon.
+  const PLUGINS = join(FAKE_HOME, '.claude', 'plugins', 'installed_plugins.json')
+  const plugins = readFileSync(PLUGINS, 'utf8')
+  rmSync(PLUGINS)
+  writeFileSync(join(HOME, 'claude-fail'), '')
+  const launchesBefore = readFileSync(LAUNCH_LOG, 'utf8')
+  await page.locator('.toast .link[aria-label="Dismiss"]').click().catch(() => {})
+  await dragTo('Claude Code', 'Mobile app')
+  check(
+    await until(() => page.locator('.toast.is-error', { hasText: `Claude Code couldn't install Pelota's plugin (Marketplace "pelota" not found). Drag it onto a board to try again.` }).count().then((c) => c === 1)),
+    "when Claude Code can't install the plugin, the error says why and what to do",
+  )
+  check(readFileSync(LAUNCH_LOG, 'utf8') === launchesBefore, "and Claude Code doesn't open without it")
+  const claudeIcon = page.locator('.dock-agent[aria-label="Claude Code"]')
+  check(await until(() => claudeIcon.evaluate((b) => b.classList.contains('has-problem') && b.querySelector('.tip').textContent.includes("couldn't install"))), 'its dock icon shows the problem until it works')
+  rmSync(join(HOME, 'claude-fail'))
+  await dragTo('Claude Code', 'Mobile app')
+  check(await until(() => claudeIcon.evaluate((b) => !b.classList.contains('has-problem'))), 'once installing works, the problem goes')
+  writeFileSync(PLUGINS, plugins)
+  const CODEX_TOML = join(FAKE_HOME, '.codex', 'config.toml')
+  const codexToml = readFileSync(CODEX_TOML, 'utf8')
+  writeFileSync(CODEX_TOML, '[tui]\n')
+  chmodSync(CODEX_TOML, 0o444)
+  await dragTo('Codex', 'Mobile app')
+  check(
+    await until(() => page.locator('.toast.is-error', { hasText: "Couldn't connect Codex: ~/.codex/config.toml can't be changed (Pelota isn't allowed to change it)." }).count().then((c) => c === 1)),
+    "when Codex's settings can't be changed, the error names the file and why",
+  )
+  chmodSync(CODEX_TOML, 0o644)
+  writeFileSync(CODEX_TOML, codexToml)
+  await page.route('**/api/launch', (r) => r.abort('connectionrefused'))
+  await dragTo('Codex', 'Mobile app')
+  check(await until(() => page.locator('.toast.is-error', { hasText: "Pelota isn't running. Start it again with npx pelota" }).count().then((c) => c === 1)), "when Pelota's server is gone, the canvas says so and how to start it")
+  await page.unroute('**/api/launch')
+  await page.locator('.toast .link[aria-label="Dismiss"]').click().catch(() => {})
+  // Tidying: a post-it unchanged for a week fades, and agents are told and shown how to clean up.
+  const OLD_NOTE = join(WS, 'pelota', 'notes', 'use-stripe-checkout.md')
+  writeFileSync(OLD_NOTE, 'Use Stripe Checkout, not Elements\n')
+  const tenDaysAgo = new Date(Date.now() - 10 * 86_400_000)
+  utimesSync(OLD_NOTE, tenDaysAgo, tenDaysAgo)
+  const oldIdea = page.locator('.idea', { hasText: 'Use Stripe Checkout' })
+  check(await until(() => oldIdea.evaluate((e) => e.classList.contains('is-stale') && getComputedStyle(e).opacity === '0.5').catch(() => false)), 'a post-it unchanged for a week fades on the canvas')
+  await oldIdea.hover()
+  check(await until(() => oldIdea.evaluate((e) => getComputedStyle(e).opacity === '1')), 'and shows fully when hovered')
+  await page.mouse.move(5, 300)
+  check((await call('get_board', { board: 'app' })).text.includes('This board needs tidying (1 unchanged for 7 days or more). When you next update it, call tidy_board'), 'get_board tells agents a board needs tidying, and why')
+  const tidy = (await call('tidy_board', { board: 'app' })).text
+  const oldId = /Use Stripe Checkout, not Elements \[id ([^,]+), by the person, unchanged 10 days\]/.exec(tidy)?.[1]
+  check(!!oldId && tidy.includes('## How to tidy') && tidy.includes('Merge post-its that say the same thing'), 'tidy_board lists each post-it with its age, and how to clean up')
+  await call('remove_note', { id: oldId })
+  check(await until(() => oldIdea.count().then((c) => c === 0)), 'an agent tidying removes it from the canvas')
+  // Arrange, like Figma's Tidy up: an even grid in reading order, AGENTS.md first.
+  for (const t of ['Arrange test one', 'Arrange test two', 'Arrange test three']) await call('add_note', { board: 'app', text: t })
+  const appCards = () => disk().boards.flatMap((b) => b.nodes).filter((n) => n.parentId === 'app')
+  check(await until(() => page.locator('.idea', { hasText: 'Arrange test three' }).count().then((c) => c === 1)), 'new post-its for arranging reach the canvas')
+  const arranged = (await call('arrange_board', { board: 'Mobile app' })).text
+  const cards = appCards()
+  const guideCard = cards.find((n) => n.data.guide)
+  check(arranged.startsWith('Arranged "Mobile app" in a grid') && guideCard.position.x === 24 && guideCard.position.y === 64, 'arrange_board lays the board out in a grid, AGENTS.md first')
+  const rects = async () => {
+    await page.waitForTimeout(300)
+    return Promise.all(appCards().map((n) => page.locator(`.react-flow__node[data-id="${n.id}"]`).boundingBox()))
+  }
+  check(await until(async () => {
+    const r = await rects()
+    if (r.some((x) => !x)) return false
+    const overlap = r.some((a, i) => r.some((b, j) => i < j && a.x < b.x + b.width - 1 && b.x < a.x + a.width - 1 && a.y < b.y + b.height - 1 && b.y < a.y + a.height - 1))
+    const tops = new Set(r.map((x) => Math.round(x.y)))
+    return !overlap && tops.size < r.length
+  }), 'on the canvas the cards sit in rows, none overlapping')
+  check((await call('arrange_board', { board: 'app' })).text.includes('already tidy'), 'arranging again changes nothing')
+  // Consolidate: one messy pile of post-its, a neat stack for each other kind.
+  const piledText = (await call('pile_board', { board: 'app' })).text
+  check(/^Piled up "Mobile app": AGENTS\.md \(1\), post-its \(\d+\)/.test(piledText), `pile_board makes a pile per kind of card (${piledText})`)
+  const noteIds = appCards().filter((n) => n.type === 'idea').map((n) => n.id)
+  check(await until(async () => {
+    const r = await Promise.all(noteIds.map((id) => page.locator(`.react-flow__node[data-id="${id}"]`).boundingBox()))
+    const piledUp = r.every((a) => a && r.every((b) => b && Math.abs(a.x - b.x) <= 36 && Math.abs(a.y - b.y) <= 36))
+    const marked = await page.locator('.idea.is-piled').count()
+    return piledUp && marked === noteIds.length
+  }), 'on the canvas the post-its lie in one pile, each a little off')
+  const topNote = async () => {
+    const z = await Promise.all(noteIds.map(async (id) => [id, Number(await page.locator(`.react-flow__node[data-id="${id}"]`).evaluate((e) => getComputedStyle(e).zIndex))]))
+    const top = z.sort((a, b) => b[1] - a[1])[0][0]
+    return page.locator(`.react-flow__node[data-id="${top}"] .idea`).textContent()
+  }
+  check(await until(async () => (await topNote()).includes('Arrange test three')), 'the newest post-it is on top of the pile')
+  check((await call('arrange_board', { board: 'app' })).text.startsWith('Arranged'), 'arranging spreads the pile out again')
   await box('Mobile app').locator('.folder-badge').click()
   await page.locator('.folder-menu button', { hasText: 'Show in Finder' }).click()
   check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`reveal ${WS}`)), 'Show in Finder opens the folder')
   await box('Mobile app').locator('.folder-badge').click()
   await page.locator('.folder-menu button', { hasText: 'Change folder' }).click()
   check(await until(() => box('Mobile app').locator('.folder-badge').textContent().then((t) => t === 'mobile-app')), 'Change folder switches the box to your repo')
-  check(diskBox('app').data.folder === PICKED && existsSync(join(PICKED, 'primer', 'notes')) && !existsSync(join(WS, 'primer')), 'and its files move there')
+  check(diskBox('app').data.folder === PICKED && existsSync(join(PICKED, 'pelota', 'notes')) && !existsSync(join(WS, 'pelota')), 'and its files move there')
   await page.locator('.react-flow__pane').click({ position: { x: 1300, y: 700 } })
   await page.locator('.dock-agent', { hasText: 'Claude Code' }).click()
   check(await until(() => page.locator('.dock-agent[aria-label="Claude Code"] .tip').evaluate((t) => getComputedStyle(t).opacity === '1' && t.textContent.includes('Drag onto a board'))), 'clicking an agent with no box selected shows the same tooltip as hovering')
@@ -349,7 +457,7 @@ try {
   check(imgNode.width === 320 && imgNode.height === 160, 'at a sensible size, keeping its shape')
   check(await until(() => page.locator('.file-card.kind-image img').evaluate((i) => i.complete && i.naturalWidth === 400).catch(() => false)), 'and the image shows on the canvas')
   const withFiles = (await call('get_board', { board: 'site' })).text
-  check(withFiles.includes('Headline: Faster checkout') && withFiles.includes('## Images') && withFiles.includes(`${REPO}/primer/Pasted image`), 'agents get the text file inline and the image path, in the folder')
+  check(withFiles.includes('Headline: Faster checkout') && withFiles.includes('## Images') && withFiles.includes(`${REPO}/pelota/Pasted image`), 'agents get the text file inline and the image path, in the folder')
   // Any kind of file
   const pdf = await page.evaluateHandle(() => {
     const d = new DataTransfer()
@@ -357,9 +465,10 @@ try {
     return d
   })
   await page.dispatchEvent('.board', 'drop', { dataTransfer: pdf, clientX: over.x - 60, clientY: over.y })
-  check(await until(() => existsSync(join(REPO, 'primer', 'Brief.pdf')) && page.locator('.file-card.kind-other', { hasText: 'Brief.pdf' }).count().then((c) => c === 1)), 'any file (a PDF) can go on a board, as a file in its folder')
-  await page.locator('.file-card.kind-other', { hasText: 'Brief.pdf' }).dblclick()
-  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`open ${join(REPO, 'primer', 'Brief.pdf')}`)), 'double-clicking it opens it in its own app')
+  check(await until(() => existsSync(join(REPO, 'pelota', 'Brief.pdf')) && page.locator('.file-card.kind-other', { hasText: 'Brief.pdf' }).count().then((c) => c === 1)), 'any file (a PDF) can go on a board, as a file in its folder')
+  // Dropped where the pasted image may sit (cards can overlap), so send the double-click to the card itself.
+  await page.locator('.file-card.kind-other', { hasText: 'Brief.pdf' }).dispatchEvent('dblclick')
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`open ${join(REPO, 'pelota', 'Brief.pdf')}`)), 'double-clicking it opens it in its own app')
   const seen = await agent.callTool({ name: 'read_file', arguments: { id: imgNode.id } })
   check(seen.content[0].type === 'image' && seen.content[0].mimeType === 'image/png', 'read_file shows an agent the image itself')
   // The last thing clicked stays on top; boxes are solid
@@ -426,6 +535,15 @@ try {
     await until(() => diskNodes().some((n) => n.type === 'source' && n.data.kind === 'mcp' && n.data.name === 'GitHub' && n.data.token === '$GITHUB_TOKEN' && n.parentId === 'app')),
     "the toolbar's MCP adds a server to the selected box, not loose on the canvas",
   )
+  check(
+    await until(() =>
+      page.locator('.source', { hasText: 'GitHub' }).evaluate((c) => {
+        const h = c.querySelector('header'), d = c.querySelector('.source-detail')
+        return !!h?.querySelector('.file-icon svg') && h.textContent === 'GitHub' && d?.textContent === 'api.githubcopilot.com/mcp$GITHUB_TOKEN' && d.getBoundingClientRect().top - h.getBoundingClientRect().bottom === 6
+      }).catch(() => false),
+    ),
+    'an MCP card is laid out like a file card: icon and name, then its address and token below',
+  )
   check((await call('get_board', { board: 'app' })).text.includes('## MCP servers for this project'), 'agents see the MCP servers in the box')
   await dragTo('Claude Code', 'Mobile app')
   check(
@@ -490,9 +608,9 @@ try {
   const img = diskNodes().find((n) => n.type === 'file' && n.parentId === 'site' && n.data.kind === 'image')
   await clickVisible(card(img.id))
   await page.keyboard.press('Backspace')
-  check(await until(() => !existsSync(join(REPO, 'primer', img.data.name)) && existsSync(join(TRASH, img.data.name))), 'deleting a card moves its file to the Trash')
+  check(await until(() => !existsSync(join(REPO, 'pelota', img.data.name)) && existsSync(join(TRASH, img.data.name))), 'deleting a card moves its file to the Trash')
   await page.locator('.toast button', { hasText: 'Undo' }).click()
-  check(await until(() => existsSync(join(REPO, 'primer', img.data.name)) && !existsSync(join(TRASH, img.data.name))), 'Undo brings the file back')
+  check(await until(() => existsSync(join(REPO, 'pelota', img.data.name)) && !existsSync(join(TRASH, img.data.name))), 'Undo brings the file back')
   // Every card belongs to a board: dragged out, it goes back
   const deck = page.locator('.file-card', { hasText: 'Copy deck.md' })
   const deckId = await deck.evaluate((el) => el.closest('.react-flow__node').dataset.id)
@@ -530,13 +648,13 @@ try {
   check(ended.status === 0, 'the session-end hook runs')
   check(await until(() => page.locator('.file-card.kind-conversation', { hasText: 'Claude Code' }).count().then((c) => c === 1)), "a finished Claude Code conversation appears in its folder's box")
   const talk = diskNodes().find((n) => n.data.kind === 'conversation')
-  const talkText = readFileSync(join(PICKED, 'primer', 'conversations', talk.data.name), 'utf8')
+  const talkText = readFileSync(join(PICKED, 'pelota', 'conversations', talk.data.name), 'utf8')
   check(talk.parentId === 'app' && talkText.includes('**You:** Add Sign in with Apple') && talkText.includes('Edit: app/login.tsx') && !talkText.includes('private'), 'as readable text: what was said and what was done, no hidden thinking')
   spawnSync('node', ['server/session-end.ts'], { env, input: JSON.stringify({ transcript_path: transcript, cwd: PICKED, session_id: 'sess-1' }) })
   check(diskNodes().filter((n) => n.data.kind === 'conversation').length === 1, 'a resumed session updates its file instead of adding another')
   check((await call('get_board', { board: 'app' })).text.includes('## Past conversations'), 'agents see past conversations listed in the box')
-  // Codex, after Primer opened it
-  check(readFileSync(LAUNCH_LOG, 'utf8').includes('primer-codex-import.mjs'), "Primer's Codex launch saves the conversation when Codex exits")
+  // Codex, after Pelota opened it
+  check(readFileSync(LAUNCH_LOG, 'utf8').includes('pelota-codex-import.mjs'), "Pelota's Codex launch saves the conversation when Codex exits")
   const codexRun = join(HOME, 'codex-run')
   const sessions = join(FAKE_HOME, '.codex', 'sessions', '2026', '12', '08')
   mkdirSync(codexRun, { recursive: true })
@@ -551,17 +669,40 @@ try {
   )
   spawnSync('node', [join(process.cwd(), 'server/codex-import.ts'), 'app', String(Date.now() - 60_000)], { env: { ...env, HOME: FAKE_HOME }, cwd: codexRun })
   check(await until(() => page.locator('.file-card.kind-conversation', { hasText: 'Codex' }).count().then((c) => c === 1)), 'a Codex conversation is saved into the box too')
+  // A Codex session in a board's folder is saved as it goes, even if its Terminal window is closed
+  // (so the importer above never runs): the server watches Codex's session files.
+  const live = join(sessions, 'rollout-2.jsonl')
+  const liveLines = [
+    { type: 'session_meta', payload: { cwd: realpathSync(diskBox('app').data.folder) } },
+    { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Add a smiley face' }] } },
+    { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Added a smiley post-it.' }] } },
+  ]
+  writeFileSync(live, liveLines.map((l) => JSON.stringify(l)).join('\n'))
+  const convFiles = () => readdirSync(join(diskBox('app').data.folder, 'pelota', 'conversations')).filter((f) => f.startsWith('Codex'))
+  const convText = () => convFiles().map((f) => readFileSync(join(diskBox('app').data.folder, 'pelota', 'conversations', f), 'utf8')).join('\n')
+  check(await until(() => convText().includes('Add a smiley face'), 8000), 'a Codex session in the board\'s folder is saved without the importer (Terminal closed)')
+  writeFileSync(live, [...liveLines, { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Make it bigger' }] } }].map((l) => JSON.stringify(l)).join('\n'))
+  const codexBefore = convFiles().length
+  check(await until(() => convText().includes('Make it bigger'), 8000) && convFiles().length === codexBefore, 'and updated as the session goes on, in the same file')
 
   // 18. Zoom to 100%
   await page.locator('.zoom button[aria-label="Zoom out"]').click()
   await page.locator('.zoom button[aria-label="Zoom out"]').click()
-  check(await until(() => page.locator('.zoom-pct').textContent().then((t) => t !== '100%')), 'zoom out changes the percentage')
+  check(await until(() => page.locator('.zoom-pct .zoom-value').textContent().then((t) => t !== '100%')), 'zoom out changes the percentage')
   await page.locator('.zoom-pct').click()
-  check(await until(() => page.locator('.zoom-pct').textContent().then((t) => t === '100%')), 'clicking the percentage zooms to 100%')
-  await page.locator('.zoom button[aria-label="Zoom in"]').click()
+  check(await until(() => page.locator('.zoom-pct .zoom-value').textContent().then((t) => t === '100%')), 'clicking the percentage zooms to 100%')
+  check(await page.locator('.zoom button[aria-label="Zoom in"]').isDisabled(), 'zoom in is disabled at 100%')
   await page.locator('.react-flow__pane').click({ position: { x: 1400, y: 700 } })
+  await page.keyboard.press('Meta+Equal')
+  await page.mouse.move(700, 450)
+  await page.keyboard.down('Control') // a trackpad pinch arrives as Ctrl+wheel
+  await page.mouse.wheel(0, -600)
+  await page.keyboard.up('Control')
+  await page.waitForTimeout(300)
+  check((await page.locator('.zoom-pct .zoom-value').textContent()) === '100%', 'nothing zooms past 100% (⌘+ or the trackpad)')
+  await page.locator('.zoom button[aria-label="Zoom out"]').click()
   await page.keyboard.press('Shift+Digit0')
-  check(await until(() => page.locator('.zoom-pct').textContent().then((t) => t === '100%')), 'Shift+0 zooms to 100%')
+  check(await until(() => page.locator('.zoom-pct .zoom-value').textContent().then((t) => t === '100%')), 'Shift+0 zooms to 100%')
 
   // 19. Changes are pushed to the canvas the moment they're saved (no waiting for a poll)
   await page.evaluate(() => {
@@ -578,9 +719,9 @@ try {
   // 20. Drag a folder from Finder onto the canvas → a board for it, showing what's already there
   const LANDING = join(HOME, 'code', 'landing')
   mkdirSync(join(LANDING, 'src'), { recursive: true })
-  mkdirSync(join(LANDING, 'primer', 'notes'), { recursive: true })
+  mkdirSync(join(LANDING, 'pelota', 'notes'), { recursive: true })
   writeFileSync(join(LANDING, 'README.md'), '# Landing\n')
-  writeFileSync(join(LANDING, 'primer', 'notes', 'hello.md'), 'Hello from the folder\n')
+  writeFileSync(join(LANDING, 'pelota', 'notes', 'hello.md'), 'Hello from the folder\n')
   mkdirSync(join(HOME, 'elsewhere', 'landing'), { recursive: true }) // same name, other contents
   writeFileSync(join(HOME, 'elsewhere', 'landing', 'notes.txt'), 'not this one')
   const dropFolderAt = (name, entries, x, y) =>
@@ -601,19 +742,19 @@ try {
     for (let y = innerHeight - 160; y > 120; y -= 20)
       for (let x = 20; x < innerWidth - 20; x += 20) if (document.elementFromPoint(x, y)?.classList.contains('react-flow__pane')) return { x, y }
   })
-  await dropFolderAt('landing', ['README.md', 'src', 'primer', '.DS_Store'], spot.x, spot.y)
+  await dropFolderAt('landing', ['README.md', 'src', 'pelota', '.DS_Store'], spot.x, spot.y)
   check(await until(() => box('landing').count().then((c) => c === 1)), 'a folder dropped on the canvas becomes a board')
   const landing = disk().boards.flatMap((b) => b.nodes).find((n) => n.type === 'primer' && n.data.title === 'landing')
   check(landing?.data.folder === LANDING, 'the right folder is found by its name and contents (not the other "landing")')
-  check(await until(() => page.locator('.idea', { hasText: 'Hello from the folder' }).count().then((c) => c === 1)), "and it shows the post-its already in the folder's primer/")
-  await dropFolderAt('landing', ['README.md', 'src', 'primer'], spot.x, spot.y)
+  check(await until(() => page.locator('.idea', { hasText: 'Hello from the folder' }).count().then((c) => c === 1)), "and it shows the post-its already in the folder's pelota/")
+  await dropFolderAt('landing', ['README.md', 'src', 'pelota'], spot.x, spot.y)
   check(await until(() => page.locator('.toast', { hasText: 'already a board' }).count().then((c) => c === 1)), 'dropping it again says it is already a board')
   check(disk().boards.flatMap((b) => b.nodes).filter((n) => n.type === 'primer' && n.data.folder === LANDING).length === 1, 'and makes no second board')
 
   // 21. Choosing a folder that already has a board shows that board's cards (the old folder keeps its own)
   const SHARED = join(HOME, 'code', 'shared')
-  mkdirSync(join(SHARED, 'primer', 'notes'), { recursive: true })
-  writeFileSync(join(SHARED, 'primer', 'notes', 'one.md'), 'Note from the shared folder\n')
+  mkdirSync(join(SHARED, 'pelota', 'notes'), { recursive: true })
+  writeFileSync(join(SHARED, 'pelota', 'notes', 'one.md'), 'Note from the shared folder\n')
   await call('create_board', { title: 'Scratch' })
   await call('add_note', { board: 'Scratch', text: 'Scratch note' })
   const scratch = disk().boards.flatMap((b) => b.nodes).find((n) => n.type === 'primer' && n.data.title === 'Scratch')
@@ -622,7 +763,7 @@ try {
   check(linked.text.includes('shows the board already in'), 'picking a folder that has a board says it shows that board')
   const after = disk().boards.flatMap((b) => b.nodes)
   check(after.some((n) => n.parentId === scratch.id && n.type === 'idea' && n.data.text.includes('Note from the shared folder')) && !after.some((n) => n.parentId === scratch.id && n.data.text?.includes('Scratch note')), 'the board now shows the folder’s cards')
-  check(readdirSync(join(scratchFolder, 'primer', 'notes')).length === 1 && readdirSync(join(SHARED, 'primer', 'notes')).length === 1, 'and neither folder lost or gained a file')
+  check(readdirSync(join(scratchFolder, 'pelota', 'notes')).length === 1 && readdirSync(join(SHARED, 'pelota', 'notes')).length === 1, 'and neither folder lost or gained a file')
 
   // 22. A new board asks where its project lives; choosing a folder moves it there
   const emptySpot = () =>
@@ -636,7 +777,7 @@ try {
   await page.keyboard.press('Escape')
   const canvasBefore = await page.evaluate(() => window.primerStore.getState().boardId)
   await page.locator('.board-switch').click()
-  await page.locator('.board-menu button[aria-label="New canvas"]').click()
+  await page.locator('.board-menu .board-new').click()
   await until(() => page.evaluate((b) => window.primerStore.getState().boardId !== b, canvasBefore))
   let at = await emptySpot()
   await page.mouse.dblclick(at.x + 30, at.y + 20)
@@ -650,11 +791,11 @@ try {
   await box('Fresh').locator('.board-where button', { hasText: 'Choose folder' }).click()
   check(await until(() => box('Fresh').locator('.folder-badge').textContent().then((t) => t === 'fresh')), 'choosing the project folder puts the board there')
   const fresh = disk().boards.flatMap((b) => b.nodes).find((n) => n.type === 'primer' && n.data.title === 'Fresh')
-  check(fresh?.data.folder === FRESH && !fresh.data.workspace && existsSync(join(FRESH, 'primer')) && !existsSync(join(WORKSPACES, 'Fresh')), 'its files move into the project, and the empty ~/Primer folder goes away')
+  check(fresh?.data.folder === FRESH && !fresh.data.workspace && existsSync(join(FRESH, 'pelota')) && !existsSync(join(WORKSPACES, 'Fresh')), 'its files move into the project, and the empty ~/Pelota folder goes away')
   check((await box('Fresh').locator('.board-where').count()) === 0, 'and it stops asking')
   rmSync(join(HOME, 'pick.txt'))
   // An SVG dropped into the folder: a card its own shape, no frame, nothing cropped
-  writeFileSync(join(FRESH, 'primer', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200"><rect width="800" height="200" rx="40" fill="#5468ff"/></svg>')
+  writeFileSync(join(FRESH, 'pelota', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200"><rect width="800" height="200" rx="40" fill="#5468ff"/></svg>')
   const logo = page.locator('.file-card.kind-image', { has: page.locator('img[alt="logo.svg"]') })
   check(await until(() => logo.count().then((c) => c === 1)), 'an SVG dropped into the folder shows as an image')
   const logoNode = disk().boards.flatMap((b) => b.nodes).find((n) => n.type === 'file' && n.data.name === 'logo.svg')
@@ -666,7 +807,7 @@ try {
   await page.keyboard.type('Sandbox')
   await page.keyboard.press('Enter')
   await box('Sandbox').locator('.board-where button', { hasText: 'Keep in' }).click()
-  check((await box('Sandbox').locator('.board-where').count()) === 0 && (await until(() => box('Sandbox').locator('.folder-badge').textContent().then((t) => t === '~/Primer/Sandbox'))), 'Keep in ~/Primer stops asking (the badge shows the folder)')
+  check((await box('Sandbox').locator('.board-where').count()) === 0 && (await until(() => box('Sandbox').locator('.folder-badge').textContent().then((t) => t === '~/Pelota/Sandbox'))), 'Keep in ~/Pelota stops asking (the badge shows the folder)')
   await page.reload()
   await page.waitForSelector('.react-flow__node')
   check((await box('Sandbox').locator('.board-where').count()) === 0, 'and stays quiet after a reload')
@@ -678,7 +819,7 @@ try {
   await page.locator('.board-switch').click()
   const current = page.locator('.board-row.is-current button[role="menuitemradio"]')
   check((await current.textContent()) === beforeName && (await current.evaluate((b) => getComputedStyle(b).backgroundColor !== 'rgba(0, 0, 0, 0)')) && (await page.locator('.board-menu svg.octicon-check').count()) === 0, 'the open canvas is marked with a background, not a check')
-  check((await page.locator('.board-menu .board-new').textContent()) === '' && (await page.locator('.board-menu', { hasText: 'Delete this canvas' }).count()) === 0, 'New canvas is just a plus, and delete is no longer a menu item')
+  check((await page.locator('.board-menu .board-new').evaluate((b) => b.textContent.trim() === 'New canvas' && b.getBoundingClientRect().width > b.parentElement.getBoundingClientRect().width * 0.8)) && (await page.locator('.board-menu', { hasText: 'Delete this canvas' }).count()) === 0, 'New canvas is a full-width row, and delete is no longer a menu item')
   const otherRow = page.locator('.board-row:not(.is-current)').last()
   const otherName = await otherRow.locator('button[role="menuitemradio"]').textContent()
   check((await otherRow.locator('.board-delete').evaluate((b) => getComputedStyle(b).opacity)) === '0', 'the trash icon is hidden until you point at the row')
@@ -686,7 +827,87 @@ try {
   check(await until(() => otherRow.locator('.board-delete').evaluate((b) => getComputedStyle(b).opacity === '1')), 'and shows when you do')
   page.once('dialog', (d) => d.accept())
   await otherRow.locator('.board-delete').click()
-  check(await until(() => !disk().boards.some((b) => b.name === otherName)) && (await page.evaluate((b) => window.primerStore.getState().boardId === b, canvasBefore)) && existsSync(join(FRESH, 'primer', '.board.json')), "deleting another canvas keeps you where you are, and its boards' folders stay")
+  check(await until(() => !disk().boards.some((b) => b.name === otherName)) && (await page.evaluate((b) => window.primerStore.getState().boardId === b, canvasBefore)) && existsSync(join(FRESH, 'pelota', '.board.json')), "deleting another canvas keeps you where you are, and its boards' folders stay")
+
+  // Start at login, on by default: the first run of `pelota` turns it on (a launch agent that runs
+  // this Pelota through run.sh, so it finds Node, with no browser); --uninstall turns it off for good.
+  const LOGIN_HOME = mkdtempSync(join(tmpdir(), 'primer-login-'))
+  const LOGIN_AGENTS = join(LOGIN_HOME, 'LaunchAgents')
+  const PLIST = join(LOGIN_AGENTS, 'dev.pelota.server.plist')
+  const loginEnv = { ...process.env, HOME: FAKE_HOME, PATH: `${BIN}:${process.env.PATH}`, PELOTA_HOME: LOGIN_HOME, PELOTA_WORKSPACES: join(LOGIN_HOME, 'ws'), PELOTA_LAUNCH_AGENTS: LOGIN_AGENTS, PELOTA_LAUNCH_LOG: join(LOGIN_HOME, 'launches.txt'), PELOTA_NO_OPEN: '1', PELOTA_PORT: '4598' }
+  const serve = async () => {
+    const p = spawn('node', ['bin/pelota.mjs'], { env: loginEnv, stdio: 'ignore' })
+    await until(() => fetch('http://127.0.0.1:4598/api/version').then((r) => r.ok, () => false))
+    return p
+  }
+  const loginItem = () => fetch('http://127.0.0.1:4598/api/login-item').then((r) => r.json())
+  // Pelota was called Primer: its login item, which runs a copy that's gone, is replaced.
+  mkdirSync(LOGIN_AGENTS, { recursive: true })
+  writeFileSync(join(LOGIN_AGENTS, 'dev.primer.server.plist'), '<plist/>')
+  let primer = await serve()
+  check(!existsSync(join(LOGIN_AGENTS, 'dev.primer.server.plist')) && readFileSync(join(LOGIN_HOME, 'launches.txt'), 'utf8').includes('/dev.primer.server'), "Primer's old login item is stopped and removed")
+  check(
+    existsSync(PLIST) && readFileSync(join(LOGIN_HOME, 'launches.txt'), 'utf8').includes('launchctl bootstrap gui/') &&
+      ['plugin/server/run.sh', 'bin/pelota.mjs', '<key>PELOTA_NO_OPEN</key>', '<key>SuccessfulExit</key>', `<string>${LOGIN_HOME}</string>`].every((t) => readFileSync(PLIST, 'utf8').includes(t)),
+    'the first run turns on starting at login: a launch agent that runs this Pelota (no browser, restarted if it crashes)',
+  )
+  const first = await loginItem()
+  const second = await loginItem()
+  check(first.on && first.auto && second.on && !second.auto, 'the canvas is told once that Pelota turned it on')
+  primer.kill()
+  const cli = (flag) => spawnSync('node', ['bin/pelota.mjs', flag], { env: loginEnv, encoding: 'utf8' })
+  const off = cli('--uninstall')
+  check(off.status === 0 && !existsSync(PLIST) && off.stdout.includes('no longer starts'), 'npx pelota --uninstall turns it off')
+  primer = await serve()
+  check(!existsSync(PLIST) && !(await loginItem()).on, "and it stays off: Pelota doesn't turn it back on by itself")
+  primer.kill()
+  const on = cli('--install')
+  check(on.status === 0 && existsSync(PLIST) && on.stdout.includes('Pelota now starts when you log in'), 'npx pelota --install turns it back on')
+  rmSync(LOGIN_HOME, { recursive: true, force: true })
+  // The canvas says it once, as a toast, after Pelota turned it on by itself.
+  writeFileSync(join(HOME, 'settings.json'), JSON.stringify({ startAtLogin: true, autoOn: true, announced: false }))
+  await page.reload()
+  await page.waitForSelector('.react-flow__node')
+  check(await until(() => page.locator('.toast', { hasText: 'Pelota now starts when you log in, so it’s always running. To turn that off: npx pelota --uninstall' }).count().then((c) => c === 1)), 'the canvas says Pelota now starts at login, and how to turn it off')
+  check((await page.locator('.board-menu .board-login').count()) === 0, 'with no button for it in the canvas menu')
+
+  // Pelota was called Primer: its data, and what it set up in the agents, move over once.
+  const MIG = realpathSync(mkdtempSync(join(tmpdir(), 'pelota-migrate-')))
+  const migEnv = { PATH: `${BIN}:${process.env.PATH}`, HOME: MIG }
+  mkdirSync(join(MIG, '.primer'), { recursive: true })
+  mkdirSync(join(MIG, 'Primer', 'Old', 'primer', 'notes'), { recursive: true })
+  mkdirSync(join(MIG, 'code', 'app', 'primer', 'notes'), { recursive: true })
+  writeFileSync(join(MIG, 'Primer', 'Old', 'primer', '.board.json'), JSON.stringify({ title: 'Old board', cards: {} }))
+  writeFileSync(join(MIG, 'Primer', 'Old', 'primer', 'notes', 'hi.md'), 'Hello from Primer\n')
+  writeFileSync(join(MIG, 'code', 'app', 'primer', '.board.json'), JSON.stringify({ title: 'App', cards: {} }))
+  writeFileSync(join(MIG, 'code', 'app', 'primer', 'notes', 'repo.md'), 'A note in the repo\n')
+  writeFileSync(join(MIG, '.primer', 'primer.json'), JSON.stringify({ format: 2, version: 3, canvases: [{ id: 'board-1', name: 'Mine', boxes: [
+    { id: 'old', folder: join(MIG, 'Primer', 'Old'), x: 0, y: 0, w: 420, h: 260 },
+    { id: 'repo', folder: join(MIG, 'code', 'app'), x: 500, y: 0, w: 420, h: 260 },
+  ] }] }))
+  // An empty ~/.pelota, made before the move (as a first run of Pelota would), doesn't block it.
+  mkdirSync(join(MIG, '.pelota'))
+  writeFileSync(join(MIG, '.pelota', 'pelota.json'), JSON.stringify({ format: 2, version: 1, canvases: [{ id: 'board-1', name: 'Canvas #1', boxes: [] }] }))
+  const migrate = spawnSync('node', ['--input-type=module', '-e', `
+    const { homeFromPrimer } = await import('${join(process.cwd(), 'server/migrate.ts')}')
+    const moved = homeFromPrimer()
+    const { readState } = await import('${join(process.cwd(), 'server/db.ts')}')
+    const nodes = readState().boards.flatMap((b) => b.nodes)
+    console.log(JSON.stringify({ moved, again: homeFromPrimer(), boxes: nodes.filter((n) => n.type === 'primer').map((n) => [n.data.title, n.data.folder, !!n.data.workspace]), notes: nodes.filter((n) => n.type === 'idea').map((n) => n.data.text) }))
+  `], { env: migEnv, encoding: 'utf8' })
+  const mig = JSON.parse(migrate.stdout.trim().split('\n').at(-1) || '{}')
+  check(mig.moved && !mig.again && existsSync(join(MIG, '.pelota', 'pelota.json')) && !existsSync(join(MIG, '.primer')), `Primer's data moves to ~/.pelota, once (${migrate.stderr.trim().split('\n').at(-1) ?? ''})`)
+  check(JSON.stringify(mig.boxes) === JSON.stringify([['Old board', join(MIG, 'Pelota', 'Old board'), true], ['App', join(MIG, 'code', 'app'), false]]) && !existsSync(join(MIG, 'Primer')), 'boards in ~/Primer move to ~/Pelota (named after the board, as always), and repos stay where they are')
+  check(mig.notes?.includes('Hello from Primer') && mig.notes?.includes('A note in the repo') && existsSync(join(MIG, 'code', 'app', 'pelota', 'notes', 'repo.md')) && !existsSync(join(MIG, 'code', 'app', 'primer')), "each board's primer/ folder becomes pelota/, with its post-its")
+  mkdirSync(join(MIG, '.codex', 'skills', 'primer-tidy'), { recursive: true })
+  writeFileSync(join(MIG, '.codex', 'config.toml'), 'model = "gpt-5"\n\n[mcp_servers.primer]\ncommand = "sh"\nargs = ["old/run.sh", "old/primer-mcp.mjs"]\n')
+  writeFileSync(join(MIG, '.codex', 'AGENTS.md'), '# Mine\n\n<!-- primer:begin -->\nold Primer guide\n<!-- primer:end -->\n')
+  spawnSync('node', ['--input-type=module', '-e', `await (await import('${join(process.cwd(), 'server/connect.ts')}')).agentsFromPrimer()`], { env: migEnv, encoding: 'utf8' })
+  const migToml = readFileSync(join(MIG, '.codex', 'config.toml'), 'utf8')
+  const migGuide = readFileSync(join(MIG, '.codex', 'AGENTS.md'), 'utf8')
+  check(migToml.includes('[mcp_servers.pelota]') && !migToml.includes('[mcp_servers.primer]') && !migToml.includes('old/') && migToml.includes('model = "gpt-5"'), "Codex's Primer server becomes Pelota's, keeping its other settings")
+  check(migGuide.includes('<!-- pelota:begin -->') && !migGuide.includes('primer') && migGuide.includes('# Mine') && existsSync(join(MIG, '.codex', 'skills', 'pelota-tidy')) && !existsSync(join(MIG, '.codex', 'skills', 'primer-tidy')), "and so do its instructions and skills, keeping the person's own")
+  rmSync(MIG, { recursive: true, force: true })
 
   // 14. Reload keeps everything
   await page.reload()
@@ -696,8 +917,8 @@ try {
   // 15. The bundled plugin server works on its own
   const bundled = new Client({ name: 'claude-code', version: 'test' })
   // Through the launcher, with a bare PATH (as when Claude Code starts without nvm)
-  const bare = { HOME: process.env.HOME, PATH: '/usr/bin:/bin', PRIMER_HOME: HOME, PRIMER_WORKSPACES: WORKSPACES }
-  await bundled.connect(new StdioClientTransport({ command: 'sh', args: ['plugin/server/run.sh', 'plugin/server/primer-mcp.mjs'], env: bare }))
+  const bare = { HOME: process.env.HOME, PATH: '/usr/bin:/bin', PELOTA_HOME: HOME, PELOTA_WORKSPACES: WORKSPACES }
+  await bundled.connect(new StdioClientTransport({ command: 'sh', args: ['plugin/server/run.sh', 'plugin/server/pelota-mcp.mjs'], env: bare }))
   const listed = await bundled.callTool({ name: 'list_boards', arguments: {} })
   check(listed.content[0].text.includes('Brand refresh'), 'the bundled plugin server starts without node on PATH and reads the same data')
   await bundled.close()

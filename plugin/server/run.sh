@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs a Primer script with Node, wherever Node lives. Claude Code may start plugins without
+# Runs a Pelota script with Node, wherever Node lives. Claude Code may start plugins without
 # the person's shell setup (nvm, Homebrew), so look in the usual places.
 find_node() {
   command -v node 2>/dev/null && return
@@ -14,7 +14,7 @@ find_node() {
 }
 NODE=$(find_node)
 if [ -z "$NODE" ]; then
-  echo "Primer needs Node.js 22 or later (https://nodejs.org)." >&2
+  echo "Pelota needs Node.js 22 or later (https://nodejs.org)." >&2
   exit 1
 fi
 exec "$NODE" "$@"

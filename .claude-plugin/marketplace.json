@@ -1,11 +1,11 @@
 {
-  "name": "primer",
-  "owner": { "name": "Primer" },
+  "name": "pelota",
+  "owner": { "name": "Pelota" },
   "plugins": [
     {
-      "name": "primer",
+      "name": "pelota",
       "source": "./plugin",
-      "description": "Load your Primer boards (AGENTS.md, post-its, sources) into Claude Code, and let Claude keep them current."
+      "description": "Load your Pelota boards (AGENTS.md, post-its, sources) into Claude Code, and let Claude keep them current."
     }
   ]
 }

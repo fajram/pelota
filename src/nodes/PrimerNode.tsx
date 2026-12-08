@@ -10,18 +10,19 @@ import { AgentIcon } from '../components/AgentIcon'
 
 /**
  * A project box, like a desktop: it is a folder, and the post-its, files (AGENTS.md first),
- * images, sketches, sources and saved conversations inside are files in it. Agents read it through Primer's MCP server and keep
+ * images, sketches, sources and saved conversations inside are files in it. Agents read it through Pelota's MCP server and keep
  * its post-its current, so the next agent picks up from there.
  */
 export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   const editing = useStore((s) => s.editingId === id)
   const isDropTarget = useStore((s) => s.dropTargetId === id)
-  // Agents that have worked here: the names signed on its post-its (a string, so it's stable).
+  // Agents that have worked here: those opened on it from the dock, and the names signed on its
+  // cards (a string, so it's stable).
   const signers = useStore((s) =>
-    [...new Set(s.nodes.flatMap((n) => (n.parentId === id && (n.type === 'idea' || n.type === 'file') && n.data.by ? [n.data.by] : [])))].join('\n'),
+    [...new Set([...(data.agents ?? []), ...s.nodes.flatMap((n) => (n.parentId === id && (n.type === 'idea' || n.type === 'file') && n.data.by ? [n.data.by] : []))])].join('\n'),
   )
   // The smallest the box can be: its content must always fit (a string, so it's stable).
-  // A board still in Primer's own folder (~/Primer) asks where its project lives, until it has cards
+  // A board still in Pelota's own folder (~/Pelota) asks where its project lives, until it has cards
   // or the person chose to keep it there.
   const unplaced = !data.missing && (!data.folder || !!data.workspace)
   const empty = useStore((s) => !s.nodes.some((n) => n.parentId === id && !(n.type === 'file' && n.data.guide)))
@@ -103,7 +104,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
               ref={ref}
               className="primer-title-input nodrag"
               value={data.title}
-              placeholder="Project name"
+              placeholder="Board name"
               onChange={(e) => updatePrimer(id, { title: e.target.value })}
               onBlur={() => setEditing(null)}
               onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && e.currentTarget.blur()}
@@ -124,13 +125,13 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
             <span className="board-where nodrag">
               <button
                 className="link subtle"
-                title={`Keep it in ${data.folder || '~/Primer'}`}
+                title={`Keep it in ${data.folder || '~/Pelota'}`}
                 onClick={() => {
                   keepInHome(id)
                   setKept(true)
                 }}
               >
-                Keep in ~/Primer
+                Keep in ~/Pelota
               </button>
               <button className="button primary small" onClick={pick} title="Put this board in your project's folder, next to its code">
                 Choose folder…
@@ -146,7 +147,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
                 aria-expanded={!!folderMenu}
                 onClick={toggleMenu}
               >
-                {data.missing ? 'Folder missing' : unplaced ? `~/Primer/${folderName(data.folder) || 'Untitled'}` : folderName(data.folder)}
+                {data.missing ? 'Folder missing' : unplaced ? `~/Pelota/${folderName(data.folder) || 'Untitled'}` : folderName(data.folder)}
               </button>
               {folderMenu &&
                 createPortal(

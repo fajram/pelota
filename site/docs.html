@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pelota docs</title>
+<meta name="description" content="How to install Pelota, what a board holds, and every command.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..600&family=Shantell+Sans:wght@500&display=swap">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="8.75" y="8.75" width="10.5" height="10.5" rx="2"/><path d="M15.25 8.75V6.75a2 2 0 00-2-2h-6.5a2 2 0 00-2 2v6.5a2 2 0 002 2h2"/></symbol>
+</svg>
+<div class="page">
+  <header class="top">
+    <a class="mark" href="index.html" aria-label="Pelota, home"><span>Pelota</span><span class="tag">beta</span></a>
+    <nav aria-label="Site">
+      <a href="index.html#features">Features</a>
+      <a href="index.html#how">How it works</a>
+      <a href="docs.html" aria-current="page">Docs</a>
+      <a href="changelog.html">Changelog</a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>Docs</h1>
+    <p>Install, what a board holds, and every command.</p>
+
+    <h2 id="install">Install</h2>
+    <div class="code"><code><span class="ln">$</span>npx pelota</code><button class="copy" data-copy="npx pelota" aria-label="Copy npx pelota"><svg aria-hidden="true"><use href="#copy"/></svg></button></div>
+    <p>Drop your project folder on the canvas, then drag Claude Code or Codex onto the board. The first drag connects it.</p>
+    <p>Pelota then starts when you log in, so it's always running and you can close Terminal.</p>
+    <p class="muted">Needs macOS, Node.js 22 or later, and Claude Code, Codex or both.</p>
+
+    <h2 id="board">What a board holds</h2>
+    <p>A board is a project folder. Its cards are plain files in a <code>pelota/</code> folder beside your code.</p>
+    <dl>
+      <dt>AGENTS.md</dt><dd>Standing instructions every agent follows on this project. Your existing AGENTS.md or CLAUDE.md.</dd>
+      <dt>Post-its</dt><dd>Decisions and next steps, signed by you, Claude Code or Codex. Ones unchanged for a week fade.</dd>
+      <dt>Files and images</dt><dd>Anything you drop on the board, or into its pelota/ folder in Finder.</dd>
+      <dt>Sketches</dt><dd>Draw with the pencil (P). Agents get each sketch as an SVG.</dd>
+      <dt>MCP servers and links</dt><dd>Agents opened on the board start with its MCP servers connected.</dd>
+      <dt>Conversations</dt><dd>Each session is saved to the board as Markdown when it ends. Kept out of git.</dd>
+    </dl>
+
+    <h2 id="commands">Terminal</h2>
+    <dl>
+      <dt><code>npx pelota</code><button class="copy" data-copy="npx pelota" aria-label="Copy npx pelota"><svg aria-hidden="true"><use href="#copy"/></svg></button></dt>
+      <dd>Start Pelota and open the canvas. If it's already running, this just opens it.</dd>
+      <dt><code>npx pelota --uninstall</code><button class="copy" data-copy="npx pelota --uninstall" aria-label="Copy npx pelota --uninstall"><svg aria-hidden="true"><use href="#copy"/></svg></button></dt>
+      <dd>Stop starting Pelota when you log in. It stays off until you turn it back on.</dd>
+      <dt><code>npx pelota --install</code><button class="copy" data-copy="npx pelota --install" aria-label="Copy npx pelota --install"><svg aria-hidden="true"><use href="#copy"/></svg></button></dt>
+      <dd>Start Pelota when you log in again.</dd>
+      <dt><code>claude plugin uninstall pelota@pelota</code><button class="copy" data-copy="claude plugin uninstall pelota@pelota" aria-label="Copy claude plugin uninstall pelota@pelota"><svg aria-hidden="true"><use href="#copy"/></svg></button></dt>
+      <dd>Remove Pelota's plugin from Claude Code.</dd>
+    </dl>
+
+    <h2>Claude Code and Codex</h2>
+    <p>Agents load the board on their own when they start. Two commands keep it in shape:</p>
+    <dl>
+      <dt><code>/pelota:tidy</code>&nbsp;<span class="muted">Claude Code</span></dt>
+      <dt><code>$pelota-tidy</code>&nbsp;<span class="muted">Codex</span></dt>
+      <dd>Links this folder to a board if it isn't yet, saves what changed in the session as post-its, merges duplicates, removes what's done, then arranges the cards in an even grid.</dd>
+      <dt><code>/pelota:consolidate</code>&nbsp;<span class="muted">Claude Code</span></dt>
+      <dt><code>$pelota-consolidate</code>&nbsp;<span class="muted">Codex</span></dt>
+      <dd>Piles the board up to save room: the post-its in one messy pile, and conversations, files, images and links each in a neat stack. Tidying spreads them out again.</dd>
+    </dl>
+
+    <h2 id="questions">Questions</h2>
+    <dl>
+      <dt>Does it change my repo?</dt><dd>Only your AGENTS.md (or CLAUDE.md), when the board's instructions are edited, and a pelota/ folder with the board's cards.</dd>
+      <dt>Which agents work with it?</dt><dd>Claude Code and Codex, on your Mac. Cloud agents can't reach it yet.</dd>
+      <dt>Windows or Linux?</dt><dd>The canvas runs anywhere Node does, but opening agents from it is macOS-only for now.</dd>
+      <dt>An agent has a red dot</dt><dd>Setting it up failed. Hover it to see why, then drag it onto a board to try again.</dd>
+    </dl>
+
+    <h2 id="uninstall">Uninstall</h2>
+    <ol>
+      <li>Run <code>npx pelota --uninstall</code> and <code>claude plugin uninstall pelota@pelota</code>.</li>
+      <li>Remove Pelota's entries from Codex's <code>~/.codex</code> config.</li>
+      <li>Delete <code>~/.pelota</code>. Your boards stay in their folders.</li>
+    </ol>
+  </main>
+
+  <footer class="foot">
+    <span>Not affiliated with Anthropic or OpenAI.</span>
+    <span><a href="docs.html">Docs</a> · <a href="changelog.html">Changelog</a></span>
+  </footer>
+</div>
+<script src="site.js"></script>
+</body>
+</html>

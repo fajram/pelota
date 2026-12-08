@@ -1,9 +1,9 @@
 // A board is a folder, and every card is a file in it:
 //
 //   <folder>/AGENTS.md (or CLAUDE.md)   the board's instructions
-//   <folder>/primer/                    every other card
+//   <folder>/pelota/                    every other card
 //     notes/*.md                        post-its (front matter `by`/`at` when an agent signed one)
-//     sketches/*.svg                    pencil sketches (data-primer-sketch on the root)
+//     sketches/*.svg                    pencil sketches (data-pelota-sketch on the root; data-primer-sketch read too)
 //     links/*.webloc                    links (what Safari makes when a URL is dragged into Finder)
 //     mcp/*.json                        MCP servers: { name, url, token: "$NAME" }
 //     conversations/*.md                saved sessions (gitignored)
@@ -11,7 +11,7 @@
 //     .board.json                       the title and where each card sits
 //
 // assemble() reads every board into the PrimerState the app and agents use; persist() writes a
-// changed state back. ~/.primer keeps only the index (canvases, and which folder each board is)
+// changed state back. ~/.pelota keeps only the index (canvases, and which folder each board is)
 // and a cache (inodes and hashes, so renamed files keep their place). Both run under db's lock.
 import { createHash } from 'node:crypto'
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -23,7 +23,7 @@ import { place } from './place.ts'
 
 // ---------- Types ----------
 
-export type BoxEntry = { id: string; folder: string; x: number; y: number; w: number; h: number }
+export type BoxEntry = { id: string; folder: string; x: number; y: number; w: number; h: number; agents?: string[] }
 export type Index = { format: 2; version: number; canvases: { id: string; name: string; boxes: BoxEntry[] }[] }
 type Layout = { id: string; x: number; y: number; w?: number; h?: number; by?: string; at?: string; session?: string }
 type Meta = { title: string; cards: Record<string, Layout> }
@@ -38,7 +38,7 @@ type Node = StoredNode
 type FileNode = Extract<Node, { type: 'file' }>
 type Box = Extract<Node, { type: 'primer' }>
 
-export const DIR = 'primer'
+export const DIR = 'pelota'
 const META = `${DIR}/.board.json`
 const GUIDES = [AGENTS_MD, 'CLAUDE.md']
 const SUBS = ['notes', 'sketches', 'links', 'mcp', 'conversations'] as const
@@ -54,11 +54,11 @@ export const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'imag
 export const extOf = (name: string) => extname(name).slice(1).toLowerCase()
 export const kindOf = (name: string): FileData['kind'] => (IMAGE.has(extOf(name)) ? 'image' : TEXT.has(extOf(name)) ? 'text' : 'other')
 
-/** Where boards without a folder of their own live: ~/Primer/<title>. */
-export const workspaceRoot = () => process.env.PRIMER_WORKSPACES || join(homedir(), 'Primer')
+/** Where boards without a folder of their own live: ~/Pelota/<title>. */
+export const workspaceRoot = () => process.env.PELOTA_WORKSPACES || join(homedir(), 'Pelota')
 const inWorkspaces = (folder: string) => folder.startsWith(workspaceRoot() + sep)
 /** Deleted cards go here (the macOS Trash), so they can be put back. */
-const trashDir = () => process.env.PRIMER_TRASH || join(homedir(), '.Trash')
+const trashDir = () => process.env.PELOTA_TRASH || join(homedir(), '.Trash')
 
 // ---------- Small file helpers ----------
 
@@ -202,7 +202,7 @@ export function sketchFile(paths: string[], w: number, h: number): string {
   const W = Math.max(1, Math.round(w))
   const H = Math.max(1, Math.round(h))
   const body = paths.map((d) => `  <path d="${d.replace(/[^\d\s.,MLQCZmlqcz-]/g, '')}"/>`).join('\n')
-  return `<svg xmlns="http://www.w3.org/2000/svg" data-primer-sketch="1" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${body}\n</g>\n</svg>\n`
+  return `<svg xmlns="http://www.w3.org/2000/svg" data-pelota-sketch="1" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${body}\n</g>\n</svg>\n`
 }
 function parseSketch(svg: string): { paths: string[]; w?: number; h?: number } {
   const num = (k: string) => Number(new RegExp(`<svg[^>]*\\s${k}="([\\d.]+)`).exec(svg)?.[1]) || undefined
@@ -304,7 +304,7 @@ export function relocate(state: PrimerState, id: string, rel: string) {
 
 // ---------- Reading boards from their folders ----------
 
-/** Every file of a board, relative to its folder: the guide first, then primer/ and its subfolders. */
+/** Every file of a board, relative to its folder: the guide first, then pelota/ and its subfolders. */
 function scan(folder: string): string[] {
   const rels: string[] = []
   const guide = GUIDES.find((g) => isFile(join(folder, g)))
@@ -332,7 +332,9 @@ function readCard(folder: string, rel: string, id: string, layout: Layout | unde
   const size = { ...(layout?.w ? { width: layout.w } : {}), ...(layout?.h ? { height: layout.h } : {}) }
   const small = st.size <= 1_000_000
   try {
-    if (sub === 'notes' && (ext === 'md' || ext === 'txt') && small) return { id, type: 'idea', position: pos, data: parseNote(readFileSync(abs, 'utf8')) }
+    if (sub === 'notes' && (ext === 'md' || ext === 'txt') && small) {
+      return { id, type: 'idea', position: pos, data: { ...parseNote(readFileSync(abs, 'utf8')), edited: new Date(st.mtimeMs).toISOString() } }
+    }
     if (sub === 'links' && (ext === 'webloc' || ext === 'url') && small) {
       const url = parseLink(readFileSync(abs))
       if (url) return { id, type: 'source', position: pos, data: { kind: 'link', url } }
@@ -345,7 +347,7 @@ function readCard(folder: string, rel: string, id: string, layout: Layout | unde
     }
     if (sub === 'sketches' && ext === 'svg' && small) {
       const svg = readFileSync(abs, 'utf8')
-      if (svg.includes('data-primer-sketch')) {
+      if (svg.includes('data-pelota-sketch') || svg.includes('data-primer-sketch')) {
         const sk = parseSketch(svg)
         return { id, type: 'drawing', position: pos, width: layout?.w ?? sk.w, height: layout?.h ?? sk.h, data: { paths: sk.paths } }
       }
@@ -393,6 +395,7 @@ const boxCache = (cache: Cache, id: string): BoxCache => (cache.boxes[id] ??= { 
  */
 function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: Node[]; locs: Map<string, Loc>; dirty: boolean } {
   const { folder } = entry
+  adoptPrimerFolder(folder)
   const there = statOf(folder)?.isDirectory() ?? false
   const meta = readMeta(folder)
   const bc = boxCache(cache, entry.id)
@@ -402,7 +405,7 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     position: { x: entry.x, y: entry.y },
     width: entry.w,
     height: entry.h,
-    data: { title: meta.title || basename(folder), folder, ...(there ? {} : { missing: true }), ...(inWorkspaces(folder) ? { workspace: true } : {}) },
+    data: { title: meta.title || basename(folder), folder, ...(there ? {} : { missing: true }), ...(inWorkspaces(folder) ? { workspace: true } : {}), ...(entry.agents?.length ? { agents: entry.agents } : {}) },
   }
   const locs = new Map<string, Loc>()
   if (!there) return { box, kids: [], locs, dirty: false }
@@ -490,8 +493,13 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     }
     dirty = true
   }
+  // Post-its oldest first, so the newest is drawn on top (in a pile, it's the one you read).
+  const slots = kids.flatMap((n, i) => (n.type === 'idea' ? [i] : []))
+  const notes = slots.map((i) => kids[i]!).sort((a, b) => edited(a).localeCompare(edited(b)))
+  slots.forEach((slot, k) => (kids[slot] = notes[k]!))
   return { box, kids, locs, dirty }
 }
+const edited = (n: Node) => (n.type === 'idea' ? (n.data.edited ?? n.data.at ?? '') : '')
 function free(board: Board, boxId: string, r: { x: number; y: number; w: number; h: number }) {
   return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y)
 }
@@ -518,7 +526,7 @@ export function assemble(index: Index, cache: Cache, now = Date.now()): { state:
 
 // ---------- Writing changes back ----------
 
-/** A box's own workspace, for boards made without a folder: ~/Primer/<title>, numbered if taken. */
+/** A box's own workspace, for boards made without a folder: ~/Pelota/<title>, numbered if taken. */
 export function workspaceFor(taken: (dir: string) => boolean, title: string): string {
   const name = safeName(title, 'Untitled').slice(0, 80)
   let dir = join(workspaceRoot(), name)
@@ -558,7 +566,7 @@ const metaJson = (m: Meta) =>
 /**
  * Write a changed state back: each board's cards into its folder (new ones get files, changed
  * ones are rewritten, deleted ones go to the Trash, moved ones move folders) and its layout into
- * primer/.board.json. Returns the new index. Deleting a board from the canvas leaves its folder.
+ * pelota/.board.json. Returns the new index. Deleting a board from the canvas leaves its folder.
  */
 export function persist(before: { boards: Board[]; locs: Map<string, Loc> }, after: PrimerState, index: Index, cache: Cache, now = Date.now()): Index {
   const locs = locsOf(after)
@@ -575,14 +583,14 @@ export function persist(before: { boards: Board[]; locs: Map<string, Loc> }, aft
       const d = box.data
       // Every board has a folder: one of its own when it was made without one.
       if (!d.folder) d.folder = workspaceFor(taken, d.title)
-      // A workspace Primer made follows the board's title.
+      // A workspace Pelota made follows the board's title.
       const want = d.title.trim() && inWorkspaces(d.folder) ? workspaceFor((dir) => dir !== d.folder && taken(dir), d.title) : d.folder
       if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want)) {
         renameSync(d.folder, want)
         d.folder = want
       }
       folders.add(d.folder)
-      entries.push({ id: box.id, folder: d.folder, x: Math.round(box.position.x), y: Math.round(box.position.y), w: Math.round(box.width ?? 420), h: Math.round(box.height ?? 260) })
+      entries.push({ id: box.id, folder: d.folder, x: Math.round(box.position.x), y: Math.round(box.position.y), w: Math.round(box.width ?? 420), h: Math.round(box.height ?? 260), ...(d.agents?.length ? { agents: d.agents } : {}) })
       if (!existsSync(d.folder)) {
         if (!inWorkspaces(d.folder)) continue // a repo that moved: write nothing until the person picks it again
         mkdirSync(d.folder, { recursive: true })
@@ -662,7 +670,7 @@ function writeBox(
   writeIfChanged(join(folder, META), metaJson({ title: box.data.title, cards }))
 }
 
-/** Move a board to another folder: its primer/ folder goes along. */
+/** Move a board to another folder: its pelota/ folder goes along. */
 export function moveBoard(state: PrimerState, boxId: string, to: string) {
   const box = boxOf(state, boxId)!
   const from = box.data.folder
@@ -670,28 +678,43 @@ export function moveBoard(state: PrimerState, boxId: string, to: string) {
   if (path === from) return
   const other = allBoxes(state).find((b) => b.box.id !== boxId && b.box.data.folder === path)
   if (other) throw new PrimerError(`${path} is already the folder of "${other.box.data.title}".`)
-  if (hasBoard(path)) throw new PrimerError(`${path} already has a board (a primer/ folder): show it instead of moving this one there.`)
+  if (hasBoard(path)) throw new PrimerError(`${path} already has a board (a pelota/ folder): show it instead of moving this one there.`)
   if (existsSync(join(from, DIR))) {
     rmSync(join(path, DIR), { recursive: true, force: true })
     move(join(from, DIR), join(path, DIR))
   }
-  // AGENTS.md in a workspace Primer made comes along, unless the new folder has its own.
+  // AGENTS.md in a workspace Pelota made comes along, unless the new folder has its own.
   const guide = GUIDES.find((g) => isFile(join(from, g)))
   if (guide && inWorkspaces(from) && !GUIDES.some((g) => existsSync(join(path, g)))) move(join(from, guide), join(path, guide))
-  // A workspace Primer made and that's now empty goes away.
+  // A workspace Pelota made and that's now empty goes away.
   if (inWorkspaces(from) && list(from).every((n) => n === '.DS_Store')) rmSync(from, { recursive: true, force: true })
   box.data = { ...box.data, folder: path, title: box.data.title.trim() || existingTitle(path) || basename(path) }
   delete box.data.missing
   delete box.data.workspace
 }
 
-/** Whether a folder already holds a board's cards (a primer/ folder with something in it). */
-export const hasBoard = (folder: string) => list(join(folder, DIR)).some((n) => !ignored(n) || n === META)
+/** Whether a folder already holds a board's cards (a pelota/ folder with something in it). */
+/**
+ * Pelota was called Primer, and a board's cards lived in primer/. Rename it to pelota/ the first
+ * time the board is read (only a primer/ that holds a board: one with .board.json).
+ */
+export function adoptPrimerFolder(folder: string) {
+  const old = join(folder, 'primer')
+  if (existsSync(join(old, '.board.json')) && !existsSync(join(folder, DIR))) {
+    try {
+      renameSync(old, join(folder, DIR))
+    } catch {
+      // read-only or busy: the board shows as new until it can be moved
+    }
+  }
+}
 
-/** Folders to watch for changes made outside Primer (Finder, editors, agents, git). */
+export const hasBoard = (folder: string) => (adoptPrimerFolder(folder), list(join(folder, DIR))).some((n) => !ignored(n) || n === META)
+
+/** Folders to watch for changes made outside Pelota (Finder, editors, agents, git). */
 export const watchedFolders = (index: Index) => index.canvases.flatMap((c) => c.boxes.map((b) => b.folder))
 
-// ---------- From the old format (one primer.json, files in ~/.primer/files) ----------
+// ---------- From the old format (one pelota.json, files in ~/.pelota/files) ----------
 
 type OldBox = { id: string; type: 'primer'; position: { x: number; y: number }; width?: number; height?: number; data: { title?: string; folders?: string[]; agentsMd?: string } }
 
@@ -734,7 +757,7 @@ export function fromOldState(old: { boards: Board[] }, oldFiles: string): Primer
           return null
         }
       }
-      // The guide: the repo's own AGENTS.md/CLAUDE.md wins; different text from Primer is kept beside it.
+      // The guide: the repo's own AGENTS.md/CLAUDE.md wins; different text from Pelota is kept beside it.
       const guideText = oldGuide ? (oldBytes(oldGuide)?.toString('utf8') ?? '') : (b.data.agentsMd ?? '')
       const repoGuide = GUIDES.find((g) => isFile(join(folder, g)))
       const guideId = oldGuide?.id ?? `${b.id}-agents`
@@ -742,7 +765,7 @@ export function fromOldState(old: { boards: Board[] }, oldFiles: string): Primer
       if (repoGuide) {
         const repoText = readFileSync(join(folder, repoGuide), 'utf8')
         if (guideText.trim() && guideText.trim() !== repoText.trim()) {
-          const rel = freeRel(folder, `${DIR}/AGENTS (from Primer).md`, claimed)
+          const rel = freeRel(folder, `${DIR}/AGENTS (from Pelota).md`, claimed)
           writeIfChanged(join(folder, rel), guideText)
           const id = `${guideId}-primer`
           out.push({ id, type: 'file', parentId: b.id, position: { x: guidePos.x + 24, y: guidePos.y + 24 }, width: 200, height: 132, data: { name: basename(rel), kind: 'text' } })

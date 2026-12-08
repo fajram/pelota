@@ -3,22 +3,12 @@ import { create } from 'zustand'
 import type { AppNode, DrawingNode, IdeaNode, PrimerData, PrimerNode, SourceData, SourceNode } from './types'
 import { newId } from './util'
 
-/** First-run hints: drag one agent onto the new board, then the other. */
-export type Coach = { step: 'first' | 'second'; first?: string }
-const COACH_KEY = 'primer-coach'
-const savedCoach = (): Coach | null => {
-  try {
-    return JSON.parse(localStorage.getItem(COACH_KEY) ?? 'null') as Coach | null
-  } catch {
-    return null
-  }
-}
 
 export type Toast = { id: string; message: string; undo?: AppNode[]; tone?: 'error' }
 export type BoardMeta = { id: string; name: string }
 
 /**
- * UI state. The data itself lives on disk (~/.primer/primer.json), shared with the MCP
+ * UI state. The data itself lives on disk (~/.pelota/pelota.json), shared with the MCP
  * server; src/sync.ts loads it, saves the open board's edits, and picks up agents' changes.
  */
 type Store = {
@@ -28,7 +18,7 @@ type Store = {
   boardId: string
   /** Where the data lives on disk (shown in Connect). */
   dataFile: string
-  /** Primer's folder (for setup commands). */
+  /** Pelota's folder (for setup commands). */
   root: string
   loaded: boolean
   offline: boolean
@@ -41,8 +31,6 @@ type Store = {
   tool: 'select' | 'pencil'
   /** A board just created here: opens with its name ready to type. */
   freshBoardId: string | null
-  coach: Coach | null
-  setCoach: (coach: Coach | null) => void
   toast: Toast | null
 
   onNodesChange: (changes: NodeChangeset<AppNode>) => void
@@ -68,7 +56,7 @@ type Store = {
 }
 
 /** Layers per box: its own, then one per card inside (selection lifts by 1000). */
-const LAYER_BAND = 10_000
+export const LAYER_BAND = 10_000
 
 const clean = (nodes: AppNode[]) => nodes.map((n) => ({ ...n, selected: false }))
 
@@ -130,11 +118,6 @@ export const useStore = create<Store>()((set, get) => ({
   openFileId: null,
   tool: 'select',
   freshBoardId: null,
-  coach: savedCoach(),
-  setCoach: (coach) => {
-    localStorage.setItem(COACH_KEY, JSON.stringify(coach))
-    set({ coach })
-  },
   toast: null,
 
   onNodesChange: (changes) => {
@@ -198,7 +181,7 @@ export const useStore = create<Store>()((set, get) => ({
       position,
       width: 480,
       height: 300,
-      data: { title: '', folder: '' }, // the server gives it a folder (~/Primer/<title>) and its AGENTS.md
+      data: { title: '', folder: '' }, // the server gives it a folder (~/Pelota/<title>) and its AGENTS.md
     }
     // Boxes go first so they render beneath loose cards.
     set({ nodes: [node, ...clean(get().nodes)], editingId: id })

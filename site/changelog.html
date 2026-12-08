@@ -3,44 +3,44 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Primer changelog</title>
-<meta name="claude:search" content="The changelog for Primer, a Mac app for project context shared by Claude Code and Codex. It lists each release with its date and what changed, grouped by area. Similar to a release notes page.">
+<title>Pelota changelog</title>
+<meta name="description" content="What's new in each Pelota release.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=Shantell+Sans:wght@500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..600&family=Shantell+Sans:wght@500&display=swap">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="site.css">
 <style>
-.rel{display:grid;grid-template-columns:7rem minmax(0,1fr);gap:.25rem 1.5rem;padding:1.5rem 0;border-top:1px solid var(--rule)}
-.rel .when b{color:var(--ink)}
-.rel:first-child{border-top:0;padding-top:.5rem}
+.rel{display:grid;gap:.75rem;padding-top:2.5rem}
 .rel .when{color:var(--ink-3)}
-.rel .when b{display:block;color:var(--ink);font-weight:500}
-.rel h3{margin:1rem 0 .25rem;color:var(--ink-2);font-weight:550;font-size:13px}
-.rel h3:first-child{margin-top:0}
-.rel ul{padding-top:.25rem}
-.rel p+h3,.rel ul+h3{margin-top:1rem}
+.rel .when b{color:var(--ink);font-weight:500;margin-right:.75rem}
+.rel h3{margin-top:.75rem}
+.rel ul{margin-top:.25rem}
 .status{color:var(--ink-3)}
-@media (max-width:520px){.rel{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
-<div class="shell">
-  <aside class="side">
-    <a class="mark" href="index.html" aria-label="Primer, home">Primer</a>
-    <nav class="sections" aria-label="Site">
-      <a href="index.html">Overview</a>
-      <a href="index.html#install">Install</a>
+<div class="page">
+  <header class="top">
+    <a class="mark" href="index.html" aria-label="Pelota, home"><span>Pelota</span><span class="tag">beta</span></a>
+    <nav aria-label="Site">
+      <a href="index.html#features">Features</a>
+      <a href="index.html#how">How it works</a>
+      <a href="docs.html">Docs</a>
       <a href="changelog.html" aria-current="page">Changelog</a>
     </nav>
-    <p class="ver">v0.1.0 · macOS</p>
-    <nav class="top-links" aria-label="Site"><a href="index.html">Overview</a></nav>
-  </aside>
-  <main class="col">
-    <h1 style="font-weight:550;color:var(--ink)">Changelog</h1>
-    <p style="color:var(--ink-2)">What's new in each release</p>
-    <section class="rule"><h2>Releases</h2></section>
+  </header>
+
+  <main>
+    <h1>Changelog</h1>
+    <p>What's new in each release.</p>
     <div id="log"><p class="status">Loading the changelog…</p></div>
   </main>
+
+  <footer class="foot">
+    <span>Not affiliated with Anthropic or OpenAI.</span>
+    <span><a href="docs.html">Docs</a> · <a href="changelog.html">Changelog</a></span>
+  </footer>
 </div>
 <script>
 {

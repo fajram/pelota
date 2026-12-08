@@ -4,9 +4,8 @@ import { primerOf, useStore } from '../store'
 import { api, launchOnBox } from '../sync'
 import { folderName } from '../util'
 import { AgentIcon } from './AgentIcon'
-import { Coach } from './Coach'
 
-type DockAgent = { id: 'claude-code' | 'codex'; name: string; installed: boolean }
+type DockAgent = { id: 'claude-code' | 'codex'; name: string; installed: boolean; problem?: string }
 
 const INSTALL: Record<DockAgent['id'], string> = {
   'claude-code': 'curl -fsSL https://claude.ai/install.sh | bash',
@@ -57,19 +56,18 @@ export function AgentDock() {
     if (!box) return
     try {
       const r = await launchOnBox(agent.id, boxId)
-      // First-run hints: after one agent, suggest the other; after both, done.
-      const { coach, setCoach } = useStore.getState()
-      if (coach?.step === 'first') setCoach({ step: 'second', first: agent.name })
-      else if (coach?.step === 'second' && agent.name !== coach.first) setCoach(null)
       showToast(
         r.connected
-          ? `Connected ${agent.name} to Primer. Opening it on “${box.data.title || 'Untitled'}”`
+          ? `Connected ${agent.name} to Pelota. Opening it on “${box.data.title || 'Untitled'}”`
           : r.linked
-          ? `Opening ${agent.name} in a new folder, ~/Primer/${folderName(r.folder)}`
+          ? `Opening ${agent.name} in a new folder, ~/Pelota/${folderName(r.folder)}`
           : `Opening ${agent.name} on “${box.data.title || 'Untitled'}”`,
       )
     } catch (e) {
       showToast(e instanceof Error ? e.message : `Couldn't open ${agent.name}`, { tone: 'error' })
+    } finally {
+      // A problem setting it up shows on its icon (and goes once a launch works).
+      void api<{ agents: DockAgent[] }>('/dock').then((r) => setAgents(r.agents), () => {})
     }
   }
 
@@ -106,17 +104,16 @@ export function AgentDock() {
   return (
     <>
       <div className="dock" role="toolbar" aria-label="Agents">
-        <Coach />
         {agents.map((a) => (
           <button
             key={a.id}
-            className={`dock-agent${drag?.agent.id === a.id ? ' is-dragging' : ''}${a.installed ? '' : ' is-missing'}${tipFor === a.id ? ' show-tip' : ''}`}
+            className={`dock-agent${drag?.agent.id === a.id ? ' is-dragging' : ''}${a.installed ? '' : ' is-missing'}${a.problem ? ' has-problem' : ''}${tipFor === a.id ? ' show-tip' : ''}`}
             onPointerDown={onPointerDown(a)}
             aria-label={a.name}
           >
             <AgentIcon name={a.name} />
             <span className="tip" role="tooltip">
-              {a.installed ? `Drag onto a board to open ${a.name} there` : `${a.name} isn't installed`}
+              {!a.installed ? `${a.name} isn't installed` : a.problem ?? `Drag onto a board to open ${a.name} there`}
             </span>
           </button>
         ))}

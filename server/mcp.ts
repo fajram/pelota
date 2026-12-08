@@ -1,15 +1,16 @@
-// Primer's MCP server (stdio). Lets Claude Code and Codex read and
+// Pelota's MCP server (stdio). Lets Claude Code and Codex read and
 // write the same boxes the person sees on the canvas, so no agent starts from scratch.
 //
 //   node server/mcp.ts            (dev)
-//   node plugin/server/primer-mcp.mjs  (bundled into the Claude Code plugin)
+//   node plugin/server/pelota-mcp.mjs  (bundled into the Claude Code plugin)
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
-import { allBoxes, childrenOf } from '../src/model.ts'
+import { allBoxes, childrenOf, daysUnchanged, STALE_DAYS, TIDY_OVER } from '../src/model.ts'
 import { mutate, readState, setFolder } from './db.ts'
 import { boxMarkdown, pathOf, putFile, readBytes, writeText } from './files.ts'
 import { existingTitle, IMAGE_MIME, extOf } from './folders.ts'
+import { arrange, pile } from './place.ts'
 import {
   addNote,
   addSource,
@@ -23,13 +24,14 @@ import {
 } from './ops.ts'
 
 const server = new McpServer(
-  { name: 'primer', version: '0.1.0' },
+  { name: 'pelota', version: '0.1.0' },
   {
     instructions: [
-      'Primer stores the person\'s projects as "boards" on a canvas, like desktops. A board is a project folder: its AGENTS.md holds standing instructions, and its primer/ subfolder holds the post-its, text files, images, sketches, sources and saved past conversations, each a plain file. Claude Code and Codex share these boards, so either can pick up where the other stopped.',
+      'Pelota stores the person\'s projects as "boards" on a canvas, like desktops. A board is a project folder: its AGENTS.md holds standing instructions, and its pelota/ subfolder holds the post-its, text files, images, sketches, sources and saved past conversations, each a plain file. Claude Code and Codex share these boards, so either can pick up where the other stopped.',
       "When you start work on a project, call get_board (with the board, or the folder you're working in) and follow its AGENTS.md. The post-its are the project's current state.",
       'Keep the board current, so the next agent (possibly a different tool) can continue: when a decision is made or work is done, add a post-it for it, update post-its that changed, and remove ones that are done or wrong. One short point per post-it (under ~200 characters).',
       'Do this before you finish a meaningful piece of work. Change post-its others wrote only when they are clearly out of date.',
+      `Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${TIDY_OVER} post-its, or ones unchanged for ${STALE_DAYS} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
       'Look at the board\'s images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail.',
     ].join('\n'),
   },
@@ -46,7 +48,7 @@ function clientName(): string {
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] })
 
-/** Run a tool body; turn Primer errors into readable tool errors. */
+/** Run a tool body; turn Pelota errors into readable tool errors. */
 function tool<A>(fn: (args: A) => string) {
   return async (args: A) => {
     try {
@@ -64,7 +66,7 @@ server.registerTool(
   'list_boards',
   {
     title: 'List boards',
-    description: 'List every Primer board (project) on every canvas, with its id and folder.',
+    description: 'List every Pelota board (project) on every canvas, with its id and folder.',
     annotations: { readOnlyHint: true },
   },
   tool(() => {
@@ -98,8 +100,8 @@ server.registerTool(
   tool(({ board: box, folder }: { board?: string; folder?: string }) => {
     const state = readState()
     if (box) return boxMarkdown(state, findBox(state, box))
-    // No box named: the one this session was opened on (PRIMER_BOX), else the folder's.
-    if (!folder && process.env.PRIMER_BOX) return boxMarkdown(state, findBox(state, process.env.PRIMER_BOX))
+    // No box named: the one this session was opened on (PELOTA_BOX), else the folder's.
+    if (!folder && process.env.PELOTA_BOX) return boxMarkdown(state, findBox(state, process.env.PELOTA_BOX))
     const dir = folder || process.cwd()
     const ref = boxForFolder(state, dir)
     if (!ref) throw new PrimerError(`No board has ${dir} as its folder. Use link_folder or create_board, or pass a board (list_boards shows them).`)
@@ -147,6 +149,78 @@ server.registerTool(
   tool(({ id }: { id: string }) => {
     mutate((s) => removeNote(s, id))
     return 'Removed the post-it.'
+  }),
+)
+
+server.registerTool(
+  'tidy_board',
+  {
+    title: 'Tidy a board',
+    description: `List a board's post-its with how long each has been unchanged, and how to clean them up: merge duplicates, remove what's done or no longer true, keep it to about ${TIDY_OVER}. It changes nothing itself; use update_note and remove_note.`,
+    inputSchema: { board: boxArg },
+    annotations: { readOnlyHint: true },
+  },
+  tool(({ board }: { board: string }) => {
+    const ref = findBox(readState(), board)
+    const notes = childrenOf(ref.board, ref.box.id).flatMap((n) => (n.type === 'idea' && n.data.text.trim() ? [{ id: n.id, d: n.data }] : []))
+    if (!notes.length) return `"${ref.box.data.title}" has no post-its: nothing to tidy.`
+    const now = Date.now()
+    const list = notes
+      .map(({ id, d }) => {
+        const days = daysUnchanged(d, now)
+        const age = days === 0 ? 'today' : days === 1 ? '1 day' : `${days} days`
+        return `- ${d.text.trim().replace(/\n+/g, ' ')} [id ${id}, by ${d.by ?? 'the person'}, unchanged ${age}]`
+      })
+      .join('\n')
+    return [
+      `# Post-its on "${ref.box.data.title}" (${notes.length})`,
+      list,
+      '## How to tidy',
+      [
+        `- Read the project first if you need to: a post-it is only stale if it's no longer true. Old but still true stays.`,
+        `- Merge post-its that say the same thing: update_note one of them with the combined point, remove_note the others.`,
+        `- Remove post-its that are done, decided differently, or no longer true. If a done item still matters, fold it into the post-it about what's next.`,
+        `- Rewrite vague ones into one short, concrete point.`,
+        `- Leave the person's own post-its (by the person) unless they're clearly done; when unsure, ask.`,
+        `- Aim for about ${TIDY_OVER} post-its or fewer. Removed post-its go to the Trash, so the person can get them back.`,
+        `- Afterwards, say in one line what you merged and removed.`,
+      ].join('\n'),
+    ].join('\n\n')
+  }),
+)
+
+server.registerTool(
+  'arrange_board',
+  {
+    title: 'Arrange a board',
+    description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in an even grid, keeping their reading order, with AGENTS.md first. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
+    inputSchema: { board: boxArg },
+    annotations: { idempotentHint: true },
+  },
+  tool(({ board }: { board: string }) => {
+    const { result } = mutate((s) => {
+      const ref = findBox(s, board)
+      return { title: ref.box.data.title, moved: arrange(ref.board, ref.box.id) }
+    })
+    return result.moved ? `Arranged "${result.title}" in a grid (${result.moved} ${result.moved === 1 ? 'card' : 'cards'} moved).` : `"${result.title}" was already tidy.`
+  }),
+)
+
+server.registerTool(
+  'pile_board',
+  {
+    title: 'Pile up a board',
+    description: "Consolidate a board into piles, one per kind of card: the post-its in one messy pile (like real ones), and conversations, files, images and sketches, and links each in a neat deck, with AGENTS.md on its own. Only when the person asks (e.g. /pelota:consolidate). It changes positions only; arrange_board spreads them out again.",
+    inputSchema: { board: boxArg },
+    annotations: { idempotentHint: true },
+  },
+  tool(({ board }: { board: string }) => {
+    const { result } = mutate((s) => {
+      const ref = findBox(s, board)
+      return { title: ref.box.data.title, piles: pile(ref.board, ref.box.id) }
+    })
+    if (!result.piles.length) return `"${result.title}" has no cards to pile up.`
+    return `Piled up "${result.title}": ${result.piles.map((p) => `${p.kind} (${p.count})`).join(', ')}.`
   }),
 )
 
@@ -247,7 +321,7 @@ server.registerTool(
   {
     title: "Set a board's folder",
     description:
-      "Make a folder (e.g. a repo) the board's folder, and agents working in that folder load the board automatically. If the folder already has a board (a primer/ subfolder), the board shows that one's cards; otherwise its primer/ subfolder (post-its, files, sketches) moves there.",
+      "Make a folder (e.g. a repo) the board's folder, and agents working in that folder load the board automatically. If the folder already has a board (a pelota/ subfolder), the board shows that one's cards; otherwise its pelota/ subfolder (post-its, files, sketches) moves there.",
     inputSchema: { board: boxArg, folder: z.string().describe('Absolute path, e.g. the current working directory.') },
   },
   tool(({ board: box, folder }: { board: string; folder: string }) => {
@@ -264,7 +338,7 @@ server.registerTool(
   'create_board',
   {
     title: 'Create a board',
-    description: "Create a new board (project) for a folder, optionally on a named canvas. Without a folder it gets one of its own, ~/Primer/<title>.",
+    description: "Create a new board (project) for a folder, optionally on a named canvas. Without a folder it gets one of its own, ~/Pelota/<title>.",
     inputSchema: {
       title: z.string().min(1).max(120),
       canvas: z.string().optional().describe('Canvas name or id. Default: the first canvas.'),
@@ -281,7 +355,7 @@ server.registerTool(
 server.registerTool(
   'search',
   {
-    title: 'Search Primer',
+    title: 'Search Pelota',
     description: 'Search every board: titles, AGENTS.md, post-its and sources.',
     inputSchema: { query: z.string().min(1).max(200) },
     annotations: { readOnlyHint: true },

@@ -1,6 +1,8 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/inter'
+import '@fontsource-variable/geist-mono'
 import '@fontsource/shantell-sans/500.css'
 import '@xyflow/react/dist/style.css'
 import './index.css'

@@ -1,9 +1,9 @@
-// Keeps the canvas in sync with Primer's data file (via the local API), both ways:
+// Keeps the canvas in sync with Pelota's data file (via the local API), both ways:
 // - the person's edits are saved shortly after they happen (only the cards that changed);
 // - changes from agents, Finder and editors are pushed by the server (/api/events) and appear at
 //   once; polling is only the fallback while that stream is down.
 import { nextBoardName, storedFields, type PrimerState, type StoredNode } from './model'
-import { useStore } from './store'
+import { LAYER_BAND, useStore } from './store'
 import type { AppNode } from './types'
 
 const SAVE_DELAY_MS = 300
@@ -23,15 +23,53 @@ let applyingRemote = false
 
 const json = (n: StoredNode) => JSON.stringify(storedFields(n))
 
+/** Said whenever the canvas can't reach Pelota's server (it stopped, or the Mac restarted). */
+export const NOT_RUNNING = "Pelota isn't running. Start it again with npx pelota, and your changes will save."
+
 export async function api<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
+  let res: Response
+  try {
+    res = await fetch(`/api${path}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new Error(NOT_RUNNING) // a network error: nothing is listening
+  }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string }
   if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`)
   return data
+}
+
+/**
+ * Cards an agent added or moved would keep stale layers (or none, under everything; see
+ * bringToFront). Put them above their board's other cards, in the
+ * server's order: so after piling, the newest post-it is on top.
+ */
+function restack(nodes: AppNode[], local: Map<string, AppNode>) {
+  const moved = (n: AppNode) => {
+    const mine = local.get(n.id)
+    return !mine || mine.position.x !== n.position.x || mine.position.y !== n.position.y
+  }
+  if (!nodes.some((n) => n.parentId && moved(n))) return
+  // No layers yet (nothing clicked since loading): give each board its band, in the current order.
+  if (nodes.some((n) => !n.parentId && n.zIndex === undefined))
+    nodes
+      .map((n, i) => ({ n, i }))
+      .filter(({ n }) => !n.parentId)
+      .sort((a, b) => (a.n.zIndex ?? 0) - (b.n.zIndex ?? 0) || a.i - b.i)
+      .forEach(({ n, i }, k) => (nodes[i] = { ...n, zIndex: (k + 1) * LAYER_BAND }))
+  for (const box of nodes) {
+    if (box.parentId) continue
+    const kids = nodes.map((n, i) => ({ n, i })).filter(({ n }) => n.parentId === box.id)
+    if (!kids.some(({ n }) => moved(n))) continue
+    const order = [...kids.filter(({ n }) => !moved(n)).sort((a, b) => (a.n.zIndex ?? 0) - (b.n.zIndex ?? 0) || a.i - b.i), ...kids.filter(({ n }) => moved(n))]
+    order.forEach(({ n, i }, rank) => {
+      const z = box.zIndex! + 1 + rank
+      if (n.zIndex !== z) nodes[i] = { ...n, zIndex: z }
+    })
+  }
 }
 
 /** Show a board from the server's state, keeping React Flow's measurements for unchanged cards. */
@@ -49,6 +87,7 @@ function applyBoard(state: PrimerState & { file?: string; root?: string }, board
     return { ...n, ...fixed, measured: mine?.measured, selected: mine?.selected, zIndex: mine?.zIndex } as AppNode
   })
   if (editing && !nodes.some((n) => n.id === editing.id)) nodes.push(editing)
+  restack(nodes, local)
   applyingRemote = true
   useStore.setState({
     nodes,
@@ -103,7 +142,8 @@ function flush(): Promise<void> {
     })
     .catch((e: unknown) => {
       useStore.setState({ offline: true })
-      useStore.getState().showToast(`Couldn't save: ${e instanceof Error ? e.message : 'error'}`, { tone: 'error' })
+      const message = e instanceof Error ? e.message : 'error'
+      useStore.getState().showToast(message === NOT_RUNNING ? message : `Couldn't save: ${message}`, { tone: 'error' })
     })
     .finally(() => {
       inflight = null
@@ -226,14 +266,6 @@ export async function dropFolder(name: string, entries: string[], at: { x: numbe
   const { dropped } = await api<{ dropped: { box: string; folder: string; existed: boolean } | null }>('/drop-folder', { name, entries, canvas: useStore.getState().boardId, ...at })
   if (dropped) await refresh()
   return dropped
-}
-
-/** The first board, from a project folder (native picker) or blank. Null if the person cancelled. */
-export async function startProject(pick: boolean) {
-  await flush()
-  const { started } = await api<{ started: { box: string; title: string; imported: string | null } | null }>('/start', { pick, canvas: useStore.getState().boardId })
-  if (started) await refresh()
-  return started
 }
 
 export const revealFolder = (box: string) => api('/box', { op: 'reveal-folder', box })

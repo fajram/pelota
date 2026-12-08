@@ -1,7 +1,7 @@
-import { ChevronDownIcon, PlusIcon, TrashIcon } from '@primer/octicons-react'
+import { ChevronDownIcon, TrashIcon } from '@primer/octicons-react'
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
-import { deleteBoard, newBoard, renameBoard, switchBoard } from '../sync'
+import { api, deleteBoard, newBoard, renameBoard, switchBoard } from '../sync'
 
 /** Top-left: the open canvas's name (click to rename) and a menu to switch, add or delete canvases. */
 export function BoardBar() {
@@ -25,6 +25,14 @@ export function BoardBar() {
     if (renaming) inputRef.current?.select()
   }, [renaming])
 
+  // Pelota turned starting at login on by itself (its first run): say so, once.
+  useEffect(() => {
+    void api<{ on: boolean; auto: boolean }>('/login-item').then(
+      (r) => r.auto && useStore.getState().showToast('Pelota now starts when you log in, so it’s always running. To turn that off: npx pelota --uninstall'),
+      () => {},
+    )
+  }, [])
+
   // Close the menu on outside click.
   useEffect(() => {
     if (!menu) return
@@ -39,25 +47,35 @@ export function BoardBar() {
   return (
     <div className="board-bar" ref={barRef}>
       {renaming ? (
-        <input
-          ref={inputRef}
-          className="board-name"
-          value={board.name}
-          placeholder="Name this canvas"
-          aria-label="Canvas name"
-          onChange={(e) => renameBoard(e.target.value)}
-          onBlur={() => setRenaming(false)}
-          onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && e.currentTarget.blur()}
-        />
+        // The field is as wide as its text (an invisible copy sizes it), like the name it replaces.
+        <span className="board-name-wrap is-editing">
+          <span className="board-name board-name-sizer" aria-hidden>
+            {board.name || 'Name this canvas'}
+          </span>
+          <input
+            ref={inputRef}
+            className="board-name"
+            value={board.name}
+            placeholder="Name this canvas"
+            aria-label="Canvas name"
+            onChange={(e) => renameBoard(e.target.value)}
+            onBlur={() => setRenaming(false)}
+            onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && e.currentTarget.blur()}
+          />
+        </span>
       ) : (
-        <button className="board-name" onClick={() => setRenaming(true)} title="Rename canvas">
-          {nameOf(board.name)}
-        </button>
+        <span className="board-name-wrap">
+          <button className="board-name" onClick={() => setRenaming(true)}>
+            {nameOf(board.name)}
+          </button>
+          <span className="tip" role="tooltip">Rename canvas</span>
+        </span>
       )}
       <button className="board-switch" onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-label="Canvases">
         <ChevronDownIcon size={12} />
+        {!menu && <span className="tip" role="tooltip">Canvases</span>}
       </button>
-      {offline && <span className="offline">Not saving: is the Primer server running?</span>}
+      {offline && <span className="offline">Not saving: Pelota isn't running</span>}
       {menu && (
         <div className="menu board-menu" role="menu">
           {boards.map((b, i) => (
@@ -76,27 +94,25 @@ export function BoardBar() {
                 <button
                   className="board-delete"
                   aria-label={`Delete “${nameOf(b.name, i)}”`}
-                  title="Delete canvas"
                   onClick={() => {
                     if (window.confirm(`Delete “${nameOf(b.name, i)}”? Its boards’ folders and files stay where they are.`)) deleteBoard(b.id)
                     setMenu(false)
                   }}
                 >
                   <TrashIcon size={14} />
+                  <span className="tip" role="tooltip">Delete canvas</span>
                 </button>
               )}
             </div>
           ))}
           <button
             className="board-new"
-            aria-label="New canvas"
-            title="New canvas"
             onClick={() => {
               newBoard()
               setMenu(false)
             }}
           >
-            <PlusIcon size={16} />
+            New canvas
           </button>
         </div>
       )}

@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-/** Where Primer keeps everything: ~/.primer (PRIMER_HOME overrides). */
-export const primerHome = () => process.env.PRIMER_HOME || join(homedir(), '.primer')
+/** Where Pelota keeps everything: ~/.pelota (PELOTA_HOME overrides). */
+export const pelotaHome = () => process.env.PELOTA_HOME || join(homedir(), '.pelota')

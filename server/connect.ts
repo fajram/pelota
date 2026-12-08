@@ -1,12 +1,12 @@
-// One-click setup for the two agents Primer supports: Claude Code and Codex.
+// One-click setup for the two agents Pelota supports: Claude Code and Codex.
 //
-// Claude Code: the Primer plugin (MCP server + a session hook that loads the box + /primer:*
+// Claude Code: the Pelota plugin (MCP server + a session hook that loads the box + /pelota:*
 // commands), installed through its CLI.
-// Codex: Primer's MCP server in ~/.codex/config.toml, plus a short block in Codex's global
+// Codex: Pelota's MCP server in ~/.codex/config.toml, plus a short block in Codex's global
 // ~/.codex/AGENTS.md telling it to load the box at the start of a task and keep it current
 // (Codex has no session hooks, so this is how it gets the same behavior).
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +16,7 @@ export type AgentStatus = { id: AgentId; name: string; status: 'connected' | 're
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 const RUN = join(ROOT, 'plugin/server/run.sh')
-const MCP = join(ROOT, 'plugin/server/primer-mcp.mjs')
+const MCP = join(ROOT, 'plugin/server/pelota-mcp.mjs')
 
 const run = (cmd: string, args: string[]) =>
   new Promise<{ ok: boolean; out: string }>((resolve) =>
@@ -27,26 +27,69 @@ const has = async (bin: string) => (await run('sh', ['-c', `command -v ${bin}`])
 const codexDir = () => join(homedir(), '.codex')
 const codexConfig = () => join(codexDir(), 'config.toml')
 const codexAgentsMd = () => join(codexDir(), 'AGENTS.md')
+/** Claude Code's /pelota:<command>s, which Codex gets as skills ($pelota-<command>). */
+const COMMANDS = ['tidy', 'consolidate']
+const codexSkillDir = (command: string) => join(codexDir(), 'skills', `pelota-${command}`)
+const codexSkill = (command: string) => join(codexSkillDir(command), 'SKILL.md')
+/** Skills Primer (Pelota's old name) wrote, removed when Codex is connected again. */
+const primerSkills = () => ['tidy', 'consolidate'].map((c) => join(codexDir(), 'skills', `primer-${c}`))
 const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '')
 
-const BEGIN = '<!-- primer:begin -->'
-const END = '<!-- primer:end -->'
+/**
+ * What went wrong the last time Pelota set up each agent, in plain words. The dock shows it on the
+ * agent's icon until a later attempt works.
+ */
+const problems = new Map<AgentId, string>()
+export const agentProblem = (id: AgentId) => problems.get(id)
+
+/** The last line a CLI printed, for an error message (its own wording, without the noise). */
+const lastLine = (out: string) => out.trim().split('\n').at(-1)?.replace(/^(error|✘|x)\s*:?\s*/i, '').trim() ?? ''
+const tilde = (path: string) => path.replace(homedir(), '~')
+/** Write a file Codex reads, or explain plainly why it couldn't be written. */
+function writeCodexFile(path: string, text: string) {
+  try {
+    writeFileSync(path, text)
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    const why = code === 'EACCES' || code === 'EPERM' ? "Pelota isn't allowed to change it" : code === 'EROFS' ? "it's on a read-only disk" : (e as Error).message
+    const message = `Couldn't connect Codex: ${tilde(path)} can't be changed (${why}).`
+    problems.set('codex', message)
+    throw new Error(message)
+  }
+}
+
+const BEGIN = '<!-- pelota:begin -->'
+const END = '<!-- pelota:end -->'
 /** What Codex reads before every task, so it loads the box and keeps it current. */
 const CODEX_GUIDE = `${BEGIN}
-## Primer (project context shared with Claude Code)
+## Pelota (project context shared with Claude Code)
 
-When the \`primer\` MCP tools are available:
+When the \`pelota\` MCP tools are available:
 - At the start of a task, call \`get_board\` with \`folder\` set to the current working directory (or the board named in the request) and follow the board's AGENTS.md. Its post-its are the project's current state.
 - Keep the board current as you work: \`add_note\` for each decision or next step (one short point each), \`update_note\` for ones that changed, \`remove_note\` for ones that are done. Do this before you finish.
 - If no board is linked to this folder and the work belongs to a project, offer to link one (\`link_folder\`).
+- When the person asks to tidy, save or organize the board, use the \`pelota-tidy\` skill; to pile it up or consolidate it, \`pelota-consolidate\`.
 ${END}`
 
-const tomlSection = `[mcp_servers.primer]\ncommand = "sh"\nargs = [${JSON.stringify(RUN)}, ${JSON.stringify(MCP)}]\n`
-const withoutSection = (toml: string) => toml.replace(/^\[mcp_servers\.primer\][\s\S]*?(?=^\[|(?![\s\S]))/m, '').trimEnd()
-const withoutGuide = (md: string) => md.replace(new RegExp(`\\n*${BEGIN}[\\s\\S]*?${END}\\n*`), '\n').trim()
+/**
+ * A plugin command as a Codex skill: the same steps, from the plugin's command file, so the two
+ * agents do it the same way.
+ */
+function codexSkillText(command: string): string {
+  const file = read(join(ROOT, 'plugin', 'commands', `${command}.md`))
+  const description = /^description: (.+)$/m.exec(file)?.[1] ?? ''
+  const body = file.replace(/^---[\s\S]*?---\s*/, '').replace(' ("$ARGUMENTS")', '').trim()
+  return `---\nname: pelota-${command}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`
+}
 
-/** Codex is connected when both its MCP server entry and the guide are in place. */
-export const codexConnected = () => /^\[mcp_servers\.primer\]/m.test(read(codexConfig())) && read(codexAgentsMd()).includes(BEGIN)
+const tomlSection = `[mcp_servers.pelota]\ncommand = "sh"\nargs = [${JSON.stringify(RUN)}, ${JSON.stringify(MCP)}]\n`
+// Both remove Primer's entries too (Pelota's old name), so connecting replaces them.
+const withoutSection = (toml: string) => toml.replace(/^\[mcp_servers\.(?:pelota|primer)\][\s\S]*?(?=^\[|(?![\s\S]))/gm, '').trimEnd()
+const withoutGuide = (md: string) => md.replace(/\n*<!-- (?:pelota|primer):begin -->[\s\S]*?<!-- (?:pelota|primer):end -->\n*/g, '\n').trim()
+
+/** Codex is connected when its MCP server entry, the guide and the current skills are in place. */
+export const codexConnected = () =>
+  /^\[mcp_servers\.pelota\]/m.test(read(codexConfig())) && read(codexAgentsMd()).includes(BEGIN) && COMMANDS.every((c) => read(codexSkill(c)) === codexSkillText(c))
 
 export async function agentStatuses(): Promise<AgentStatus[]> {
   // Claude Code: is the plugin installed and enabled?
@@ -56,7 +99,7 @@ export async function agentStatuses(): Promise<AgentStatus[]> {
     const list = await run('claude', ['plugin', 'list', '--json'])
     try {
       const plugins = JSON.parse(list.out.slice(list.out.indexOf('['))) as { id: string; enabled: boolean }[]
-      if (plugins.some((p) => p.id === 'primer@primer' && p.enabled)) claude = 'connected'
+      if (plugins.some((p) => p.id === 'pelota@pelota' && p.enabled)) claude = 'connected'
     } catch {
       // unreadable list: offer to connect
     }
@@ -72,31 +115,55 @@ export async function agentStatuses(): Promise<AgentStatus[]> {
 
 export async function connectAgent(id: AgentId): Promise<void> {
   if (id === 'claude-code') {
-    for (const args of [
-      ['plugin', 'marketplace', 'add', ROOT],
-      ['plugin', 'install', 'primer@primer'],
-    ]) {
-      const r = await run('claude', args)
-      if (!r.ok && !/already/i.test(r.out)) throw new Error(r.out.trim().split('\n').at(-1) || "Couldn't install the plugin.")
+    // Primer's marketplace is this same folder under the old name: while it's there, adding the
+    // folder again changes nothing and pelota@pelota isn't found.
+    await retirePrimerPlugin()
+    const add = await run('claude', ['plugin', 'marketplace', 'add', ROOT])
+    let r = add.ok || /already/i.test(add.out) ? await run('claude', ['plugin', 'install', 'pelota@pelota']) : add
+    // A marketplace Claude Code read before the plugin was renamed: read it again, and retry once.
+    if (!r.ok && !/already/i.test(r.out) && /not found in marketplace|out of date/i.test(r.out)) {
+      await run('claude', ['plugin', 'marketplace', 'update', 'pelota'])
+      r = await run('claude', ['plugin', 'install', 'pelota@pelota'])
     }
+    if (!r.ok && !/already/i.test(r.out)) {
+      const detail = lastLine(r.out)
+      const message = `Claude Code couldn't install Pelota's plugin${detail ? ` (${detail})` : ''}. Drag it onto a board to try again.`
+      problems.set('claude-code', message)
+      throw new Error(message)
+    }
+    problems.delete('claude-code')
     return
   }
-  // Codex. Replace any earlier Primer entries; keep everything else.
-  mkdirSync(codexDir(), { recursive: true })
+  // Codex. Replace any earlier Pelota entries; keep everything else.
+  try {
+    mkdirSync(codexDir(), { recursive: true })
+  } catch {
+    // reported by the write below
+  }
   const toml = withoutSection(read(codexConfig()))
-  writeFileSync(codexConfig(), `${toml ? toml + '\n\n' : ''}${tomlSection}`)
+  writeCodexFile(codexConfig(), `${toml ? toml + '\n\n' : ''}${tomlSection}`)
   const md = withoutGuide(read(codexAgentsMd()))
-  writeFileSync(codexAgentsMd(), `${md ? md + '\n\n' : ''}${CODEX_GUIDE}\n`)
+  writeCodexFile(codexAgentsMd(), `${md ? md + '\n\n' : ''}${CODEX_GUIDE}\n`)
+  for (const c of COMMANDS) {
+    try {
+      mkdirSync(codexSkillDir(c), { recursive: true })
+    } catch {
+      // reported by the write below
+    }
+    writeCodexFile(codexSkill(c), codexSkillText(c))
+  }
+  for (const dir of primerSkills()) rmSync(dir, { recursive: true, force: true })
+  problems.delete('codex')
 }
 
-/** Is Primer's plugin installed in Claude Code? (Read from its files: quicker than `claude plugin list`.) */
+/** Is Pelota's plugin installed in Claude Code? (Read from its files: quicker than `claude plugin list`.) */
 export const claudeConnected = () => pluginCopy() !== null
 
 /** Where Claude Code keeps its own copy of the plugin, if it's installed. */
 function pluginCopy(): string | null {
   try {
     const installed = JSON.parse(read(join(homedir(), '.claude', 'plugins', 'installed_plugins.json')))
-    const path = installed?.plugins?.['primer@primer']?.[0]?.installPath
+    const path = installed?.plugins?.['pelota@pelota']?.[0]?.installPath
     return typeof path === 'string' && existsSync(path) ? path : null
   } catch {
     return null
@@ -115,18 +182,54 @@ function sameFiles(src: string, copy: string): boolean {
   return true
 }
 
+/** Is Primer's plugin (Pelota's old name) still installed in Claude Code? */
+const primerPluginInstalled = () => {
+  try {
+    return !!JSON.parse(read(join(homedir(), '.claude', 'plugins', 'installed_plugins.json')))?.plugins?.['primer@primer']
+  } catch {
+    return false
+  }
+}
+/** Is Primer's marketplace still in Claude Code? */
+const primerMarketplace = () => {
+  try {
+    return !!JSON.parse(read(join(homedir(), '.claude', 'plugins', 'known_marketplaces.json')))?.primer
+  } catch {
+    return false
+  }
+}
+/** Remove Primer's plugin and marketplace from Claude Code: Pelota's plugin replaces them. */
+async function retirePrimerPlugin() {
+  if (primerPluginInstalled()) await run('claude', ['plugin', 'uninstall', 'primer@primer'])
+  if (primerMarketplace()) await run('claude', ['plugin', 'marketplace', 'remove', 'primer'])
+}
+
+/**
+ * Pelota was called Primer: replace what Primer set up in each agent that has it (Claude Code's
+ * plugin, Codex's MCP server, instructions and skills), at startup. Says nothing; a failure shows
+ * on the agent's dock icon like any other.
+ */
+export async function agentsFromPrimer(): Promise<void> {
+  if (primerPluginInstalled() && !claudeConnected()) await connectAgent('claude-code').catch(() => {})
+  else await retirePrimerPlugin()
+  if (/^\[mcp_servers\.primer\]/m.test(read(codexConfig())) || read(codexAgentsMd()).includes('<!-- primer:begin -->')) await connectAgent('codex').catch(() => {})
+}
+
 let refreshing: Promise<boolean> | null = null
 /**
  * Claude Code runs the plugin from a copy it made at install time, and refreshes that copy only
- * when the version changes. After Primer is updated or rebuilt, the copy can be stale (an old
+ * when the version changes. After Pelota is updated or rebuilt, the copy can be stale (an old
  * server can't read new boards), so reinstall it. New sessions get the fresh copy. True if refreshed.
  */
 export function refreshClaudePlugin(): Promise<boolean> {
   refreshing ??= (async () => {
     const copy = pluginCopy()
     if (!copy || sameFiles(join(ROOT, 'plugin'), copy)) return false
-    await run('claude', ['plugin', 'uninstall', 'primer@primer'])
-    for (const args of [['plugin', 'marketplace', 'add', ROOT], ['plugin', 'install', 'primer@primer']]) await run('claude', args)
+    await run('claude', ['plugin', 'uninstall', 'pelota@pelota'])
+    for (const args of [['plugin', 'marketplace', 'add', ROOT], ['plugin', 'install', 'pelota@pelota']]) await run('claude', args)
+    // If the reinstall failed, the plugin is gone: say so on the dock (the next launch retries).
+    if (!pluginCopy()) problems.set('claude-code', "Pelota's plugin couldn't be updated in Claude Code. Drag it onto a board to try again.")
+    else problems.delete('claude-code')
     return true
   })().finally(() => (refreshing = null))
   return refreshing
@@ -134,11 +237,12 @@ export function refreshClaudePlugin(): Promise<boolean> {
 
 export async function disconnectAgent(id: AgentId): Promise<void> {
   if (id === 'claude-code') {
-    const r = await run('claude', ['plugin', 'uninstall', 'primer@primer'])
-    if (!r.ok && !/not installed|not found/i.test(r.out)) throw new Error(r.out.trim().split('\n').at(-1) || "Couldn't remove the plugin.")
+    const r = await run('claude', ['plugin', 'uninstall', 'pelota@pelota'])
+    if (!r.ok && !/not installed|not found/i.test(r.out)) throw new Error(`Claude Code couldn't remove Pelota's plugin${lastLine(r.out) ? ` (${lastLine(r.out)})` : ''}.`)
     return
   }
   if (existsSync(codexConfig())) writeFileSync(codexConfig(), withoutSection(read(codexConfig())) + '\n')
   if (existsSync(codexAgentsMd())) writeFileSync(codexAgentsMd(), withoutGuide(read(codexAgentsMd())) + '\n')
+  for (const dir of [...COMMANDS.map(codexSkillDir), ...primerSkills()]) rmSync(dir, { recursive: true, force: true })
 }
 

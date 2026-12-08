@@ -3,7 +3,7 @@ import { NodeResizer, type NodeProps } from '@xyflow/react'
 import { openFile } from '../sync'
 import { useStore } from '../store'
 import type { FileNode as FileNodeType } from '../types'
-import { ago, conversationTitle } from '../util'
+import { ago, conversationTitle, shortAgent } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
 
 /** The preview without Markdown noise: first lines, no heading marks or bold. */
@@ -77,7 +77,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
       {data.by && (
         <footer title={data.at ? new Date(data.at).toLocaleString() : undefined}>
           <AgentIcon name={data.by} tiny />
-          <span className="idea-by">{data.by}</span>
+          <span className="idea-by">{shortAgent(data.by)}</span>
           {data.at && <span className="idea-at">{ago(data.at)}</span>}
         </footer>
       )}

@@ -1,4 +1,4 @@
-// Operations on Primer's state, used by the MCP server (agents) and the local API (the app).
+// Operations on Pelota's state, used by the MCP server (agents) and the local API (the app).
 // Each takes the state, changes it in place, and returns a result. Run them inside db.mutate().
 import { randomUUID } from 'node:crypto'
 import { place } from './place.ts'
@@ -112,7 +112,7 @@ function findBoard(state: PrimerState, board?: string): Board {
 }
 
 /**
- * A new board on a canvas, for a folder (absolute path; empty: persist makes ~/Primer/<title>).
+ * A new board on a canvas, for a folder (absolute path; empty: persist makes ~/Pelota/<title>).
  * A folder is one board's: making a second board for it is refused.
  */
 export function createBox(state: PrimerState, opts: { title: string; board?: string; folder?: string }) {
@@ -178,8 +178,8 @@ export function applyPatch(state: PrimerState, boardId: string, upserts: StoredN
     .map((n): StoredNode => {
       const old = current.get(n.id)
       if (n.type === 'primer') {
-        const { folder, missing, workspace } = old?.type === 'primer' ? old.data : { folder: '', missing: undefined, workspace: undefined }
-        return { ...n, data: { title: n.data.title, folder, ...(missing ? { missing } : {}), ...(workspace ? { workspace } : {}) } }
+        const { folder, missing, workspace, agents } = old?.type === 'primer' ? old.data : { folder: '', missing: undefined, workspace: undefined, agents: undefined }
+        return { ...n, data: { title: n.data.title, folder, ...(missing ? { missing } : {}), ...(workspace ? { workspace } : {}), ...(agents ? { agents } : {}) } }
       }
       if (n.type === 'file' && old?.type === 'file') return { ...n, data: old.data }
       return n

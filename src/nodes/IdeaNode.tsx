@@ -3,18 +3,28 @@ import { useRef } from 'react'
 import { useStore } from '../store'
 import type { IdeaNode as IdeaNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
-import { ago } from '../util'
+import { ago, shortAgent } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
+import { daysUnchanged, isStale } from '../model'
 
 /** Text shrinks as it grows, so a note always fits its square (like FigJam stickies). */
 const fontSize = (text: string) => (text.length <= 40 ? 17 : text.length <= 90 ? 14.5 : text.length <= 170 ? 12.5 : 11.5)
 
+/** A post-it lying mostly on top of another (a pile) is overlapping it by more than half each way. */
+const PILE = 80
+
 /**
  * A square post-it. Double-click to edit; Enter or Esc to finish; an empty note disappears.
- * Notes written by an agent are signed at the bottom; editing one makes it yours.
+ * Notes written by an agent are signed at the bottom; editing one makes it yours. One unchanged
+ * for a week fades (until hovered), so stale ones stand out; agents are asked to tidy them.
+ * In a pile (lying mostly on another post-it) a stale one doesn't fade, so the pile stays solid.
  */
 export function IdeaNode({ id, data, selected }: NodeProps<IdeaNodeType>) {
   const editing = useStore((s) => s.editingId === id)
+  const piled = useStore((s) => {
+    const me = s.nodes.find((n) => n.id === id)
+    return !!me && s.nodes.some((o) => o.id !== id && o.type === 'idea' && o.parentId === me.parentId && Math.abs(o.position.x - me.position.x) < PILE && Math.abs(o.position.y - me.position.y) < PILE)
+  })
   const { setEditing, updateIdea, removeNode } = useStore.getState()
   const ref = useRef<HTMLTextAreaElement>(null)
   useFocusWhenVisible(ref, editing)
@@ -26,7 +36,8 @@ export function IdeaNode({ id, data, selected }: NodeProps<IdeaNodeType>) {
 
   return (
     <div
-      className={`idea${selected ? ' is-selected' : ''}${editing ? ' is-editing' : ''}${data.by ? ' by-agent' : ''}`}
+      className={`idea${selected ? ' is-selected' : ''}${editing ? ' is-editing' : ''}${data.by ? ' by-agent' : ''}${isStale(data) ? ' is-stale' : ''}${piled ? ' is-piled' : ''}`}
+      title={isStale(data) && !editing ? `Unchanged for ${daysUnchanged(data)} days` : undefined}
       style={{ fontSize: fontSize(data.text) }}
       onDoubleClick={(e) => {
         e.stopPropagation()
@@ -54,7 +65,7 @@ export function IdeaNode({ id, data, selected }: NodeProps<IdeaNodeType>) {
       {data.by && !editing && (
         <footer title={data.at ? new Date(data.at).toLocaleString() : undefined}>
           <AgentIcon name={data.by} tiny />
-          <span className="idea-by">{data.by}</span>
+          <span className="idea-by">{shortAgent(data.by)}</span>
           {data.at && <span className="idea-at">{ago(data.at)}</span>}
         </footer>
       )}

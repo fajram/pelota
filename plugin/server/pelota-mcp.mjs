@@ -21828,6 +21828,19 @@ var StdioServerTransport = class {
 };
 
 // src/model.ts
+/** A post-it unchanged this long is stale: the canvas fades it, and agents are asked to tidy. */
+const STALE_DAYS = 7;
+/** More post-its than this on a board, and agents are asked to tidy it. */
+const TIDY_OVER = 12;
+const DAY = 864e5;
+/** Whole days since a post-it last changed (0 if unknown). */
+const daysUnchanged = (d, now = Date.now()) => d.edited ? Math.max(0, Math.floor((now - Date.parse(d.edited)) / DAY)) : 0;
+const isStale = (d, now = Date.now()) => daysUnchanged(d, now) >= 7;
+/** Does this board's set of post-its need tidying, and why (for get_board)? Empty if not. */
+function tidyReason(notes, now = Date.now()) {
+	const stale = notes.filter((n) => isStale(n, now)).length;
+	return [...notes.length > 12 ? [`${notes.length} post-its`] : [], ...stale ? [`${stale} unchanged for ${7} days or more`] : []].join(", ");
+}
 /** The file every box has: standing instructions agents read first. */
 const AGENTS_MD = "AGENTS.md";
 const boxesOf = (b) => b.nodes.filter((n) => n.type === "primer");
@@ -21845,7 +21858,7 @@ function boxSources(board, boxId) {
 	}));
 }
 const INLINE_TEXT = 2e3;
-const byLine = (d) => d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ""}` : "";
+const byLine = (d) => `${d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ""}` : ""}${isStale(d) ? `, unchanged ${daysUnchanged(d)} days` : ""}`;
 /** A box as Markdown: what an agent reads to pick up the project. Items carry ids so agents can edit them. */
 function boxToMarkdown({ board, box }, files) {
 	const { title, folder } = box.data;
@@ -21859,10 +21872,10 @@ function boxToMarkdown({ board, box }, files) {
 	const talks = all.filter((n) => n.data.kind === "conversation").sort((a, b) => (b.data.at ?? "").localeCompare(a.data.at ?? ""));
 	const sketches = kids.filter((n) => n.type === "drawing");
 	const sources = boxSources(board, box.id);
-	const out = [`# ${title || "Untitled"} (Primer board)`, `Canvas: ${board.name || "Untitled canvas"} · id: ${box.id}`];
+	const out = [`# ${title || "Untitled"} (Pelota board)`, `Canvas: ${board.name || "Untitled canvas"} · id: ${box.id}`];
 	const body = (agentsMd ? files.text(agentsMd)?.trim() : "")?.replace(/^#\s*(AGENTS|CLAUDE)\.md\s*\n+/i, "").trim();
 	if (body) out.push(`## ${agentsMd.data.name} (follow these instructions)\n\n${body.replace(/^#/gm, "###")}`);
-	out.push(`## Post-its\n\n${notes.length ? notes.map((n) => `- ${n.data.text.trim().replace(/\n+/g, " ")} [id ${n.id}${byLine(n.data)}]`).join("\n") : "(none yet)"}`);
+	out.push(`## Post-its\n\n${notes.length ? notes.map((n) => `- ${n.data.text.trim().replace(/\n+/g, " ")} [id ${n.id}${byLine(n.data)}]`).join("\n") : "(none yet)"}${tidyReason(notes.map((n) => n.data)) ? `\n\nThis board needs tidying (${tidyReason(notes.map((n) => n.data))}). When you next update it, call tidy_board and clean it up.` : ""}`);
 	if (texts.length) out.push(`## Files\n\n${texts.map((n) => {
 		const body = files.text(n) ?? "";
 		const head = `### ${n.data.name} [id ${n.id}${byLine(n.data)}]\nPath: ${files.path(n)}`;
@@ -21873,10 +21886,10 @@ function boxToMarkdown({ board, box }, files) {
 	if (sketches.length) out.push(`## Sketches (drawn by the person, SVG)\n\n${sketches.map((n) => `- ${files.path(n)} [id ${n.id}]`).join("\n")}`);
 	const mcps = sources.filter((s) => s.kind === "mcp");
 	const links = sources.filter((s) => s.kind === "link");
-	if (mcps.length) out.push(`## MCP servers for this project\n\nWhen Primer opens an agent on this board, these are connected. Use them for this project's work (for GitHub: its issues, PRs and code), and put what matters on post-its (e.g. the PR you opened).\n\n${mcps.map((s) => `- ${s.name}: ${s.url}${s.token ? ` (token from ${s.token})` : ""}`).join("\n")}`);
+	if (mcps.length) out.push(`## MCP servers for this project\n\nWhen Pelota opens an agent on this board, these are connected. Use them for this project's work (for GitHub: its issues, PRs and code), and put what matters on post-its (e.g. the PR you opened).\n\n${mcps.map((s) => `- ${s.name}: ${s.url}${s.token ? ` (token from ${s.token})` : ""}`).join("\n")}`);
 	if (links.length) out.push(`## Links\n\n${links.map((s) => `- ${s.url}`).join("\n")}`);
 	if (talks.length) out.push(`## Past conversations (newest first; read one when you need its detail)\n\n${talks.slice(0, 8).map((n) => `- ${n.data.name}: ${files.path(n)}${n.data.preview ? `\n  Started with: ${n.data.preview.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.slice(0, 140) ?? ""}` : ""}`).join("\n")}`);
-	if (folder) out.push(`## Folder\n\n${folder}${box.data.missing ? " (missing: ask the person to choose the folder again)" : ""}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/primer (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Primer tools to add or change post-its, so they're signed.`);
+	if (folder) out.push(`## Folder\n\n${folder}${box.data.missing ? " (missing: ask the person to choose the folder again)" : ""}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/primer (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`);
 	return out.join("\n\n") + "\n";
 }
 
@@ -21940,9 +21953,141 @@ function place(board, boxId, node) {
 		position
 	};
 }
+const GAP = 16;
+const MIN_W = 420;
+const MIN_H = 260;
+/**
+* Tidy up, like Figma's: lay a board's cards out in an even grid, keeping their reading order
+* (top to bottom, then left to right) with AGENTS.md first. Columns fit the board's width; each
+* column is as wide as its widest card and each row as tall as its tallest. The board grows to fit
+* and its height fits them. Returns how many cards moved.
+*/
+function arrange(board, boxId) {
+	const box = board.nodes.find((n) => n.id === boxId);
+	const cards = childrenOf(board, boxId);
+	if (!cards.length) return 0;
+	const size = (n) => estimateSize(n);
+	const byY = [...cards].sort((a, b) => a.position.y - b.position.y);
+	const rows = [];
+	for (const n of byY) {
+		const row = rows.at(-1);
+		if (row && n.position.y - row[0].position.y < 160 / 2) row.push(n);
+		else rows.push([n]);
+	}
+	const order = rows.flatMap((r) => r.sort((a, b) => a.position.x - b.position.x));
+	const guide = order.findIndex((n) => n.type === "file" && n.data.guide);
+	if (guide > 0) order.unshift(...order.splice(guide, 1));
+	const inner = (box.width ?? 420) - 48;
+	const widths = (cols) => {
+		const w = Array(cols).fill(0);
+		order.forEach((n, i) => w[i % cols] = Math.max(w[i % cols], size(n).w));
+		return w;
+	};
+	let cols = order.length;
+	while (cols > 1 && widths(cols).reduce((a, b) => a + b, 0) + GAP * (cols - 1) > inner) cols--;
+	const colW = widths(cols);
+	const colX = colW.map((_, c) => PAD + colW.slice(0, c).reduce((a, b) => a + b + GAP, 0));
+	let moved = 0;
+	let y = HEADER;
+	for (let r = 0; r * cols < order.length; r++) {
+		const row = order.slice(r * cols, r * cols + cols);
+		row.forEach((n, c) => {
+			const p = {
+				x: colX[c],
+				y
+			};
+			if (n.position.x !== p.x || n.position.y !== p.y) moved++;
+			n.position = p;
+		});
+		y += Math.max(...row.map((n) => size(n).h)) + GAP;
+	}
+	box.width = Math.max(box.width ?? 420, colX.at(-1) + colW.at(-1) + PAD);
+	box.height = Math.max(MIN_H, y - GAP + PAD);
+	return moved;
+}
+/** Where each post-it lands in a messy pile, as if dropped by hand: never two in a row alike. */
+const SCATTER = [
+	[14, 12],
+	[30, 2],
+	[2, 26],
+	[34, 30],
+	[8, 0],
+	[24, 34],
+	[0, 10],
+	[36, 16],
+	[18, 28],
+	[6, 36],
+	[28, 20],
+	[12, 4]
+];
+/** What each pile holds, in the order piles are laid out. AGENTS.md stays on its own. */
+const PILES = [
+	["AGENTS.md", (n) => n.type === "file" && !!n.data.guide],
+	["post-its", (n) => n.type === "idea"],
+	["conversations", (n) => n.type === "file" && n.data.kind === "conversation"],
+	["files", (n) => n.type === "file" && (n.data.kind === "text" || n.data.kind === "other")],
+	["images and sketches", (n) => n.type === "drawing" || n.type === "file" && n.data.kind === "image"],
+	["links and MCP servers", (n) => n.type === "source"]
+];
+const SPREAD = 36;
+const DECK = 6;
+/**
+* Consolidate a board into piles, one per kind of card: post-its in a messy pile (each a little
+* off), conversations, files, images and
+* sketches, and links in neat decks, AGENTS.md on its own first. Piles go left to right and wrap
+* at the board's width; the board then fits them snugly. Returns the piles made (kind and count).
+*/
+function pile(board, boxId) {
+	const box = board.nodes.find((n) => n.id === boxId);
+	const cards = childrenOf(board, boxId);
+	const piles = PILES.map(([kind]) => ({
+		kind,
+		cards: []
+	}));
+	for (const n of cards) piles[PILES.findIndex(([, is]) => is(n))]?.cards.push(n);
+	const made = piles.filter((p) => p.cards.length);
+	const inner = (box.width ?? 420) - PAD;
+	let x = PAD;
+	let y = HEADER;
+	let rowH = 0;
+	let right = 0;
+	for (const p of made) {
+		const extra = p.kind === "post-its" ? SPREAD : Math.min(p.cards.length - 1, 4) * DECK;
+		const w = Math.max(...p.cards.map((n) => estimateSize(n).w)) + extra;
+		const h = Math.max(...p.cards.map((n) => estimateSize(n).h)) + extra;
+		if (x > PAD && x + w > inner) {
+			x = PAD;
+			y += rowH + 32;
+			rowH = 0;
+		}
+		p.cards.forEach((n, i) => {
+			const [sx, sy] = SCATTER[i % SCATTER.length];
+			const off = p.kind === "post-its" ? {
+				x: sx,
+				y: sy
+			} : {
+				x: Math.min(i, 4) * DECK,
+				y: Math.min(i, 4) * DECK
+			};
+			n.position = {
+				x: x + off.x,
+				y: y + off.y
+			};
+		});
+		right = Math.max(right, x + w);
+		x += w + 32;
+		rowH = Math.max(rowH, h);
+	}
+	box.width = Math.max(MIN_W, right + PAD);
+	box.height = Math.max(MIN_H, y + rowH + PAD);
+	return made.map((p) => ({
+		kind: p.kind,
+		count: p.cards.length
+	}));
+}
 
 // server/folders.ts
-const DIR = "primer";
+const DIR = "pelota";
 const META = `${DIR}/.board.json`;
 const GUIDES = [AGENTS_MD, "CLAUDE.md"];
 const SUBS = [
@@ -21971,11 +22116,11 @@ const IMAGE_MIME = {
 };
 const extOf = (name) => extname(name).slice(1).toLowerCase();
 const kindOf = (name) => IMAGE.has(extOf(name)) ? "image" : TEXT.has(extOf(name)) ? "text" : "other";
-/** Where boards without a folder of their own live: ~/Primer/<title>. */
-const workspaceRoot = () => process.env.PRIMER_WORKSPACES || join(homedir(), "Primer");
+/** Where boards without a folder of their own live: ~/Pelota/<title>. */
+const workspaceRoot = () => process.env.PELOTA_WORKSPACES || join(homedir(), "Pelota");
 const inWorkspaces = (folder) => folder.startsWith(workspaceRoot() + sep);
 /** Deleted cards go here (the macOS Trash), so they can be put back. */
-const trashDir = () => process.env.PRIMER_TRASH || join(homedir(), ".Trash");
+const trashDir = () => process.env.PELOTA_TRASH || join(homedir(), ".Trash");
 const list = (dir) => {
 	try {
 		return readdirSync(dir);
@@ -22091,7 +22236,7 @@ function parseLink(bytes) {
 function sketchFile(paths, w, h) {
 	const W = Math.max(1, Math.round(w));
 	const H = Math.max(1, Math.round(h));
-	return `<svg xmlns="http://www.w3.org/2000/svg" data-primer-sketch="1" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${paths.map((d) => `  <path d="${d.replace(/[^\d\s.,MLQCZmlqcz-]/g, "")}"/>`).join("\n")}\n</g>\n</svg>\n`;
+	return `<svg xmlns="http://www.w3.org/2000/svg" data-pelota-sketch="1" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${paths.map((d) => `  <path d="${d.replace(/[^\d\s.,MLQCZmlqcz-]/g, "")}"/>`).join("\n")}\n</g>\n</svg>\n`;
 }
 function parseSketch(svg) {
 	const num = (k) => Number(new RegExp(`<svg[^>]*\\s${k}="([\\d.]+)`).exec(svg)?.[1]) || void 0;
@@ -22230,7 +22375,7 @@ function claimPath(state, boxId, node) {
 	});
 	return join(box.data.folder, rel);
 }
-/** Every file of a board, relative to its folder: the guide first, then primer/ and its subfolders. */
+/** Every file of a board, relative to its folder: the guide first, then pelota/ and its subfolders. */
 function scan(folder) {
 	const rels = [];
 	const guide = GUIDES.find((g) => isFile(join(folder, g)));
@@ -22266,7 +22411,10 @@ function readCard(folder, rel, id, layout, st, guide) {
 			id,
 			type: "idea",
 			position: pos,
-			data: parseNote(readFileSync(abs, "utf8"))
+			data: {
+				...parseNote(readFileSync(abs, "utf8")),
+				edited: new Date(st.mtimeMs).toISOString()
+			}
 		};
 		if (sub === "links" && (ext === "webloc" || ext === "url") && small) {
 			const url = parseLink(readFileSync(abs));
@@ -22296,7 +22444,7 @@ function readCard(folder, rel, id, layout, st, guide) {
 		}
 		if (sub === "sketches" && ext === "svg" && small) {
 			const svg = readFileSync(abs, "utf8");
-			if (svg.includes("data-primer-sketch")) {
+			if (svg.includes("data-pelota-sketch") || svg.includes("data-primer-sketch")) {
 				const sk = parseSketch(svg);
 				return {
 					id,
@@ -22361,6 +22509,7 @@ const boxCache = (cache, id) => cache.boxes[id] ??= {
 */
 function readBox(entry, cache, now) {
 	const { folder } = entry;
+	adoptPrimerFolder(folder);
 	const there = statOf(folder)?.isDirectory() ?? false;
 	const meta = readMeta(folder);
 	const bc = boxCache(cache, entry.id);
@@ -22377,7 +22526,8 @@ function readBox(entry, cache, now) {
 			title: meta.title || basename(folder),
 			folder,
 			...there ? {} : { missing: true },
-			...inWorkspaces(folder) ? { workspace: true } : {}
+			...inWorkspaces(folder) ? { workspace: true } : {},
+			...entry.agents?.length ? { agents: entry.agents } : {}
 		}
 	};
 	const locs = /* @__PURE__ */ new Map();
@@ -22516,6 +22666,9 @@ function readBox(entry, cache, now) {
 		}
 		dirty = true;
 	}
+	const slots = kids.flatMap((n, i) => n.type === "idea" ? [i] : []);
+	const notes = slots.map((i) => kids[i]).sort((a, b) => edited(a).localeCompare(edited(b)));
+	slots.forEach((slot, k) => kids[slot] = notes[k]);
 	return {
 		box,
 		kids,
@@ -22523,6 +22676,7 @@ function readBox(entry, cache, now) {
 		dirty
 	};
 }
+const edited = (n) => n.type === "idea" ? n.data.edited ?? n.data.at ?? "" : "";
 function free(board, boxId, r) {
 	return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y);
 }
@@ -22555,7 +22709,7 @@ function assemble(index, cache, now = Date.now()) {
 		dirty
 	};
 }
-/** A box's own workspace, for boards made without a folder: ~/Primer/<title>, numbered if taken. */
+/** A box's own workspace, for boards made without a folder: ~/Pelota/<title>, numbered if taken. */
 function workspaceFor(taken, title) {
 	const name = safeName(title, "Untitled").slice(0, 80);
 	let dir = join(workspaceRoot(), name);
@@ -22597,7 +22751,7 @@ const metaJson = (m) => `${JSON.stringify({
 /**
 * Write a changed state back: each board's cards into its folder (new ones get files, changed
 * ones are rewritten, deleted ones go to the Trash, moved ones move folders) and its layout into
-* primer/.board.json. Returns the new index. Deleting a board from the canvas leaves its folder.
+* pelota/.board.json. Returns the new index. Deleting a board from the canvas leaves its folder.
 */
 function persist(before, after, index, cache, now = Date.now()) {
 	const locs = locsOf(after);
@@ -22624,7 +22778,8 @@ function persist(before, after, index, cache, now = Date.now()) {
 				x: Math.round(box.position.x),
 				y: Math.round(box.position.y),
 				w: Math.round(box.width ?? 420),
-				h: Math.round(box.height ?? 260)
+				h: Math.round(box.height ?? 260),
+				...d.agents?.length ? { agents: d.agents } : {}
 			});
 			if (!existsSync(d.folder)) {
 				if (!inWorkspaces(d.folder)) continue;
@@ -22727,7 +22882,7 @@ function writeBox(box, board, o) {
 		cards
 	}));
 }
-/** Move a board to another folder: its primer/ folder goes along. */
+/** Move a board to another folder: its pelota/ folder goes along. */
 function moveBoard(state, boxId, to) {
 	const box = boxOf(state, boxId);
 	const from = box.data.folder;
@@ -22735,8 +22890,8 @@ function moveBoard(state, boxId, to) {
 	if (path === from) return;
 	const other = allBoxes(state).find((b) => b.box.id !== boxId && b.box.data.folder === path);
 	if (other) throw new PrimerError(`${path} is already the folder of "${other.box.data.title}".`);
-	if (hasBoard(path)) throw new PrimerError(`${path} already has a board (a primer/ folder): show it instead of moving this one there.`);
-	if (existsSync(join(from, "primer"))) {
+	if (hasBoard(path)) throw new PrimerError(`${path} already has a board (a pelota/ folder): show it instead of moving this one there.`);
+	if (existsSync(join(from, "pelota"))) {
 		rmSync(join(path, DIR), {
 			recursive: true,
 			force: true
@@ -22757,8 +22912,18 @@ function moveBoard(state, boxId, to) {
 	delete box.data.missing;
 	delete box.data.workspace;
 }
-/** Whether a folder already holds a board's cards (a primer/ folder with something in it). */
-const hasBoard = (folder) => list(join(folder, DIR)).some((n) => !ignored(n) || n === META);
+/** Whether a folder already holds a board's cards (a pelota/ folder with something in it). */
+/**
+* Pelota was called Primer, and a board's cards lived in primer/. Rename it to pelota/ the first
+* time the board is read (only a primer/ that holds a board: one with .board.json).
+*/
+function adoptPrimerFolder(folder) {
+	const old = join(folder, "primer");
+	if (existsSync(join(old, ".board.json")) && !existsSync(join(folder, "pelota"))) try {
+		renameSync(old, join(folder, DIR));
+	} catch {}
+}
+const hasBoard = (folder) => (adoptPrimerFolder(folder), list(join(folder, DIR))).some((n) => !ignored(n) || n === META);
 /**
 * Turn the old single-file data into folders: each board gets its first linked folder (or a
 * workspace), its files are copied in, and the returned state (with paths) is ready for persist(),
@@ -22840,7 +23005,7 @@ function fromOldState(old, oldFiles) {
 			if (repoGuide) {
 				const repoText = readFileSync(join(folder, repoGuide), "utf8");
 				if (guideText.trim() && guideText.trim() !== repoText.trim()) {
-					const rel = freeRel(folder, `${DIR}/AGENTS (from Primer).md`, claimed);
+					const rel = freeRel(folder, `${DIR}/AGENTS (from Pelota).md`, claimed);
 					writeIfChanged(join(folder, rel), guideText);
 					const id = `${guideId}-primer`;
 					out.push({
@@ -22928,8 +23093,8 @@ function fromOldState(old, oldFiles) {
 }
 
 // server/home.ts
-/** Where Primer keeps everything: ~/.primer (PRIMER_HOME overrides). */
-const primerHome = () => process.env.PRIMER_HOME || join(homedir(), ".primer");
+/** Where Pelota keeps everything: ~/.pelota (PELOTA_HOME overrides). */
+const pelotaHome = () => process.env.PELOTA_HOME || join(homedir(), ".pelota");
 
 // server/ops.ts
 /** Find a box by id, or by title (exact, then partial; case-insensitive). */
@@ -23055,7 +23220,7 @@ function findBoard(state, board) {
 	return found;
 }
 /**
-* A new board on a canvas, for a folder (absolute path; empty: persist makes ~/Primer/<title>).
+* A new board on a canvas, for a folder (absolute path; empty: persist makes ~/Pelota/<title>).
 * A folder is one board's: making a second board for it is refused.
 */
 function createBox(state, opts) {
@@ -23111,15 +23276,15 @@ function search(state, query) {
 }
 
 // server/db.ts
-const dataFile = () => join(primerHome(), "primer.json");
-const cacheFile = () => join(primerHome(), "cache.json");
+const dataFile = () => join(pelotaHome(), "pelota.json");
+const cacheFile = () => join(pelotaHome(), "cache.json");
 const LOCK_STALE_MS = 1e4;
 const LOCK_WAIT_MS = 5e3;
 function sleep(ms) {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function withLock(fn) {
-	mkdirSync(primerHome(), { recursive: true });
+	mkdirSync(pelotaHome(), { recursive: true });
 	const lock = `${dataFile()}.lock`;
 	const start = Date.now();
 	for (;;) try {
@@ -23129,7 +23294,7 @@ function withLock(fn) {
 		try {
 			if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmdirSync(lock);
 		} catch {}
-		if (Date.now() - start > LOCK_WAIT_MS) throw new Error("Primer data is busy; try again.");
+		if (Date.now() - start > LOCK_WAIT_MS) throw new Error("Pelota data is busy; try again.");
 		sleep(15);
 	}
 	try {
@@ -23175,11 +23340,11 @@ function loadIndex() {
 		return index;
 	}
 	const old = raw;
-	if (!old || !Array.isArray(old.boards)) throw new Error(`${dataFile()} isn't Primer data.`);
+	if (!old || !Array.isArray(old.boards)) throw new Error(`${dataFile()} isn't Pelota data.`);
 	migrateLogs(old);
-	const backup = join(primerHome(), `backup-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`);
+	const backup = join(pelotaHome(), `backup-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`);
 	mkdirSync(backup, { recursive: true });
-	const state = fromOldState({ boards: old.boards }, join(primerHome(), "files"));
+	const state = fromOldState({ boards: old.boards }, join(pelotaHome(), "files"));
 	const cache = { boxes: {} };
 	const index = persist({
 		boards: [],
@@ -23189,8 +23354,8 @@ function loadIndex() {
 		version: (old.version ?? 0) + 1,
 		canvases: []
 	}, cache);
-	writeFileSync(join(backup, "primer.json"), readFileSync(dataFile()));
-	for (const dir of ["files", "trash"]) if (existsSync(join(primerHome(), dir))) move(join(primerHome(), dir), join(backup, dir));
+	writeFileSync(join(backup, "pelota.json"), readFileSync(dataFile()));
+	for (const dir of ["files", "trash"]) if (existsSync(join(pelotaHome(), dir))) move(join(pelotaHome(), dir), join(backup, dir));
 	writeJson(cacheFile(), cache);
 	writeJson(dataFile(), index);
 	return index;
@@ -23204,7 +23369,7 @@ function readState() {
 	mutate(() => void 0);
 	return assemble(readJson(dataFile()), readCache()).state;
 }
-/** The boards as last saved or seen, in the process that watches folders (the Primer server). */
+/** The boards as last saved or seen, in the process that watches folders (the Pelota server). */
 let lastSeen = "";
 let watching = false;
 /** Change the state atomically. `fn` mutates the state it's given and may return a result. */
@@ -23231,7 +23396,7 @@ function mutate(fn) {
 	});
 }
 /**
-* Give a board another folder. A folder that already holds a board (its primer/ folder) is shown
+* Give a board another folder. A folder that already holds a board (its pelota/ folder) is shown
 * as it is, and the board's old folder keeps its files; otherwise the board's cards move there.
 */
 function setFolder(boxId, to) {
@@ -23388,13 +23553,14 @@ function readBytes(state, id) {
 
 // server/mcp.ts
 const server = new McpServer({
-	name: "primer",
+	name: "pelota",
 	version: "0.1.0"
 }, { instructions: [
-	"Primer stores the person's projects as \"boards\" on a canvas, like desktops. A board is a project folder: its AGENTS.md holds standing instructions, and its primer/ subfolder holds the post-its, text files, images, sketches, sources and saved past conversations, each a plain file. Claude Code and Codex share these boards, so either can pick up where the other stopped.",
+	"Pelota stores the person's projects as \"boards\" on a canvas, like desktops. A board is a project folder: its AGENTS.md holds standing instructions, and its pelota/ subfolder holds the post-its, text files, images, sketches, sources and saved past conversations, each a plain file. Claude Code and Codex share these boards, so either can pick up where the other stopped.",
 	"When you start work on a project, call get_board (with the board, or the folder you're working in) and follow its AGENTS.md. The post-its are the project's current state.",
 	"Keep the board current, so the next agent (possibly a different tool) can continue: when a decision is made or work is done, add a post-it for it, update post-its that changed, and remove ones that are done or wrong. One short point per post-it (under ~200 characters).",
 	"Do this before you finish a meaningful piece of work. Change post-its others wrote only when they are clearly out of date.",
+	`Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${12} post-its, or ones unchanged for ${7} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
 	"Look at the board's images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail."
 ].join("\n") });
 /** The client's name, used to sign the post-its it writes. */
@@ -23409,7 +23575,7 @@ const text = (t) => ({ content: [{
 	type: "text",
 	text: t
 }] });
-/** Run a tool body; turn Primer errors into readable tool errors. */
+/** Run a tool body; turn Pelota errors into readable tool errors. */
 function tool(fn) {
 	return async (args) => {
 		try {
@@ -23426,7 +23592,7 @@ function tool(fn) {
 const boxArg = string().describe("The board: its id, or its title (a unique part of it is enough).");
 server.registerTool("list_boards", {
 	title: "List boards",
-	description: "List every Primer board (project) on every canvas, with its id and folder.",
+	description: "List every Pelota board (project) on every canvas, with its id and folder.",
 	annotations: { readOnlyHint: true }
 }, tool(() => {
 	const boxes = allBoxes(readState());
@@ -23446,7 +23612,7 @@ server.registerTool("get_board", {
 }, tool(({ board: box, folder }) => {
 	const state = readState();
 	if (box) return boxMarkdown(state, findBox(state, box));
-	if (!folder && process.env.PRIMER_BOX) return boxMarkdown(state, findBox(state, process.env.PRIMER_BOX));
+	if (!folder && process.env.PELOTA_BOX) return boxMarkdown(state, findBox(state, process.env.PELOTA_BOX));
 	const dir = folder || process.cwd();
 	const ref = boxForFolder(state, dir);
 	if (!ref) throw new PrimerError(`No board has ${dir} as its folder. Use link_folder or create_board, or pass a board (list_boards shows them).`);
@@ -23486,6 +23652,70 @@ server.registerTool("remove_note", {
 }, tool(({ id }) => {
 	mutate((s) => removeNote(s, id));
 	return "Removed the post-it.";
+}));
+server.registerTool("tidy_board", {
+	title: "Tidy a board",
+	description: `List a board's post-its with how long each has been unchanged, and how to clean them up: merge duplicates, remove what's done or no longer true, keep it to about ${12}. It changes nothing itself; use update_note and remove_note.`,
+	inputSchema: { board: boxArg },
+	annotations: { readOnlyHint: true }
+}, tool(({ board }) => {
+	const ref = findBox(readState(), board);
+	const notes = childrenOf(ref.board, ref.box.id).flatMap((n) => n.type === "idea" && n.data.text.trim() ? [{
+		id: n.id,
+		d: n.data
+	}] : []);
+	if (!notes.length) return `"${ref.box.data.title}" has no post-its: nothing to tidy.`;
+	const now = Date.now();
+	const list = notes.map(({ id, d }) => {
+		const days = daysUnchanged(d, now);
+		const age = days === 0 ? "today" : days === 1 ? "1 day" : `${days} days`;
+		return `- ${d.text.trim().replace(/\n+/g, " ")} [id ${id}, by ${d.by ?? "the person"}, unchanged ${age}]`;
+	}).join("\n");
+	return [
+		`# Post-its on "${ref.box.data.title}" (${notes.length})`,
+		list,
+		"## How to tidy",
+		[
+			`- Read the project first if you need to: a post-it is only stale if it's no longer true. Old but still true stays.`,
+			`- Merge post-its that say the same thing: update_note one of them with the combined point, remove_note the others.`,
+			`- Remove post-its that are done, decided differently, or no longer true. If a done item still matters, fold it into the post-it about what's next.`,
+			`- Rewrite vague ones into one short, concrete point.`,
+			`- Leave the person's own post-its (by the person) unless they're clearly done; when unsure, ask.`,
+			`- Aim for about ${12} post-its or fewer. Removed post-its go to the Trash, so the person can get them back.`,
+			`- Afterwards, say in one line what you merged and removed.`
+		].join("\n")
+	].join("\n\n");
+}));
+server.registerTool("arrange_board", {
+	title: "Arrange a board",
+	description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in an even grid, keeping their reading order, with AGENTS.md first. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
+	inputSchema: { board: boxArg },
+	annotations: { idempotentHint: true }
+}, tool(({ board }) => {
+	const { result } = mutate((s) => {
+		const ref = findBox(s, board);
+		return {
+			title: ref.box.data.title,
+			moved: arrange(ref.board, ref.box.id)
+		};
+	});
+	return result.moved ? `Arranged "${result.title}" in a grid (${result.moved} ${result.moved === 1 ? "card" : "cards"} moved).` : `"${result.title}" was already tidy.`;
+}));
+server.registerTool("pile_board", {
+	title: "Pile up a board",
+	description: "Consolidate a board into piles, one per kind of card: the post-its in one messy pile (like real ones), and conversations, files, images and sketches, and links each in a neat deck, with AGENTS.md on its own. Only when the person asks (e.g. /pelota:consolidate). It changes positions only; arrange_board spreads them out again.",
+	inputSchema: { board: boxArg },
+	annotations: { idempotentHint: true }
+}, tool(({ board }) => {
+	const { result } = mutate((s) => {
+		const ref = findBox(s, board);
+		return {
+			title: ref.box.data.title,
+			piles: pile(ref.board, ref.box.id)
+		};
+	});
+	if (!result.piles.length) return `"${result.title}" has no cards to pile up.`;
+	return `Piled up "${result.title}": ${result.piles.map((p) => `${p.kind} (${p.count})`).join(", ")}.`;
 }));
 server.registerTool("add_source", {
 	title: "Add a source",
@@ -23583,7 +23813,7 @@ server.registerTool("write_file", {
 }));
 server.registerTool("link_folder", {
 	title: "Set a board's folder",
-	description: "Make a folder (e.g. a repo) the board's folder, and agents working in that folder load the board automatically. If the folder already has a board (a primer/ subfolder), the board shows that one's cards; otherwise its primer/ subfolder (post-its, files, sketches) moves there.",
+	description: "Make a folder (e.g. a repo) the board's folder, and agents working in that folder load the board automatically. If the folder already has a board (a pelota/ subfolder), the board shows that one's cards; otherwise its pelota/ subfolder (post-its, files, sketches) moves there.",
 	inputSchema: {
 		board: boxArg,
 		folder: string().describe("Absolute path, e.g. the current working directory.")
@@ -23596,7 +23826,7 @@ server.registerTool("link_folder", {
 }));
 server.registerTool("create_board", {
 	title: "Create a board",
-	description: "Create a new board (project) for a folder, optionally on a named canvas. Without a folder it gets one of its own, ~/Primer/<title>.",
+	description: "Create a new board (project) for a folder, optionally on a named canvas. Without a folder it gets one of its own, ~/Pelota/<title>.",
 	inputSchema: {
 		title: string().min(1).max(120),
 		canvas: string().optional().describe("Canvas name or id. Default: the first canvas."),
@@ -23612,7 +23842,7 @@ server.registerTool("create_board", {
 	return `Created "${made.data.title}" (id ${made.id}) on canvas "${result.ref.board.name}", in ${made.data.folder}.`;
 }));
 server.registerTool("search", {
-	title: "Search Primer",
+	title: "Search Pelota",
 	description: "Search every board: titles, AGENTS.md, post-its and sources.",
 	inputSchema: { query: string().min(1).max(200) },
 	annotations: { readOnlyHint: true }

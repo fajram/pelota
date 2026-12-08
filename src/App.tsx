@@ -9,7 +9,6 @@ import {
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AgentDock } from './components/AgentDock'
 import { BoardBar } from './components/BoardBar'
-import { Welcome } from './components/Welcome'
 import { FileViewer } from './components/FileViewer'
 import { ZoomControl } from './components/ZoomControl'
 import { PencilLayer } from './components/PencilLayer'
@@ -61,10 +60,13 @@ export default function App() {
   useEffect(() => {
     startSync().catch((e: unknown) => setError(e instanceof Error ? e.message : 'error'))
   }, [])
-  if (!loaded) return <p className="loading">{error ? `Couldn't load Primer: ${error}` : 'Loading…'}</p>
+  if (!loaded) return <p className="loading">{error ? `Couldn't load Pelota: ${error}` : 'Loading…'}</p>
   return (
     <ReactFlowProvider>
       <Board />
+      <div className="brand">
+        Pelota<span className="brand-tag">beta</span>
+      </div>
       <div className="topbar">
         <BoardBar />
         <Toolbar />
@@ -72,7 +74,6 @@ export default function App() {
       </div>
       <ZoomControl />
       <FileViewer />
-      <Welcome />
       <Toast />
     </ReactFlowProvider>
   )
@@ -442,6 +443,7 @@ function Board() {
     >
       <ReactFlow<AppNode>
         key={boardId} // remount per board so each one opens fitted to its content
+        proOptions={{ hideAttribution: true }} // React Flow is MIT; its corner credit is optional
         nodes={nodes}
         onNodesChange={onNodesChange}
         nodeTypes={nodeTypes}
@@ -455,12 +457,12 @@ function Board() {
         panOnDrag={[1, 2]}
         deleteKeyCode={['Backspace', 'Delete']}
         minZoom={0.2}
-        maxZoom={2}
+        maxZoom={1} // 100% at most: cards are made for their real size
         fitView
         fitViewOptions={{ padding: 0.3, maxZoom: 1 }}
       />
       {pencil && <PencilLayer onDone={commitSketch} />}
-      {nodes.length === 0 && <p className="board-empty">Double-click anywhere to add a board</p>}
+      {nodes.length === 0 && <p className="board-empty">Drop a project folder here, or double-click to add a board</p>}
     </div>
   )
 }

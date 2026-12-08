@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "primer": {
+    "pelota": {
       "command": "sh",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/server/run.sh", "${CLAUDE_PLUGIN_ROOT}/server/primer-mcp.mjs"]
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/run.sh", "${CLAUDE_PLUGIN_ROOT}/server/pelota-mcp.mjs"]
     }
   }
 }

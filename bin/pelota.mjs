@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendFileSync, chmodSync, closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 
@@ -5338,9 +5338,9 @@ function superRefine(fn, params) {
 }
 
 // server/connect.ts
-const ROOT$2 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
-const RUN$1 = join(ROOT$2, "plugin/server/run.sh");
-const MCP$1 = join(ROOT$2, "plugin/server/primer-mcp.mjs");
+const ROOT$3 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const RUN$1 = join(ROOT$3, "plugin/server/run.sh");
+const MCP$1 = join(ROOT$3, "plugin/server/pelota-mcp.mjs");
 const run$1 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e4 }, (err, stdout, stderr) => resolve({
 	ok: !err,
 	out: `${stdout}${stderr}`
@@ -5349,23 +5349,60 @@ const has$1 = async (bin) => (await run$1("sh", ["-c", `command -v ${bin}`])).ok
 const codexDir = () => join(homedir(), ".codex");
 const codexConfig = () => join(codexDir(), "config.toml");
 const codexAgentsMd = () => join(codexDir(), "AGENTS.md");
+/** Claude Code's /pelota:<command>s, which Codex gets as skills ($pelota-<command>). */
+const COMMANDS = ["tidy", "consolidate"];
+const codexSkillDir = (command) => join(codexDir(), "skills", `pelota-${command}`);
+const codexSkill = (command) => join(codexSkillDir(command), "SKILL.md");
+/** Skills Primer (Pelota's old name) wrote, removed when Codex is connected again. */
+const primerSkills = () => ["tidy", "consolidate"].map((c) => join(codexDir(), "skills", `primer-${c}`));
 const read = (path) => existsSync(path) ? readFileSync(path, "utf8") : "";
-const BEGIN = "<!-- primer:begin -->";
-const END = "<!-- primer:end -->";
+/**
+* What went wrong the last time Pelota set up each agent, in plain words. The dock shows it on the
+* agent's icon until a later attempt works.
+*/
+const problems = /* @__PURE__ */ new Map();
+const agentProblem = (id) => problems.get(id);
+/** The last line a CLI printed, for an error message (its own wording, without the noise). */
+const lastLine = (out) => out.trim().split("\n").at(-1)?.replace(/^(error|✘|x)\s*:?\s*/i, "").trim() ?? "";
+const tilde = (path) => path.replace(homedir(), "~");
+/** Write a file Codex reads, or explain plainly why it couldn't be written. */
+function writeCodexFile(path, text) {
+	try {
+		writeFileSync(path, text);
+	} catch (e) {
+		const code = e.code;
+		const why = code === "EACCES" || code === "EPERM" ? "Pelota isn't allowed to change it" : code === "EROFS" ? "it's on a read-only disk" : e.message;
+		const message = `Couldn't connect Codex: ${tilde(path)} can't be changed (${why}).`;
+		problems.set("codex", message);
+		throw new Error(message);
+	}
+}
+const BEGIN = "<!-- pelota:begin -->";
 /** What Codex reads before every task, so it loads the box and keeps it current. */
 const CODEX_GUIDE = `${BEGIN}
-## Primer (project context shared with Claude Code)
+## Pelota (project context shared with Claude Code)
 
-When the \`primer\` MCP tools are available:
+When the \`pelota\` MCP tools are available:
 - At the start of a task, call \`get_board\` with \`folder\` set to the current working directory (or the board named in the request) and follow the board's AGENTS.md. Its post-its are the project's current state.
 - Keep the board current as you work: \`add_note\` for each decision or next step (one short point each), \`update_note\` for ones that changed, \`remove_note\` for ones that are done. Do this before you finish.
 - If no board is linked to this folder and the work belongs to a project, offer to link one (\`link_folder\`).
-${END}`;
-const tomlSection = `[mcp_servers.primer]\ncommand = "sh"\nargs = [${JSON.stringify(RUN$1)}, ${JSON.stringify(MCP$1)}]\n`;
-const withoutSection = (toml) => toml.replace(/^\[mcp_servers\.primer\][\s\S]*?(?=^\[|(?![\s\S]))/m, "").trimEnd();
-const withoutGuide = (md) => md.replace(new RegExp(`\\n*${BEGIN}[\\s\\S]*?${END}\\n*`), "\n").trim();
-/** Codex is connected when both its MCP server entry and the guide are in place. */
-const codexConnected = () => /^\[mcp_servers\.primer\]/m.test(read(codexConfig())) && read(codexAgentsMd()).includes(BEGIN);
+- When the person asks to tidy, save or organize the board, use the \`pelota-tidy\` skill; to pile it up or consolidate it, \`pelota-consolidate\`.
+<!-- pelota:end -->`;
+/**
+* A plugin command as a Codex skill: the same steps, from the plugin's command file, so the two
+* agents do it the same way.
+*/
+function codexSkillText(command) {
+	const file = read(join(ROOT$3, "plugin", "commands", `${command}.md`));
+	const description = /^description: (.+)$/m.exec(file)?.[1] ?? "";
+	const body = file.replace(/^---[\s\S]*?---\s*/, "").replace(" (\"$ARGUMENTS\")", "").trim();
+	return `---\nname: pelota-${command}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`;
+}
+const tomlSection = `[mcp_servers.pelota]\ncommand = "sh"\nargs = [${JSON.stringify(RUN$1)}, ${JSON.stringify(MCP$1)}]\n`;
+const withoutSection = (toml) => toml.replace(/^\[mcp_servers\.(?:pelota|primer)\][\s\S]*?(?=^\[|(?![\s\S]))/gm, "").trimEnd();
+const withoutGuide = (md) => md.replace(/\n*<!-- (?:pelota|primer):begin -->[\s\S]*?<!-- (?:pelota|primer):end -->\n*/g, "\n").trim();
+/** Codex is connected when its MCP server entry, the guide and the current skills are in place. */
+const codexConnected = () => /^\[mcp_servers\.pelota\]/m.test(read(codexConfig())) && read(codexAgentsMd()).includes(BEGIN) && COMMANDS.every((c) => read(codexSkill(c)) === codexSkillText(c));
 async function agentStatuses() {
 	let claude = "missing";
 	if (await has$1("claude")) {
@@ -5376,7 +5413,7 @@ async function agentStatuses() {
 			"--json"
 		]);
 		try {
-			if (JSON.parse(list.out.slice(list.out.indexOf("["))).some((p) => p.id === "primer@primer" && p.enabled)) claude = "connected";
+			if (JSON.parse(list.out.slice(list.out.indexOf("["))).some((p) => p.id === "pelota@pelota" && p.enabled)) claude = "connected";
 		} catch {}
 	}
 	let codex = await has$1("codex") || existsSync(codexDir()) ? "ready" : "missing";
@@ -5395,33 +5432,65 @@ async function agentStatuses() {
 }
 async function connectAgent(id) {
 	if (id === "claude-code") {
-		for (const args of [[
+		await retirePrimerPlugin();
+		const add = await run$1("claude", [
 			"plugin",
 			"marketplace",
 			"add",
-			ROOT$2
-		], [
+			ROOT$3
+		]);
+		let r = add.ok || /already/i.test(add.out) ? await run$1("claude", [
 			"plugin",
 			"install",
-			"primer@primer"
-		]]) {
-			const r = await run$1("claude", args);
-			if (!r.ok && !/already/i.test(r.out)) throw new Error(r.out.trim().split("\n").at(-1) || "Couldn't install the plugin.");
+			"pelota@pelota"
+		]) : add;
+		if (!r.ok && !/already/i.test(r.out) && /not found in marketplace|out of date/i.test(r.out)) {
+			await run$1("claude", [
+				"plugin",
+				"marketplace",
+				"update",
+				"pelota"
+			]);
+			r = await run$1("claude", [
+				"plugin",
+				"install",
+				"pelota@pelota"
+			]);
 		}
+		if (!r.ok && !/already/i.test(r.out)) {
+			const detail = lastLine(r.out);
+			const message = `Claude Code couldn't install Pelota's plugin${detail ? ` (${detail})` : ""}. Drag it onto a board to try again.`;
+			problems.set("claude-code", message);
+			throw new Error(message);
+		}
+		problems.delete("claude-code");
 		return;
 	}
-	mkdirSync(codexDir(), { recursive: true });
+	try {
+		mkdirSync(codexDir(), { recursive: true });
+	} catch {}
 	const toml = withoutSection(read(codexConfig()));
-	writeFileSync(codexConfig(), `${toml ? toml + "\n\n" : ""}${tomlSection}`);
+	writeCodexFile(codexConfig(), `${toml ? toml + "\n\n" : ""}${tomlSection}`);
 	const md = withoutGuide(read(codexAgentsMd()));
-	writeFileSync(codexAgentsMd(), `${md ? md + "\n\n" : ""}${CODEX_GUIDE}\n`);
+	writeCodexFile(codexAgentsMd(), `${md ? md + "\n\n" : ""}${CODEX_GUIDE}\n`);
+	for (const c of COMMANDS) {
+		try {
+			mkdirSync(codexSkillDir(c), { recursive: true });
+		} catch {}
+		writeCodexFile(codexSkill(c), codexSkillText(c));
+	}
+	for (const dir of primerSkills()) rmSync(dir, {
+		recursive: true,
+		force: true
+	});
+	problems.delete("codex");
 }
-/** Is Primer's plugin installed in Claude Code? (Read from its files: quicker than `claude plugin list`.) */
+/** Is Pelota's plugin installed in Claude Code? (Read from its files: quicker than `claude plugin list`.) */
 const claudeConnected = () => pluginCopy() !== null;
 /** Where Claude Code keeps its own copy of the plugin, if it's installed. */
 function pluginCopy() {
 	try {
-		const path = JSON.parse(read(join(homedir(), ".claude", "plugins", "installed_plugins.json")))?.plugins?.["primer@primer"]?.[0]?.installPath;
+		const path = JSON.parse(read(join(homedir(), ".claude", "plugins", "installed_plugins.json")))?.plugins?.["pelota@pelota"]?.[0]?.installPath;
 		return typeof path === "string" && existsSync(path) ? path : null;
 	} catch {
 		return null;
@@ -5438,31 +5507,73 @@ function sameFiles(src, copy) {
 	}
 	return true;
 }
+/** Is Primer's plugin (Pelota's old name) still installed in Claude Code? */
+const primerPluginInstalled = () => {
+	try {
+		return !!JSON.parse(read(join(homedir(), ".claude", "plugins", "installed_plugins.json")))?.plugins?.["primer@primer"];
+	} catch {
+		return false;
+	}
+};
+/** Is Primer's marketplace still in Claude Code? */
+const primerMarketplace = () => {
+	try {
+		return !!JSON.parse(read(join(homedir(), ".claude", "plugins", "known_marketplaces.json")))?.primer;
+	} catch {
+		return false;
+	}
+};
+/** Remove Primer's plugin and marketplace from Claude Code: Pelota's plugin replaces them. */
+async function retirePrimerPlugin() {
+	if (primerPluginInstalled()) await run$1("claude", [
+		"plugin",
+		"uninstall",
+		"primer@primer"
+	]);
+	if (primerMarketplace()) await run$1("claude", [
+		"plugin",
+		"marketplace",
+		"remove",
+		"primer"
+	]);
+}
+/**
+* Pelota was called Primer: replace what Primer set up in each agent that has it (Claude Code's
+* plugin, Codex's MCP server, instructions and skills), at startup. Says nothing; a failure shows
+* on the agent's dock icon like any other.
+*/
+async function agentsFromPrimer() {
+	if (primerPluginInstalled() && !claudeConnected()) await connectAgent("claude-code").catch(() => {});
+	else await retirePrimerPlugin();
+	if (/^\[mcp_servers\.primer\]/m.test(read(codexConfig())) || read(codexAgentsMd()).includes("<!-- primer:begin -->")) await connectAgent("codex").catch(() => {});
+}
 let refreshing = null;
 /**
 * Claude Code runs the plugin from a copy it made at install time, and refreshes that copy only
-* when the version changes. After Primer is updated or rebuilt, the copy can be stale (an old
+* when the version changes. After Pelota is updated or rebuilt, the copy can be stale (an old
 * server can't read new boards), so reinstall it. New sessions get the fresh copy. True if refreshed.
 */
 function refreshClaudePlugin() {
 	refreshing ??= (async () => {
 		const copy = pluginCopy();
-		if (!copy || sameFiles(join(ROOT$2, "plugin"), copy)) return false;
+		if (!copy || sameFiles(join(ROOT$3, "plugin"), copy)) return false;
 		await run$1("claude", [
 			"plugin",
 			"uninstall",
-			"primer@primer"
+			"pelota@pelota"
 		]);
 		for (const args of [[
 			"plugin",
 			"marketplace",
 			"add",
-			ROOT$2
+			ROOT$3
 		], [
 			"plugin",
 			"install",
-			"primer@primer"
+			"pelota@pelota"
 		]]) await run$1("claude", args);
+		if (!pluginCopy()) problems.set("claude-code", "Pelota's plugin couldn't be updated in Claude Code. Drag it onto a board to try again.");
+		else problems.delete("claude-code");
 		return true;
 	})().finally(() => refreshing = null);
 	return refreshing;
@@ -5472,13 +5583,17 @@ async function disconnectAgent(id) {
 		const r = await run$1("claude", [
 			"plugin",
 			"uninstall",
-			"primer@primer"
+			"pelota@pelota"
 		]);
-		if (!r.ok && !/not installed|not found/i.test(r.out)) throw new Error(r.out.trim().split("\n").at(-1) || "Couldn't remove the plugin.");
+		if (!r.ok && !/not installed|not found/i.test(r.out)) throw new Error(`Claude Code couldn't remove Pelota's plugin${lastLine(r.out) ? ` (${lastLine(r.out)})` : ""}.`);
 		return;
 	}
 	if (existsSync(codexConfig())) writeFileSync(codexConfig(), withoutSection(read(codexConfig())) + "\n");
 	if (existsSync(codexAgentsMd())) writeFileSync(codexAgentsMd(), withoutGuide(read(codexAgentsMd())) + "\n");
+	for (const dir of [...COMMANDS.map(codexSkillDir), ...primerSkills()]) rmSync(dir, {
+		recursive: true,
+		force: true
+	});
 }
 
 // src/model.ts
@@ -5561,7 +5676,7 @@ function place(board, boxId, node) {
 }
 
 // server/folders.ts
-const DIR = "primer";
+const DIR = "pelota";
 const META = `${DIR}/.board.json`;
 const GUIDES = [AGENTS_MD, "CLAUDE.md"];
 const SUBS = [
@@ -5590,11 +5705,11 @@ const IMAGE_MIME = {
 };
 const extOf = (name) => extname(name).slice(1).toLowerCase();
 const kindOf = (name) => IMAGE.has(extOf(name)) ? "image" : TEXT.has(extOf(name)) ? "text" : "other";
-/** Where boards without a folder of their own live: ~/Primer/<title>. */
-const workspaceRoot = () => process.env.PRIMER_WORKSPACES || join(homedir(), "Primer");
+/** Where boards without a folder of their own live: ~/Pelota/<title>. */
+const workspaceRoot = () => process.env.PELOTA_WORKSPACES || join(homedir(), "Pelota");
 const inWorkspaces = (folder) => folder.startsWith(workspaceRoot() + sep);
 /** Deleted cards go here (the macOS Trash), so they can be put back. */
-const trashDir = () => process.env.PRIMER_TRASH || join(homedir(), ".Trash");
+const trashDir = () => process.env.PELOTA_TRASH || join(homedir(), ".Trash");
 const list = (dir) => {
 	try {
 		return readdirSync(dir);
@@ -5710,7 +5825,7 @@ function parseLink(bytes) {
 function sketchFile(paths, w, h) {
 	const W = Math.max(1, Math.round(w));
 	const H = Math.max(1, Math.round(h));
-	return `<svg xmlns="http://www.w3.org/2000/svg" data-primer-sketch="1" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${paths.map((d) => `  <path d="${d.replace(/[^\d\s.,MLQCZmlqcz-]/g, "")}"/>`).join("\n")}\n</g>\n</svg>\n`;
+	return `<svg xmlns="http://www.w3.org/2000/svg" data-pelota-sketch="1" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${paths.map((d) => `  <path d="${d.replace(/[^\d\s.,MLQCZmlqcz-]/g, "")}"/>`).join("\n")}\n</g>\n</svg>\n`;
 }
 function parseSketch(svg) {
 	const num = (k) => Number(new RegExp(`<svg[^>]*\\s${k}="([\\d.]+)`).exec(svg)?.[1]) || void 0;
@@ -5857,7 +5972,7 @@ function relocate(state, id, rel) {
 		rel
 	});
 }
-/** Every file of a board, relative to its folder: the guide first, then primer/ and its subfolders. */
+/** Every file of a board, relative to its folder: the guide first, then pelota/ and its subfolders. */
 function scan(folder) {
 	const rels = [];
 	const guide = GUIDES.find((g) => isFile(join(folder, g)));
@@ -5893,7 +6008,10 @@ function readCard(folder, rel, id, layout, st, guide) {
 			id,
 			type: "idea",
 			position: pos,
-			data: parseNote(readFileSync(abs, "utf8"))
+			data: {
+				...parseNote(readFileSync(abs, "utf8")),
+				edited: new Date(st.mtimeMs).toISOString()
+			}
 		};
 		if (sub === "links" && (ext === "webloc" || ext === "url") && small) {
 			const url = parseLink(readFileSync(abs));
@@ -5923,7 +6041,7 @@ function readCard(folder, rel, id, layout, st, guide) {
 		}
 		if (sub === "sketches" && ext === "svg" && small) {
 			const svg = readFileSync(abs, "utf8");
-			if (svg.includes("data-primer-sketch")) {
+			if (svg.includes("data-pelota-sketch") || svg.includes("data-primer-sketch")) {
 				const sk = parseSketch(svg);
 				return {
 					id,
@@ -5988,6 +6106,7 @@ const boxCache = (cache, id) => cache.boxes[id] ??= {
 */
 function readBox(entry, cache, now) {
 	const { folder } = entry;
+	adoptPrimerFolder(folder);
 	const there = statOf(folder)?.isDirectory() ?? false;
 	const meta = readMeta(folder);
 	const bc = boxCache(cache, entry.id);
@@ -6004,7 +6123,8 @@ function readBox(entry, cache, now) {
 			title: meta.title || basename(folder),
 			folder,
 			...there ? {} : { missing: true },
-			...inWorkspaces(folder) ? { workspace: true } : {}
+			...inWorkspaces(folder) ? { workspace: true } : {},
+			...entry.agents?.length ? { agents: entry.agents } : {}
 		}
 	};
 	const locs = /* @__PURE__ */ new Map();
@@ -6143,6 +6263,9 @@ function readBox(entry, cache, now) {
 		}
 		dirty = true;
 	}
+	const slots = kids.flatMap((n, i) => n.type === "idea" ? [i] : []);
+	const notes = slots.map((i) => kids[i]).sort((a, b) => edited(a).localeCompare(edited(b)));
+	slots.forEach((slot, k) => kids[slot] = notes[k]);
 	return {
 		box,
 		kids,
@@ -6150,6 +6273,7 @@ function readBox(entry, cache, now) {
 		dirty
 	};
 }
+const edited = (n) => n.type === "idea" ? n.data.edited ?? n.data.at ?? "" : "";
 function free(board, boxId, r) {
 	return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y);
 }
@@ -6182,7 +6306,7 @@ function assemble(index, cache, now = Date.now()) {
 		dirty
 	};
 }
-/** A box's own workspace, for boards made without a folder: ~/Primer/<title>, numbered if taken. */
+/** A box's own workspace, for boards made without a folder: ~/Pelota/<title>, numbered if taken. */
 function workspaceFor(taken, title) {
 	const name = safeName(title, "Untitled").slice(0, 80);
 	let dir = join(workspaceRoot(), name);
@@ -6224,7 +6348,7 @@ const metaJson = (m) => `${JSON.stringify({
 /**
 * Write a changed state back: each board's cards into its folder (new ones get files, changed
 * ones are rewritten, deleted ones go to the Trash, moved ones move folders) and its layout into
-* primer/.board.json. Returns the new index. Deleting a board from the canvas leaves its folder.
+* pelota/.board.json. Returns the new index. Deleting a board from the canvas leaves its folder.
 */
 function persist(before, after, index, cache, now = Date.now()) {
 	const locs = locsOf(after);
@@ -6251,7 +6375,8 @@ function persist(before, after, index, cache, now = Date.now()) {
 				x: Math.round(box.position.x),
 				y: Math.round(box.position.y),
 				w: Math.round(box.width ?? 420),
-				h: Math.round(box.height ?? 260)
+				h: Math.round(box.height ?? 260),
+				...d.agents?.length ? { agents: d.agents } : {}
 			});
 			if (!existsSync(d.folder)) {
 				if (!inWorkspaces(d.folder)) continue;
@@ -6354,7 +6479,7 @@ function writeBox(box, board, o) {
 		cards
 	}));
 }
-/** Move a board to another folder: its primer/ folder goes along. */
+/** Move a board to another folder: its pelota/ folder goes along. */
 function moveBoard(state, boxId, to) {
 	const box = boxOf(state, boxId);
 	const from = box.data.folder;
@@ -6362,8 +6487,8 @@ function moveBoard(state, boxId, to) {
 	if (path === from) return;
 	const other = allBoxes(state).find((b) => b.box.id !== boxId && b.box.data.folder === path);
 	if (other) throw new PrimerError(`${path} is already the folder of "${other.box.data.title}".`);
-	if (hasBoard(path)) throw new PrimerError(`${path} already has a board (a primer/ folder): show it instead of moving this one there.`);
-	if (existsSync(join(from, "primer"))) {
+	if (hasBoard(path)) throw new PrimerError(`${path} already has a board (a pelota/ folder): show it instead of moving this one there.`);
+	if (existsSync(join(from, "pelota"))) {
 		rmSync(join(path, DIR), {
 			recursive: true,
 			force: true
@@ -6384,8 +6509,18 @@ function moveBoard(state, boxId, to) {
 	delete box.data.missing;
 	delete box.data.workspace;
 }
-/** Whether a folder already holds a board's cards (a primer/ folder with something in it). */
-const hasBoard = (folder) => list(join(folder, DIR)).some((n) => !ignored(n) || n === META);
+/** Whether a folder already holds a board's cards (a pelota/ folder with something in it). */
+/**
+* Pelota was called Primer, and a board's cards lived in primer/. Rename it to pelota/ the first
+* time the board is read (only a primer/ that holds a board: one with .board.json).
+*/
+function adoptPrimerFolder(folder) {
+	const old = join(folder, "primer");
+	if (existsSync(join(old, ".board.json")) && !existsSync(join(folder, "pelota"))) try {
+		renameSync(old, join(folder, DIR));
+	} catch {}
+}
+const hasBoard = (folder) => (adoptPrimerFolder(folder), list(join(folder, DIR))).some((n) => !ignored(n) || n === META);
 /**
 * Turn the old single-file data into folders: each board gets its first linked folder (or a
 * workspace), its files are copied in, and the returned state (with paths) is ready for persist(),
@@ -6467,7 +6602,7 @@ function fromOldState(old, oldFiles) {
 			if (repoGuide) {
 				const repoText = readFileSync(join(folder, repoGuide), "utf8");
 				if (guideText.trim() && guideText.trim() !== repoText.trim()) {
-					const rel = freeRel(folder, `${DIR}/AGENTS (from Primer).md`, claimed);
+					const rel = freeRel(folder, `${DIR}/AGENTS (from Pelota).md`, claimed);
 					writeIfChanged(join(folder, rel), guideText);
 					const id = `${guideId}-primer`;
 					out.push({
@@ -6555,8 +6690,8 @@ function fromOldState(old, oldFiles) {
 }
 
 // server/home.ts
-/** Where Primer keeps everything: ~/.primer (PRIMER_HOME overrides). */
-const primerHome = () => process.env.PRIMER_HOME || join(homedir(), ".primer");
+/** Where Pelota keeps everything: ~/.pelota (PELOTA_HOME overrides). */
+const pelotaHome = () => process.env.PELOTA_HOME || join(homedir(), ".pelota");
 
 // server/ops.ts
 /** Find a box by id, or by title (exact, then partial; case-insensitive). */
@@ -6571,6 +6706,20 @@ function findBox(state, ref) {
 	if (partial.length === 1) return partial[0];
 	const list = (partial.length ? partial : boxes).map((b) => `"${b.box.data.title || "Untitled"}" (id ${b.box.id}, canvas "${b.board.name}")`).join(", ");
 	throw new PrimerError(partial.length ? `More than one board matches "${ref}": ${list}. Use the id.` : `No board matches "${ref}". Boards: ${list || "none"}.`);
+}
+/** The box whose folder is `dir` (or its nearest parent that is one). */
+function boxForFolder(state, dir) {
+	const path = resolve(dir);
+	let best = null;
+	for (const ref of allBoxes(state)) {
+		if (!ref.box.data.folder) continue;
+		const folder = resolve(ref.box.data.folder);
+		if ((path === folder || path.startsWith(folder + sep)) && (!best || folder.length > best.len)) best = {
+			ref,
+			len: folder.length
+		};
+	}
+	return best?.ref ?? null;
 }
 /** Files from before post-its replaced the handoff log: turn recent entries into signed post-its. */
 function migrateLogs(state) {
@@ -6605,7 +6754,7 @@ function findBoard(state, board) {
 	return found;
 }
 /**
-* A new board on a canvas, for a folder (absolute path; empty: persist makes ~/Primer/<title>).
+* A new board on a canvas, for a folder (absolute path; empty: persist makes ~/Pelota/<title>).
 * A folder is one board's: making a second board for it is refused.
 */
 function createBox(state, opts) {
@@ -6643,10 +6792,11 @@ function applyPatch(state, boardId, upserts, removes) {
 	const safe = upserts.filter((n) => n.type === "primer" || n.parentId).map((n) => {
 		const old = current.get(n.id);
 		if (n.type === "primer") {
-			const { folder, missing, workspace } = old?.type === "primer" ? old.data : {
+			const { folder, missing, workspace, agents } = old?.type === "primer" ? old.data : {
 				folder: "",
 				missing: void 0,
-				workspace: void 0
+				workspace: void 0,
+				agents: void 0
 			};
 			return {
 				...n,
@@ -6654,7 +6804,8 @@ function applyPatch(state, boardId, upserts, removes) {
 					title: n.data.title,
 					folder,
 					...missing ? { missing } : {},
-					...workspace ? { workspace } : {}
+					...workspace ? { workspace } : {},
+					...agents ? { agents } : {}
 				}
 			};
 		}
@@ -6685,15 +6836,15 @@ function boardOp(state, op) {
 }
 
 // server/db.ts
-const dataFile = () => join(primerHome(), "primer.json");
-const cacheFile = () => join(primerHome(), "cache.json");
+const dataFile = () => join(pelotaHome(), "pelota.json");
+const cacheFile = () => join(pelotaHome(), "cache.json");
 const LOCK_STALE_MS = 1e4;
 const LOCK_WAIT_MS = 5e3;
 function sleep(ms) {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function withLock(fn) {
-	mkdirSync(primerHome(), { recursive: true });
+	mkdirSync(pelotaHome(), { recursive: true });
 	const lock = `${dataFile()}.lock`;
 	const start = Date.now();
 	for (;;) try {
@@ -6703,7 +6854,7 @@ function withLock(fn) {
 		try {
 			if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmdirSync(lock);
 		} catch {}
-		if (Date.now() - start > LOCK_WAIT_MS) throw new Error("Primer data is busy; try again.");
+		if (Date.now() - start > LOCK_WAIT_MS) throw new Error("Pelota data is busy; try again.");
 		sleep(15);
 	}
 	try {
@@ -6749,11 +6900,11 @@ function loadIndex() {
 		return index;
 	}
 	const old = raw;
-	if (!old || !Array.isArray(old.boards)) throw new Error(`${dataFile()} isn't Primer data.`);
+	if (!old || !Array.isArray(old.boards)) throw new Error(`${dataFile()} isn't Pelota data.`);
 	migrateLogs(old);
-	const backup = join(primerHome(), `backup-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`);
+	const backup = join(pelotaHome(), `backup-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`);
 	mkdirSync(backup, { recursive: true });
-	const state = fromOldState({ boards: old.boards }, join(primerHome(), "files"));
+	const state = fromOldState({ boards: old.boards }, join(pelotaHome(), "files"));
 	const cache = { boxes: {} };
 	const index = persist({
 		boards: [],
@@ -6763,8 +6914,8 @@ function loadIndex() {
 		version: (old.version ?? 0) + 1,
 		canvases: []
 	}, cache);
-	writeFileSync(join(backup, "primer.json"), readFileSync(dataFile()));
-	for (const dir of ["files", "trash"]) if (existsSync(join(primerHome(), dir))) move(join(primerHome(), dir), join(backup, dir));
+	writeFileSync(join(backup, "pelota.json"), readFileSync(dataFile()));
+	for (const dir of ["files", "trash"]) if (existsSync(join(pelotaHome(), dir))) move(join(pelotaHome(), dir), join(backup, dir));
 	writeJson(cacheFile(), cache);
 	writeJson(dataFile(), index);
 	return index;
@@ -6778,7 +6929,7 @@ function readState() {
 	mutate(() => void 0);
 	return assemble(readJson(dataFile()), readCache()).state;
 }
-/** The boards as last saved or seen, in the process that watches folders (the Primer server). */
+/** The boards as last saved or seen, in the process that watches folders (the Pelota server). */
 let lastSeen = "";
 let watching$1 = false;
 /** Change the state atomically. `fn` mutates the state it's given and may return a result. */
@@ -6805,7 +6956,7 @@ function mutate(fn) {
 	});
 }
 /**
-* Give a board another folder. A folder that already holds a board (its primer/ folder) is shown
+* Give a board another folder. A folder that already holds a board (its pelota/ folder) is shown
 * as it is, and the board's old folder keeps its files; otherwise the board's cards move there.
 */
 function setFolder(boxId, to) {
@@ -6839,7 +6990,7 @@ function readVersion() {
 	return isIndex(raw) ? raw.version : 0;
 }
 /**
-* After something changed in a board's folder outside Primer (Finder, an editor, git): if the
+* After something changed in a board's folder outside Pelota (Finder, an editor, git): if the
 * boards read differently now, save (new cards get places) and bump the version so the canvas
 * reloads. Returns whether anything changed.
 */
@@ -6860,10 +7011,10 @@ function boardFolders() {
 }
 
 // server/launch.ts
-const ROOT$1 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
-const RUN = join(ROOT$1, "plugin/server/run.sh");
-const MCP = join(ROOT$1, "plugin/server/primer-mcp.mjs");
-const IMPORTER = join(ROOT$1, "plugin/server/primer-codex-import.mjs");
+const ROOT$2 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const RUN = join(ROOT$2, "plugin/server/run.sh");
+const MCP = join(ROOT$2, "plugin/server/pelota-mcp.mjs");
+const IMPORTER = join(ROOT$2, "plugin/server/pelota-codex-import.mjs");
 const run = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e5 }, (err, stdout) => resolve({
 	ok: !err,
 	out: stdout.trim()
@@ -6875,18 +7026,20 @@ async function dockAgents() {
 	return [{
 		id: "claude-code",
 		name: "Claude Code",
-		installed: claude
+		installed: claude,
+		problem: claude ? agentProblem("claude-code") : void 0
 	}, {
 		id: "codex",
 		name: "Codex",
-		installed: codex
+		installed: codex,
+		problem: codex ? agentProblem("codex") : void 0
 	}];
 }
 const quote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** A server name both agents accept. */
 const serverName = (m, taken) => {
 	let n = m.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "mcp";
-	if (n === "primer") n = "primer-mcp";
+	if (n === "primer") n = "pelota-mcp";
 	for (let i = 2; taken.has(n); i++) n = `${n.replace(/-\d+$/, "")}-${i}`;
 	taken.add(n);
 	return n;
@@ -6907,7 +7060,7 @@ function mcpArgs(agent, servers) {
 		name: serverName(m, taken),
 		env: envName(m)
 	}));
-	const warn = named.filter((x) => x.env).map((x) => `[ -z "\${${x.env}:-}" ] && echo "Primer: \\$${x.env} isn't set, so ${x.m.name.replace(/["$`\\]/g, "")} won't connect. Add export ${x.env}=… to ~/.zshrc."`).join("\n");
+	const warn = named.filter((x) => x.env).map((x) => `[ -z "\${${x.env}:-}" ] && echo "Pelota: \\$${x.env} isn't set, so ${x.m.name.replace(/["$`\\]/g, "")} won't connect. Add export ${x.env}=… to ~/.zshrc."`).join("\n");
 	if (agent === "claude-code") {
 		const mcpServers = Object.fromEntries(named.map(({ m, name, env }) => [name, {
 			type: "http",
@@ -6925,10 +7078,10 @@ function mcpArgs(agent, servers) {
 	};
 }
 async function pickFolder(title, ask) {
-	if (process.env.PRIMER_LAUNCH_LOG) {
-		const file = process.env.PRIMER_PICK_FILE;
+	if (process.env.PELOTA_LAUNCH_LOG) {
+		const file = process.env.PELOTA_PICK_FILE;
 		if (file && existsSync(file)) return readFileSync(file, "utf8").trim() || null;
-		return process.env.PRIMER_PICK_FOLDER ?? null;
+		return process.env.PELOTA_PICK_FOLDER ?? null;
 	}
 	const prompt = (ask ?? `Choose the folder for “${title || "Untitled"}”`).replace(/"/g, "\\\"");
 	const r = await run("osascript", ["-e", `POSIX path of (choose folder with prompt "${prompt}")`]);
@@ -6936,16 +7089,16 @@ async function pickFolder(title, ask) {
 }
 /** Run a shell command in a new Terminal window (via a self-deleting .command file). */
 async function inTerminal(folder, command) {
-	const script = `#!/bin/sh\nrm -f "$0"\ncd ${quote(folder)} || { echo "Primer: couldn't open ${folder.replace(/["$`\\]/g, "")}"; exit 1; }\nclear\n${command}\n`;
-	if (process.env.PRIMER_LAUNCH_LOG) return appendFileSync(process.env.PRIMER_LAUNCH_LOG, `terminal ${folder} :: ${command}\n`);
-	const file = join(tmpdir(), `primer-${Date.now()}.command`);
+	const script = `#!/bin/sh\nrm -f "$0"\ncd ${quote(folder)} || { echo "Pelota: couldn't open ${folder.replace(/["$`\\]/g, "")}"; exit 1; }\nclear\n${command}\n`;
+	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `terminal ${folder} :: ${command}\n`);
+	const file = join(tmpdir(), `pelota-${Date.now()}.command`);
 	writeFileSync(file, script);
 	chmodSync(file, 493);
 	if (!(await run("open", [file])).ok) throw new PrimerError("Couldn't open Terminal.");
 }
 /**
 * Give a box a folder the person picks: one that already has a board is shown as it is, otherwise
-* the box's primer/ folder moves there. Null if they cancelled.
+* the box's pelota/ folder moves there. Null if they cancelled.
 */
 async function chooseFolder(boxId) {
 	const picked = await pickFolder(findBox(readState(), boxId).box.data.title);
@@ -6957,32 +7110,46 @@ async function chooseFolder(boxId) {
 }
 /** Open a file in its own app (a PDF in Preview, …). */
 async function openFile(path) {
-	if (process.env.PRIMER_LAUNCH_LOG) return appendFileSync(process.env.PRIMER_LAUNCH_LOG, `open ${path}\n`);
+	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `open ${path}\n`);
 	if (!(await run("open", [path])).ok) throw new PrimerError(`Couldn't open ${path}.`);
 }
 /** Show a folder in Finder. */
 async function revealFolder(folder) {
-	if (process.env.PRIMER_LAUNCH_LOG) return appendFileSync(process.env.PRIMER_LAUNCH_LOG, `reveal ${folder}\n`);
+	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `reveal ${folder}\n`);
 	if (!(await run("open", [folder])).ok) throw new PrimerError(`Couldn't open ${folder}.`);
 }
 /** Open a local agent on a box. A box with no folder gets its own workspace folder first. */
+/** Remember that an agent was opened on a board, so its header shows it right away (not only once it signs a card). */
+function opened(boxId, name) {
+	try {
+		mutate((s) => {
+			const { box } = findBox(s, boxId);
+			if (!box.data.agents?.includes(name)) box.data.agents = [...box.data.agents ?? [], name];
+		});
+	} catch {}
+}
 async function launch(agent, boxId) {
-	if (process.platform !== "darwin" && !process.env.PRIMER_LAUNCH_LOG) throw new PrimerError("Opening agents from the canvas works on macOS for now.");
+	if (process.platform !== "darwin" && !process.env.PELOTA_LAUNCH_LOG) throw new PrimerError("Opening agents from the canvas works on macOS for now.");
 	const ref = findBox(readState(), boxId);
 	const folder = ref.box.data.folder;
+	const title = ref.box.data.title || "Untitled";
 	if (!existsSync(folder)) {
 		if (folder.startsWith(workspaceRoot() + "/")) mkdirSync(folder, { recursive: true });
-		else throw new PrimerError(`${folder} doesn't exist anymore. Click the folder on the board to choose another.`);
+		else throw new PrimerError(`“${title}” can't find its folder, ${folder.replace(homedir(), "~")}. Click Folder missing on the board to choose where it went.`);
 	}
 	const linked = false;
-	const title = ref.box.data.title || "Untitled";
 	const { args, warn } = mcpArgs(agent, boxSources(ref.board, boxId).filter((s) => s.kind === "mcp"));
 	const pre = warn ? `${warn}\n` : "";
 	if (agent === "claude-code") {
-		const connected = !claudeConnected();
+		let connected = !claudeConnected();
 		if (connected) await connectAgent("claude-code");
 		else await refreshClaudePlugin();
-		await inTerminal(folder, `${pre}PRIMER_BOX=${quote(boxId)} claude${args}`);
+		if (!connected && !claudeConnected()) {
+			await connectAgent("claude-code");
+			connected = true;
+		}
+		await inTerminal(folder, `${pre}PELOTA_BOX=${quote(boxId)} claude${args}`);
+		opened(boxId, "Claude Code");
 		return {
 			folder,
 			linked,
@@ -6992,47 +7159,25 @@ async function launch(agent, boxId) {
 	const connected = !codexConnected();
 	if (connected) await connectAgent("codex");
 	const instructions = [
-		`This session was opened from Primer on the board "${title}" (id ${boxId}); you're in its folder.`,
-		`Start by calling the primer get_board tool with board "${boxId}", follow its AGENTS.md, and read what's on it.`,
+		`This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
+		`Start by calling the pelota get_board tool with board "${boxId}", follow its AGENTS.md, and read what's on it.`,
 		`Then reply in one or two lines: that the board is loaded and what it holds (for example: "Loaded ${title}: 5 post-its, 2 sketches, 3 text files, GitHub."), plus the project's goal only if the board states one.`,
 		`Don't summarise or interpret the post-its and don't suggest next steps. Ask what they'd like to work on, and wait for the person to say what they want; don't change any files or the board until then.`,
 		`Once you're working on a request, keep the board's post-its current.`
 	].join(" ");
 	const primer = [
-		`mcp_servers.primer.command="sh"`,
-		`mcp_servers.primer.args=${JSON.stringify([RUN, MCP])}`,
+		`mcp_servers.pelota.command="sh"`,
+		`mcp_servers.pelota.args=${JSON.stringify([RUN, MCP])}`,
 		`developer_instructions=${JSON.stringify(instructions)}`
 	].map((c) => ` -c ${quote(c)}`).join("");
-	const prompt = `Load the Primer board “${title}”.`;
+	const prompt = `Load the Pelota board “${title}”.`;
 	const importer = `sh ${quote(RUN)} ${quote(IMPORTER)} ${quote(boxId)} "$started"`;
-	await inTerminal(folder, `${pre}started=$(($(date +%s) * 1000))\nPRIMER_BOX=${quote(boxId)} codex${primer}${args} ${quote(prompt)}\n${importer}`);
+	await inTerminal(folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args} ${quote(prompt)}\n${importer}`);
+	opened(boxId, "Codex");
 	return {
 		folder,
 		linked,
 		connected
-	};
-}
-/**
-* The first board: for a project folder the person picks (named after it; its AGENTS.md or
-* CLAUDE.md is the board's), or a blank one in ~/Primer. Null if they cancelled.
-*/
-async function startProject(pick, canvas) {
-	let folder = null;
-	if (pick) {
-		folder = await pickFolder("", "Choose your project folder (like a repo)");
-		if (!folder) return null;
-	}
-	const title = folder && existingTitle(folder) || (folder ? basename(folder) : "My project");
-	const guide = folder ? ["AGENTS.md", "CLAUDE.md"].find((n) => existsSync(join(folder, n))) : void 0;
-	const { result } = mutate((s) => createBox(s, {
-		title,
-		board: canvas,
-		folder: folder ?? void 0
-	}).ref.box.id);
-	return {
-		box: result,
-		title,
-		imported: guide ?? null
 	};
 }
 const PLACES = [
@@ -7052,9 +7197,9 @@ const PLACES = [
 	"GitHub",
 	"Documents/GitHub",
 	"Documents/Projects",
-	"Primer"
+	"Pelota"
 ];
-/** Candidate folders named `name`. PRIMER_FIND_ROOTS (colon-separated) replaces the search in tests. */
+/** Candidate folders named `name`. PELOTA_FIND_ROOTS (colon-separated) replaces the search in tests. */
 async function foldersNamed(name) {
 	const found = /* @__PURE__ */ new Set();
 	const look = (root, depth) => {
@@ -7062,8 +7207,8 @@ async function foldersNamed(name) {
 		if (isDir(direct)) found.add(direct);
 		if (depth > 0) for (const sub of dirsIn(root)) look(join(root, sub), depth - 1);
 	};
-	if (process.env.PRIMER_FIND_ROOTS) {
-		for (const root of process.env.PRIMER_FIND_ROOTS.split(":")) look(root, 2);
+	if (process.env.PELOTA_FIND_ROOTS) {
+		for (const root of process.env.PELOTA_FIND_ROOTS.split(":")) look(root, 2);
 		return [...found];
 	}
 	const home = homedir();
@@ -7152,6 +7297,185 @@ async function dropFolder(o) {
 		folder: resolve(folder),
 		existed: false
 	};
+}
+
+// server/login.ts
+const LOGIN_LABEL = "dev.pelota.server";
+const ROOT$1 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const agentsDir = () => process.env.PELOTA_LAUNCH_AGENTS ?? join(homedir(), "Library", "LaunchAgents");
+const loginPlist = () => join(agentsDir(), `${LOGIN_LABEL}.plist`);
+const home = pelotaHome;
+const logFile = () => join(home(), "server.log");
+/** Does Pelota start at login? */
+const startsAtLogin = () => existsSync(loginPlist());
+const settingsFile = () => join(home(), "settings.json");
+function readSettings() {
+	try {
+		return JSON.parse(readFileSync(settingsFile(), "utf8"));
+	} catch {
+		return {};
+	}
+}
+function saveSettings(patch) {
+	try {
+		mkdirSync(home(), { recursive: true });
+		writeFileSync(settingsFile(), `${JSON.stringify({
+			...readSettings(),
+			...patch
+		}, null, 1)}\n`);
+	} catch {}
+}
+/** Is this copy of Pelota inside npm's npx cache? npm may clear that, which would break the login item. */
+const inNpxCache = () => /[/\\]_npx[/\\]/.test(ROOT$1);
+/**
+* Turn starting at login on by itself, the first time: only if nobody has chosen yet, on macOS,
+* and not from npm's cache. Says nothing if it can't (npx pelota --install still turns it on).
+*/
+async function autoStartAtLogin() {
+	if (process.platform !== "darwin" && !process.env.PELOTA_LAUNCH_LOG) return false;
+	if (readSettings().startAtLogin !== void 0 || startsAtLogin() || inNpxCache()) return false;
+	try {
+		await setStartsAtLogin(true);
+		saveSettings({
+			autoOn: true,
+			announced: false
+		});
+		return true;
+	} catch {
+		return false;
+	}
+}
+/**
+* Pelota was called Primer, whose login item (dev.primer.server) runs a copy that's gone now.
+* Remove it, and if Primer started at login, Pelota does instead. Settings came along with
+* ~/.primer, so a choice to turn it off is kept.
+*/
+async function retirePrimerLoginItem() {
+	const old = join(agentsDir(), "dev.primer.server.plist");
+	if (!existsSync(old)) return;
+	await launchctl(["bootout", `${domain()}/dev.primer.server`]);
+	rmSync(old, { force: true });
+	if (readSettings().startAtLogin === true && !startsAtLogin() && !inNpxCache()) await setStartsAtLogin(true).catch(() => {});
+}
+/** True once, for the canvas to say that Pelota turned this on by itself. */
+function takeAutoNotice() {
+	const s = readSettings();
+	if (!s.autoOn || s.announced || !s.startAtLogin) return false;
+	saveSettings({ announced: true });
+	return true;
+}
+const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** The launch agent: run.sh → bin/pelota.mjs, no browser, restarted if it crashes (not when it exits cleanly). */
+function plist() {
+	const env = {
+		PELOTA_NO_OPEN: "1",
+		PATH: process.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+	};
+	for (const k of [
+		"PELOTA_HOME",
+		"PELOTA_PORT",
+		"PELOTA_WORKSPACES"
+	]) if (process.env[k]) env[k] = process.env[k];
+	const args = [
+		"/bin/sh",
+		join(ROOT$1, "plugin/server/run.sh"),
+		join(ROOT$1, "bin/pelota.mjs")
+	];
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>Label</key>
+\t<string>${LOGIN_LABEL}</string>
+\t<key>ProgramArguments</key>
+\t<array>
+${args.map((a) => `\t\t<string>${xml(a)}</string>`).join("\n")}
+\t</array>
+\t<key>EnvironmentVariables</key>
+\t<dict>
+${Object.entries(env).map(([k, v]) => `\t\t<key>${k}</key>\n\t\t<string>${xml(v)}</string>`).join("\n")}
+\t</dict>
+\t<key>RunAtLoad</key>
+\t<true/>
+\t<key>KeepAlive</key>
+\t<dict>
+\t\t<key>SuccessfulExit</key>
+\t\t<false/>
+\t</dict>
+\t<key>ThrottleInterval</key>
+\t<integer>10</integer>
+\t<key>StandardOutPath</key>
+\t<string>${xml(logFile())}</string>
+\t<key>StandardErrorPath</key>
+\t<string>${xml(logFile())}</string>
+</dict>
+</plist>
+`;
+}
+const launchctl = (args) => new Promise((resolve) => {
+	if (process.env.PELOTA_LAUNCH_LOG) {
+		appendFileSync(process.env.PELOTA_LAUNCH_LOG, `launchctl ${args.join(" ")}\n`);
+		return resolve({
+			ok: true,
+			out: ""
+		});
+	}
+	execFile("launchctl", args, (err, stdout, stderr) => resolve({
+		ok: !err,
+		out: `${stdout}${stderr}`
+	}));
+});
+const domain = () => `gui/${process.getuid?.() ?? 501}`;
+/**
+* Turn starting at login on or off. On: writes the launch agent and loads it (if another Pelota is
+* already running, the new one sees it and quits, so nothing changes until the next login). Off:
+* removes it; a Pelota it started keeps running until the person logs out, so the canvas they're
+* using doesn't vanish.
+*/
+async function setStartsAtLogin(on) {
+	if (process.platform !== "darwin" && !process.env.PELOTA_LAUNCH_LOG) throw new PrimerError("Starting at login works on macOS for now.");
+	saveSettings({ startAtLogin: on });
+	if (on) {
+		try {
+			mkdirSync(agentsDir(), { recursive: true });
+			writeFileSync(loginPlist(), plist());
+		} catch (e) {
+			throw new PrimerError(`Couldn't turn on starting at login: ${loginPlist().replace(homedir(), "~")} can't be written (${e.message}).`);
+		}
+		if (process.env.XPC_SERVICE_NAME === "dev.pelota.server") return;
+		await launchctl(["bootout", `${domain()}/${LOGIN_LABEL}`]);
+		const r = await launchctl([
+			"bootstrap",
+			domain(),
+			loginPlist()
+		]);
+		if (!r.ok) throw new PrimerError(`macOS didn't accept Pelota as a login item (${r.out.trim().split("\n").at(-1)}).`);
+		return;
+	}
+	rmSync(loginPlist(), { force: true });
+	if (process.env.XPC_SERVICE_NAME !== "dev.pelota.server") await launchctl(["bootout", `${domain()}/${LOGIN_LABEL}`]);
+}
+/** Is this server the one the login item started? */
+const isLoginInstance = () => process.env.XPC_SERVICE_NAME === LOGIN_LABEL;
+/**
+* When the login item is on and someone runs `pelota` by hand, let the login item's copy serve
+* instead (start it if it isn't running), so closing Terminal doesn't stop Pelota. False if it
+* didn't come up in time: then this copy serves, as before.
+*/
+async function handOffToLoginItem(url) {
+	if (!startsAtLogin() || isLoginInstance() || process.env.PELOTA_LAUNCH_LOG) return false;
+	if (!(await launchctl(["kickstart", `${domain()}/${"dev.pelota.server"}`])).ok && !(await launchctl([
+		"bootstrap",
+		domain(),
+		loginPlist()
+	])).ok) return false;
+	for (let i = 0; i < 50; i++) {
+		try {
+			if ((await fetch(`${url}/api/version`)).ok) return true;
+		} catch {}
+		await new Promise((r) => setTimeout(r, 100));
+	}
+	return false;
 }
 
 // server/files.ts
@@ -7283,6 +7607,116 @@ function readBytes(state, id) {
 	}
 }
 
+// server/conversations.ts
+const MAX_CHARS = 4e5;
+const real = (p) => {
+	try {
+		return realpathSync(p);
+	} catch {
+		return p;
+	}
+};
+const jsonLines = (file) => readFileSync(file, "utf8").split("\n").flatMap((l) => {
+	try {
+		return l.trim() ? [JSON.parse(l)] : [];
+	} catch {
+		return [];
+	}
+});
+/** Codex session file → turns (defensive: Codex's format may change). Also returns its cwd. */
+function codexTurns(file) {
+	let cwd;
+	const turns = [];
+	for (const line of jsonLines(file)) {
+		const p = line.payload ?? line;
+		if (typeof p.cwd === "string") cwd ??= p.cwd;
+		if (p.type === "message" && (p.role === "user" || p.role === "assistant")) {
+			const text = (Array.isArray(p.content) ? p.content : []).filter((c) => typeof c.text === "string").map((c) => c.text).join("\n").trim();
+			if (!text || /^<(user_instructions|environment_context|INSTRUCTIONS)/i.test(text) || text.startsWith("# AGENTS.md instructions")) continue;
+			turns.push({
+				who: p.role === "user" ? "You" : "Codex",
+				text
+			});
+		} else if (p.type === "function_call" && typeof p.name === "string") {
+			let detail = "";
+			try {
+				const args = JSON.parse(String(p.arguments ?? "{}"));
+				detail = Array.isArray(args.command) ? args.command.join(" ") : args.command ?? "";
+			} catch {}
+			turns.push({
+				who: "tool",
+				text: `${p.name}${detail ? `: ${detail.slice(0, 160)}` : ""}`
+			});
+		}
+	}
+	return {
+		cwd,
+		turns
+	};
+}
+/** Turns → a Markdown file. Consecutive tool lines fold into one. */
+function toMarkdown(agent, started, turns) {
+	const out = [`# ${agent} · ${started.toLocaleString([], {
+		dateStyle: "medium",
+		timeStyle: "short"
+	})}`, ""];
+	let tools = [];
+	const flushTools = () => {
+		if (tools.length) out.push(`> ${agent} used ${tools.length === 1 ? "a tool" : `${tools.length} tools`}: ${tools.join(" · ")}`, "");
+		tools = [];
+	};
+	for (const t of turns) {
+		if (t.who === "tool") {
+			tools.push(t.text);
+			continue;
+		}
+		flushTools();
+		out.push(`**${t.who}:** ${t.text}`, "");
+	}
+	flushTools();
+	const md = out.join("\n");
+	return md.length > MAX_CHARS ? `${md.slice(0, MAX_CHARS)}\n\n… (cut: the conversation was very long)\n` : md;
+}
+const fileName = (agent, at) => {
+	const pad = (n) => String(n).padStart(2, "0");
+	return `${agent} ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`;
+};
+/** Save (or update, for a resumed session) a conversation file in a box. */
+function saveConversation(boxId, agent, session, started, turns) {
+	if (!turns.some((t) => t.who === "You")) return null;
+	const md = toMarkdown(agent, started, turns);
+	return mutate((s) => putFile(s, boxId, {
+		name: fileName(agent, started),
+		kind: "conversation",
+		by: agent,
+		session
+	}, md)).result;
+}
+const lastSaved = /* @__PURE__ */ new Map();
+/**
+* Save one Codex session file to the board whose folder it ran in, if any. The Pelota server calls
+* this as Codex writes (`watchCodex` in watch.ts), so a session is saved even when its Terminal
+* window is closed and the importer that runs after Codex never gets to. Skips unchanged ones.
+*/
+function saveCodexSession(file) {
+	const { cwd, turns } = codexTurns(file);
+	if (!cwd) return false;
+	const state = readState();
+	const ref = boxForFolder(state, real(cwd)) ?? boxForFolder(state, cwd);
+	if (!ref || ref.box.data.missing) return false;
+	const key = JSON.stringify(turns);
+	if (lastSaved.get(file) === key) return false;
+	let started;
+	try {
+		started = new Date(statSync(file).birthtimeMs || Date.now());
+	} catch {
+		return false;
+	}
+	const saved = !!saveConversation(ref.box.id, "Codex", file, started, turns);
+	if (saved) lastSaved.set(file, key);
+	return saved;
+}
+
 // server/watch.ts
 const watchers = /* @__PURE__ */ new Map();
 let watching = false;
@@ -7308,15 +7742,15 @@ function watchFolder(folder) {
 			out.push(w);
 		} catch {}
 	};
-	if (existsSync(join(folder, "primer"))) add(join(folder, DIR), true);
-	if (existsSync(folder)) add(folder, false, (n) => n === "AGENTS.md" || n === "CLAUDE.md" || n === "primer");
+	if (existsSync(join(folder, "pelota"))) add(join(folder, DIR), true);
+	if (existsSync(folder)) add(folder, false, (n) => n === "AGENTS.md" || n === "CLAUDE.md" || n === "pelota");
 	return out;
 }
 /** Start (or update) watching: called on start and whenever the canvas polls. Cheap when nothing changed. */
 function ensureWatching() {
 	const want = new Set(boardFolders());
 	for (const [folder, ws] of watchers) {
-		if (want.has(folder) && ws.length === (existsSync(join(folder, "primer")) ? 2 : existsSync(folder) ? 1 : 0)) continue;
+		if (want.has(folder) && ws.length === (existsSync(join(folder, "pelota")) ? 2 : existsSync(folder) ? 1 : 0)) continue;
 		for (const w of ws) w.close();
 		watchers.delete(folder);
 	}
@@ -7324,6 +7758,36 @@ function ensureWatching() {
 	if (!watching) {
 		watching = true;
 		syncFromDisk();
+	}
+	watchCodex();
+}
+let codexWatcher = null;
+const codexTimers = /* @__PURE__ */ new Map();
+/**
+* Codex has no session hooks, so watch the session files it writes (~/.codex/sessions) and save
+* each to the board whose folder it runs in, a moment after it last changed. Only sessions
+* written while Pelota runs; Codex not installed yet: tried again on the next check.
+*/
+function watchCodex() {
+	if (codexWatcher) return;
+	const root = join(homedir(), ".codex", "sessions");
+	if (!existsSync(root)) return;
+	try {
+		codexWatcher = watch(root, { recursive: true }, (_e, name) => {
+			const rel = String(name ?? "");
+			if (!rel.endsWith(".jsonl")) return;
+			const file = join(root, rel);
+			clearTimeout(codexTimers.get(file));
+			codexTimers.set(file, setTimeout(() => {
+				codexTimers.delete(file);
+				try {
+					saveCodexSession(file);
+				} catch {}
+			}, 1500));
+		});
+		codexWatcher.on("error", () => codexWatcher = null);
+	} catch {
+		codexWatcher = null;
 	}
 }
 const listeners = /* @__PURE__ */ new Set();
@@ -7345,8 +7809,8 @@ function versionChanged() {
 function onVersion(fn) {
 	if (!indexWatcher) {
 		lastVersion = readVersion();
-		mkdirSync(primerHome(), { recursive: true });
-		indexWatcher = watch(primerHome(), (_e, name) => String(name ?? "").startsWith("primer.json") && versionChanged());
+		mkdirSync(pelotaHome(), { recursive: true });
+		indexWatcher = watch(pelotaHome(), (_e, name) => String(name ?? "").startsWith("pelota.json") && versionChanged());
 		indexWatcher.on("error", () => indexWatcher = null);
 	}
 	listeners.add(fn);
@@ -7457,6 +7921,10 @@ const handler = async (req, res, next) => {
 		});
 		if (req.method === "GET" && path === "/agents") return send(res, 200, { agents: await agentStatuses() });
 		if (req.method === "GET" && path === "/dock") return send(res, 200, { agents: await dockAgents() });
+		if (req.method === "GET" && path === "/login-item") return send(res, 200, {
+			on: startsAtLogin(),
+			auto: takeAutoNotice()
+		});
 		if (req.method === "GET" && path.startsWith("/file/")) {
 			const got = readBytes(readState(), decodeURIComponent(path.slice(6)));
 			if (!got) return send(res, 404, { error: "Missing." });
@@ -7566,13 +8034,6 @@ const handler = async (req, res, next) => {
 				}).parse(body);
 				return send(res, 200, { dropped: await dropFolder(o) });
 			}
-			if (path === "/start") {
-				const { pick, canvas } = object({
-					pick: boolean(),
-					canvas: string().optional()
-				}).parse(body);
-				return send(res, 200, { started: await startProject(pick, canvas) });
-			}
 			if (path === "/box") {
 				const op = BoxOp.parse(body);
 				if (op.op === "choose-folder") {
@@ -7595,8 +8056,17 @@ const handler = async (req, res, next) => {
 };
 
 // server/serve.ts
+const flag = process.argv.slice(2).find((a) => a === "--install" || a === "--uninstall");
+if (flag) try {
+	await setStartsAtLogin(flag === "--install");
+	console.log(flag === "--install" ? `Pelota now starts when you log in, and is running at http://localhost:${Number(process.env.PELOTA_PORT) || 4417}.\nTo stop that: npx pelota --uninstall` : "Pelota no longer starts when you log in.");
+	process.exit(0);
+} catch (e) {
+	console.error(e instanceof Error ? e.message : e);
+	process.exit(1);
+}
 const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
-const PORT = Number(process.env.PRIMER_PORT) || 4417;
+const PORT = Number(process.env.PELOTA_PORT) || 4417;
 const URL_ = `http://localhost:${PORT}`;
 const TYPES = {
 	".html": "text/html; charset=utf-8",
@@ -7610,7 +8080,7 @@ const TYPES = {
 	".ico": "image/x-icon"
 };
 const openBrowser = () => {
-	if (process.env.PRIMER_NO_OPEN) return;
+	if (process.env.PELOTA_NO_OPEN) return;
 	execFile(process.platform === "darwin" ? "open" : "xdg-open", [URL_], () => {});
 };
 const server = createServer(async (req, res) => {
@@ -7646,24 +8116,32 @@ const server = createServer(async (req, res) => {
 		return res.end(body);
 	} catch {}
 	res.statusCode = 404;
-	res.end("Primer isn’t built. Run: npm run build");
+	res.end("Pelota isn’t built. Run: npm run build");
 });
 server.on("error", async (e) => {
 	if (e.code !== "EADDRINUSE") throw e;
 	try {
 		await fetch(`${URL_}/api/version`);
-		console.log(`Primer is already running at ${URL_}`);
+		console.log(`Pelota is already running at ${URL_}`);
 		openBrowser();
 		process.exit(0);
 	} catch {
-		console.error(`Port ${PORT} is taken. Try PRIMER_PORT=4418 primer`);
+		console.error(`Port ${PORT} is taken. Try PELOTA_PORT=4418 npx pelota`);
 		process.exit(1);
 	}
 });
+await retirePrimerLoginItem();
+const autoOn = await autoStartAtLogin();
+if (await handOffToLoginItem(URL_)) {
+	console.log(`Pelota is running in the background at ${URL_}. You can close this window.\n` + (autoOn ? "It now starts when you log in, so it’s always running. To turn that off: npx pelota --uninstall" : "It starts when you log in. To turn that off: npx pelota --uninstall"));
+	openBrowser();
+	process.exit(0);
+}
 server.listen(PORT, "127.0.0.1", () => {
 	ensureWatching();
-	refreshClaudePlugin();
-	console.log(`Primer is running at ${URL_}\nKeep this window open while you use it. Press Ctrl+C to stop.`);
+	agentsFromPrimer().then(refreshClaudePlugin);
+	if (isLoginInstance()) console.log(`Pelota started at login (${loginPlist()}), at ${URL_}`);
+	else console.log(`Pelota is running at ${URL_}\nKeep this window open while you use it, or run npx pelota --install to start it at login. Press Ctrl+C to stop.`);
 	openBrowser();
 });
 

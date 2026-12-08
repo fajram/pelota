@@ -52,6 +52,8 @@ export const keptInHome = (): string[] => {
     return []
   }
 }
-/** The person chose to keep this board in ~/Primer: stop asking for its project folder. */
+/** The person chose to keep this board in ~/Pelota: stop asking for its project folder. */
 export const keepInHome = (id: string) => localStorage.setItem(KEPT_KEY, JSON.stringify([...new Set([...keptInHome(), id])].slice(-500)))
 
+/** A signature as cards show it, short to save room: "Claude Code" is just "Claude". */
+export const shortAgent = (name: string) => (name.toLowerCase() === 'claude code' ? 'Claude' : name)

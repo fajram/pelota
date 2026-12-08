@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/server/run.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/primer-hook.mjs\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/server/run.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/pelota-hook.mjs\"",
             "timeout": 10
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/server/run.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/primer-session-end.mjs\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/server/run.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/pelota-session-end.mjs\"",
             "timeout": 30
           }
         ]

@@ -77,7 +77,7 @@ function place(board, boxId, node) {
 }
 
 // server/folders.ts
-const DIR = "primer";
+const DIR = "pelota";
 const META = `${DIR}/.board.json`;
 const GUIDES = [AGENTS_MD, "CLAUDE.md"];
 const SUBS = [
@@ -95,11 +95,11 @@ const TEXT = new Set("md markdown txt text json jsonc yaml yml toml csv tsv xml 
 const IMAGE = new Set("png jpg jpeg gif webp svg heic avif bmp".split(" "));
 const extOf = (name) => extname(name).slice(1).toLowerCase();
 const kindOf = (name) => IMAGE.has(extOf(name)) ? "image" : TEXT.has(extOf(name)) ? "text" : "other";
-/** Where boards without a folder of their own live: ~/Primer/<title>. */
-const workspaceRoot = () => process.env.PRIMER_WORKSPACES || join(homedir(), "Primer");
+/** Where boards without a folder of their own live: ~/Pelota/<title>. */
+const workspaceRoot = () => process.env.PELOTA_WORKSPACES || join(homedir(), "Pelota");
 const inWorkspaces = (folder) => folder.startsWith(workspaceRoot() + sep);
 /** Deleted cards go here (the macOS Trash), so they can be put back. */
-const trashDir = () => process.env.PRIMER_TRASH || join(homedir(), ".Trash");
+const trashDir = () => process.env.PELOTA_TRASH || join(homedir(), ".Trash");
 const list = (dir) => {
 	try {
 		return readdirSync(dir);
@@ -215,7 +215,7 @@ function parseLink(bytes) {
 function sketchFile(paths, w, h) {
 	const W = Math.max(1, Math.round(w));
 	const H = Math.max(1, Math.round(h));
-	return `<svg xmlns="http://www.w3.org/2000/svg" data-primer-sketch="1" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${paths.map((d) => `  <path d="${d.replace(/[^\d\s.,MLQCZmlqcz-]/g, "")}"/>`).join("\n")}\n</g>\n</svg>\n`;
+	return `<svg xmlns="http://www.w3.org/2000/svg" data-pelota-sketch="1" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${paths.map((d) => `  <path d="${d.replace(/[^\d\s.,MLQCZmlqcz-]/g, "")}"/>`).join("\n")}\n</g>\n</svg>\n`;
 }
 function parseSketch(svg) {
 	const num = (k) => Number(new RegExp(`<svg[^>]*\\s${k}="([\\d.]+)`).exec(svg)?.[1]) || void 0;
@@ -354,7 +354,7 @@ function claimPath(state, boxId, node) {
 	});
 	return join(box.data.folder, rel);
 }
-/** Every file of a board, relative to its folder: the guide first, then primer/ and its subfolders. */
+/** Every file of a board, relative to its folder: the guide first, then pelota/ and its subfolders. */
 function scan(folder) {
 	const rels = [];
 	const guide = GUIDES.find((g) => isFile(join(folder, g)));
@@ -390,7 +390,10 @@ function readCard(folder, rel, id, layout, st, guide) {
 			id,
 			type: "idea",
 			position: pos,
-			data: parseNote(readFileSync(abs, "utf8"))
+			data: {
+				...parseNote(readFileSync(abs, "utf8")),
+				edited: new Date(st.mtimeMs).toISOString()
+			}
 		};
 		if (sub === "links" && (ext === "webloc" || ext === "url") && small) {
 			const url = parseLink(readFileSync(abs));
@@ -420,7 +423,7 @@ function readCard(folder, rel, id, layout, st, guide) {
 		}
 		if (sub === "sketches" && ext === "svg" && small) {
 			const svg = readFileSync(abs, "utf8");
-			if (svg.includes("data-primer-sketch")) {
+			if (svg.includes("data-pelota-sketch") || svg.includes("data-primer-sketch")) {
 				const sk = parseSketch(svg);
 				return {
 					id,
@@ -483,6 +486,7 @@ const boxCache = (cache, id) => cache.boxes[id] ??= {
 */
 function readBox(entry, cache, now) {
 	const { folder } = entry;
+	adoptPrimerFolder(folder);
 	const there = statOf(folder)?.isDirectory() ?? false;
 	const meta = readMeta(folder);
 	const bc = boxCache(cache, entry.id);
@@ -499,7 +503,8 @@ function readBox(entry, cache, now) {
 			title: meta.title || basename(folder),
 			folder,
 			...there ? {} : { missing: true },
-			...inWorkspaces(folder) ? { workspace: true } : {}
+			...inWorkspaces(folder) ? { workspace: true } : {},
+			...entry.agents?.length ? { agents: entry.agents } : {}
 		}
 	};
 	const locs = /* @__PURE__ */ new Map();
@@ -638,6 +643,9 @@ function readBox(entry, cache, now) {
 		}
 		dirty = true;
 	}
+	const slots = kids.flatMap((n, i) => n.type === "idea" ? [i] : []);
+	const notes = slots.map((i) => kids[i]).sort((a, b) => edited(a).localeCompare(edited(b)));
+	slots.forEach((slot, k) => kids[slot] = notes[k]);
 	return {
 		box,
 		kids,
@@ -645,6 +653,7 @@ function readBox(entry, cache, now) {
 		dirty
 	};
 }
+const edited = (n) => n.type === "idea" ? n.data.edited ?? n.data.at ?? "" : "";
 function free(board, boxId, r) {
 	return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y);
 }
@@ -677,7 +686,7 @@ function assemble(index, cache, now = Date.now()) {
 		dirty
 	};
 }
-/** A box's own workspace, for boards made without a folder: ~/Primer/<title>, numbered if taken. */
+/** A box's own workspace, for boards made without a folder: ~/Pelota/<title>, numbered if taken. */
 function workspaceFor(taken, title) {
 	const name = safeName(title, "Untitled").slice(0, 80);
 	let dir = join(workspaceRoot(), name);
@@ -719,7 +728,7 @@ const metaJson = (m) => `${JSON.stringify({
 /**
 * Write a changed state back: each board's cards into its folder (new ones get files, changed
 * ones are rewritten, deleted ones go to the Trash, moved ones move folders) and its layout into
-* primer/.board.json. Returns the new index. Deleting a board from the canvas leaves its folder.
+* pelota/.board.json. Returns the new index. Deleting a board from the canvas leaves its folder.
 */
 function persist(before, after, index, cache, now = Date.now()) {
 	const locs = locsOf(after);
@@ -746,7 +755,8 @@ function persist(before, after, index, cache, now = Date.now()) {
 				x: Math.round(box.position.x),
 				y: Math.round(box.position.y),
 				w: Math.round(box.width ?? 420),
-				h: Math.round(box.height ?? 260)
+				h: Math.round(box.height ?? 260),
+				...d.agents?.length ? { agents: d.agents } : {}
 			});
 			if (!existsSync(d.folder)) {
 				if (!inWorkspaces(d.folder)) continue;
@@ -849,6 +859,17 @@ function writeBox(box, board, o) {
 		cards
 	}));
 }
+/** Whether a folder already holds a board's cards (a pelota/ folder with something in it). */
+/**
+* Pelota was called Primer, and a board's cards lived in primer/. Rename it to pelota/ the first
+* time the board is read (only a primer/ that holds a board: one with .board.json).
+*/
+function adoptPrimerFolder(folder) {
+	const old = join(folder, "primer");
+	if (existsSync(join(old, ".board.json")) && !existsSync(join(folder, "pelota"))) try {
+		renameSync(old, join(folder, DIR));
+	} catch {}
+}
 /**
 * Turn the old single-file data into folders: each board gets its first linked folder (or a
 * workspace), its files are copied in, and the returned state (with paths) is ready for persist(),
@@ -930,7 +951,7 @@ function fromOldState(old, oldFiles) {
 			if (repoGuide) {
 				const repoText = readFileSync(join(folder, repoGuide), "utf8");
 				if (guideText.trim() && guideText.trim() !== repoText.trim()) {
-					const rel = freeRel(folder, `${DIR}/AGENTS (from Primer).md`, claimed);
+					const rel = freeRel(folder, `${DIR}/AGENTS (from Pelota).md`, claimed);
 					writeIfChanged(join(folder, rel), guideText);
 					const id = `${guideId}-primer`;
 					out.push({
@@ -1018,8 +1039,8 @@ function fromOldState(old, oldFiles) {
 }
 
 // server/home.ts
-/** Where Primer keeps everything: ~/.primer (PRIMER_HOME overrides). */
-const primerHome = () => process.env.PRIMER_HOME || join(homedir(), ".primer");
+/** Where Pelota keeps everything: ~/.pelota (PELOTA_HOME overrides). */
+const pelotaHome = () => process.env.PELOTA_HOME || join(homedir(), ".pelota");
 
 // server/ops.ts
 /** Find a box by id, or by title (exact, then partial; case-insensitive). */
@@ -1061,15 +1082,15 @@ function migrateLogs(state) {
 }
 
 // server/db.ts
-const dataFile = () => join(primerHome(), "primer.json");
-const cacheFile = () => join(primerHome(), "cache.json");
+const dataFile = () => join(pelotaHome(), "pelota.json");
+const cacheFile = () => join(pelotaHome(), "cache.json");
 const LOCK_STALE_MS = 1e4;
 const LOCK_WAIT_MS = 5e3;
 function sleep(ms) {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function withLock(fn) {
-	mkdirSync(primerHome(), { recursive: true });
+	mkdirSync(pelotaHome(), { recursive: true });
 	const lock = `${dataFile()}.lock`;
 	const start = Date.now();
 	for (;;) try {
@@ -1079,7 +1100,7 @@ function withLock(fn) {
 		try {
 			if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmdirSync(lock);
 		} catch {}
-		if (Date.now() - start > LOCK_WAIT_MS) throw new Error("Primer data is busy; try again.");
+		if (Date.now() - start > LOCK_WAIT_MS) throw new Error("Pelota data is busy; try again.");
 		sleep(15);
 	}
 	try {
@@ -1125,11 +1146,11 @@ function loadIndex() {
 		return index;
 	}
 	const old = raw;
-	if (!old || !Array.isArray(old.boards)) throw new Error(`${dataFile()} isn't Primer data.`);
+	if (!old || !Array.isArray(old.boards)) throw new Error(`${dataFile()} isn't Pelota data.`);
 	migrateLogs(old);
-	const backup = join(primerHome(), `backup-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`);
+	const backup = join(pelotaHome(), `backup-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`);
 	mkdirSync(backup, { recursive: true });
-	const state = fromOldState({ boards: old.boards }, join(primerHome(), "files"));
+	const state = fromOldState({ boards: old.boards }, join(pelotaHome(), "files"));
 	const cache = { boxes: {} };
 	const index = persist({
 		boards: [],
@@ -1139,8 +1160,8 @@ function loadIndex() {
 		version: (old.version ?? 0) + 1,
 		canvases: []
 	}, cache);
-	writeFileSync(join(backup, "primer.json"), readFileSync(dataFile()));
-	for (const dir of ["files", "trash"]) if (existsSync(join(primerHome(), dir))) move(join(primerHome(), dir), join(backup, dir));
+	writeFileSync(join(backup, "pelota.json"), readFileSync(dataFile()));
+	for (const dir of ["files", "trash"]) if (existsSync(join(pelotaHome(), dir))) move(join(pelotaHome(), dir), join(backup, dir));
 	writeJson(cacheFile(), cache);
 	writeJson(dataFile(), index);
 	return index;
@@ -1154,7 +1175,7 @@ function readState() {
 	mutate(() => void 0);
 	return assemble(readJson(dataFile()), readCache()).state;
 }
-/** The boards as last saved or seen, in the process that watches folders (the Primer server). */
+/** The boards as last saved or seen, in the process that watches folders (the Pelota server). */
 let lastSeen = "";
 let watching = false;
 /** Change the state atomically. `fn` mutates the state it's given and may return a result. */
@@ -1338,7 +1359,7 @@ function saveConversation(boxId, agent, session, started, turns) {
 		session
 	}, md)).result;
 }
-/** Save the Codex sessions written since `since` (ms) in `folder` (where Primer opened Codex). */
+/** Save the Codex sessions written since `since` (ms) in `folder` (where Pelota opened Codex). */
 function importCodex(boxId, since, folder = process.cwd()) {
 	const root = join(homedir(), ".codex", "sessions");
 	const found = [];
@@ -1364,7 +1385,7 @@ function importCodex(boxId, since, folder = process.cwd()) {
 	for (const file of found) {
 		const { cwd, turns } = codexTurns(file);
 		if (cwd && folder && real(cwd) !== real(folder)) continue;
-		const started = new Date(Math.max(since, statSync(file).birthtimeMs || since));
+		const started = new Date(statSync(file).birthtimeMs || since);
 		if (saveConversation(ref.box.id, "Codex", file, started, turns)) saved++;
 	}
 	return saved;
@@ -1374,10 +1395,10 @@ function importCodex(boxId, since, folder = process.cwd()) {
 const [box, since] = process.argv.slice(2);
 try {
 	if (box) {
-		if (importCodex(box, Number(since) || Date.now() - 6e4)) process.stdout.write(`Primer saved this conversation to the box.\n`);
+		if (importCodex(box, Number(since) || Date.now() - 6e4)) process.stdout.write(`Pelota saved this conversation to the box.\n`);
 	}
 } catch (e) {
-	process.stderr.write(`Primer: couldn't save the conversation: ${e instanceof Error ? e.message : String(e)}\n`);
+	process.stderr.write(`Pelota: couldn't save the conversation: ${e instanceof Error ? e.message : String(e)}\n`);
 }
 
 export {  };

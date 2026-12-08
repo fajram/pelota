@@ -1,4 +1,4 @@
-// Claude Code SessionEnd hook: save the conversation into its Primer box as a Markdown file.
+// Claude Code SessionEnd hook: save the conversation into its Pelota box as a Markdown file.
 // Reads the hook input (JSON with transcript_path, cwd, session_id) on stdin.
 import { readFileSync, statSync } from 'node:fs'
 import { readState } from './db.ts'
@@ -13,5 +13,5 @@ try {
   }
 } catch (e) {
   // Never get in the way of ending a session.
-  process.stderr.write(`Primer: couldn't save the conversation: ${e instanceof Error ? e.message : String(e)}\n`)
+  process.stderr.write(`Pelota: couldn't save the conversation: ${e instanceof Error ? e.message : String(e)}\n`)
 }

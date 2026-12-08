@@ -9,8 +9,29 @@ export type Source =
 /** A source before it has an id. */
 export type NewSource = Source extends infer S ? (S extends Source ? Omit<S, 'id'> : never) : never
 
-/** A post-it. `by` is set when an agent wrote or last edited it (absent: the person). */
-export type IdeaData = { text: string; by?: string; at?: string }
+/**
+ * A post-it. `by` is set when an agent wrote or last edited it (absent: the person). `edited` is
+ * when its file last changed: read from the file, never written.
+ */
+export type IdeaData = { text: string; by?: string; at?: string; edited?: string }
+
+/** A post-it unchanged this long is stale: the canvas fades it, and agents are asked to tidy. */
+export const STALE_DAYS = 7
+/** More post-its than this on a board, and agents are asked to tidy it. */
+export const TIDY_OVER = 12
+const DAY = 86_400_000
+/** Whole days since a post-it last changed (0 if unknown). */
+export const daysUnchanged = (d: { edited?: string }, now = Date.now()) => (d.edited ? Math.max(0, Math.floor((now - Date.parse(d.edited)) / DAY)) : 0)
+export const isStale = (d: { edited?: string }, now = Date.now()) => daysUnchanged(d, now) >= STALE_DAYS
+/** Does this board's set of post-its need tidying, and why (for get_board)? Empty if not. */
+export function tidyReason(notes: IdeaData[], now = Date.now()): string {
+  const stale = notes.filter((n) => isStale(n, now)).length
+  const reasons = [
+    ...(notes.length > TIDY_OVER ? [`${notes.length} post-its`] : []),
+    ...(stale ? [`${stale} unchanged for ${STALE_DAYS} days or more`] : []),
+  ]
+  return reasons.join(', ')
+}
 
 /** A source card. `url` is empty while the card is still being filled in. */
 export type SourceData = NewSource
@@ -42,7 +63,7 @@ export const AGENTS_MD = 'AGENTS.md'
 
 /**
  * A box: one project, like a desktop. It *is* a folder: AGENTS.md at the folder's top, and every
- * other card a file in its primer/ subfolder (post-its in notes/, sketches, links, MCP servers,
+ * other card a file in its pelota/ subfolder (post-its in notes/, sketches, links, MCP servers,
  * conversations). Agents read it and keep its post-its current, so the box itself is the handoff.
  */
 export type PrimerData = {
@@ -51,7 +72,9 @@ export type PrimerData = {
   folder: string
   /** The folder isn't there anymore (moved or deleted): nothing is written until one is chosen. */
   missing?: boolean
-  /** The folder is Primer's own (~/Primer/<title>), not a project's: the board asks for one. */
+  /** Agents opened on this board from the dock (shown in its header with those that signed cards). */
+  agents?: string[]
+  /** The folder is Pelota's own (~/Pelota/<title>), not a project's: the board asks for one. */
   workspace?: boolean
 }
 
@@ -65,7 +88,7 @@ export type StoredNode =
 
 export type Board = { id: string; name: string; nodes: StoredNode[] }
 
-/** Everything Primer stores, in one file (~/.primer/primer.json). */
+/** Everything Pelota stores, in one file (~/.pelota/pelota.json). */
 export type PrimerState = { version: number; boards: Board[] }
 
 /** Only these fields of a node are stored and synced (not React Flow's UI state). */
@@ -119,7 +142,8 @@ export type FileAccess = {
 }
 
 const INLINE_TEXT = 2000
-const byLine = (d: { by?: string; at?: string }) => (d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ''}` : '')
+const byLine = (d: { by?: string; at?: string; edited?: string }) =>
+  `${d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ''}` : ''}${isStale(d) ? `, unchanged ${daysUnchanged(d)} days` : ''}`
 
 /** A box as Markdown: what an agent reads to pick up the project. Items carry ids so agents can edit them. */
 export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess): string {
@@ -135,7 +159,7 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess): string
   const sketches = kids.filter((n): n is Extract<StoredNode, { type: 'drawing' }> => n.type === 'drawing')
   const sources = boxSources(board, box.id)
 
-  const out = [`# ${title || 'Untitled'} (Primer board)`, `Canvas: ${board.name || 'Untitled canvas'} · id: ${box.id}`]
+  const out = [`# ${title || 'Untitled'} (Pelota board)`, `Canvas: ${board.name || 'Untitled canvas'} · id: ${box.id}`]
   const rules = agentsMd ? files.text(agentsMd)?.trim() : ''
   const body = rules?.replace(/^#\s*(AGENTS|CLAUDE)\.md\s*\n+/i, '').trim()
   if (body) out.push(`## ${agentsMd!.data.name} (follow these instructions)\n\n${body.replace(/^#/gm, '###')}`)
@@ -144,7 +168,7 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess): string
       notes.length
         ? notes.map((n) => `- ${n.data.text.trim().replace(/\n+/g, ' ')} [id ${n.id}${byLine(n.data)}]`).join('\n')
         : '(none yet)'
-    }`,
+    }${tidyReason(notes.map((n) => n.data)) ? `\n\nThis board needs tidying (${tidyReason(notes.map((n) => n.data))}). When you next update it, call tidy_board and clean it up.` : ''}`,
   )
   if (texts.length) {
     out.push(
@@ -168,7 +192,7 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess): string
   const links = sources.filter((s) => s.kind === 'link')
   if (mcps.length) {
     out.push(
-      `## MCP servers for this project\n\nWhen Primer opens an agent on this board, these are connected. Use them for this project's work (for GitHub: its issues, PRs and code), and put what matters on post-its (e.g. the PR you opened).\n\n${mcps
+      `## MCP servers for this project\n\nWhen Pelota opens an agent on this board, these are connected. Use them for this project's work (for GitHub: its issues, PRs and code), and put what matters on post-its (e.g. the PR you opened).\n\n${mcps
         .map((s) => `- ${s.name}: ${s.url}${s.token ? ` (token from ${s.token})` : ''}`)
         .join('\n')}`,
     )
@@ -184,7 +208,7 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess): string
   }
   if (folder) {
     out.push(
-      `## Folder\n\n${folder}${box.data.missing ? ' (missing: ask the person to choose the folder again)' : ''}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/primer (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Primer tools to add or change post-its, so they're signed.`,
+      `## Folder\n\n${folder}${box.data.missing ? ' (missing: ask the person to choose the folder again)' : ''}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/primer (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`,
     )
   }
   return out.join('\n\n') + '\n'

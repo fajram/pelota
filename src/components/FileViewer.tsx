@@ -42,13 +42,9 @@ function Viewer({ file }: { file: FileNode }) {
 
   const { kind } = file.data
   const agentsMd = !!file.data.guide
-  const hint = agentsMd
-    ? 'Every agent working on this board follows these instructions'
-    : kind === 'conversation'
-      ? `Saved conversation${file.data.by ? ` with ${file.data.by}` : ''}. Agents read it when they need the detail`
-      : kind === 'image'
+  const hint = kind === 'image'
         ? 'Agents can open this image'
-        : 'Agents read this file'
+        : ''
 
   const rename = () => {
     const next = name.trim()
@@ -73,7 +69,7 @@ function Viewer({ file }: { file: FileNode }) {
               spellCheck={false}
             />
           )}
-          <span className="hint">{hint}</span>
+          {hint && <span className="hint">{hint}</span>}
           <button className="icon-button" onClick={close} aria-label="Close">
             <XIcon size={16} />
           </button>

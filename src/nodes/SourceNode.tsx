@@ -16,7 +16,7 @@ const validUrl = (data: SourceData) => {
 }
 
 /**
- * An MCP server (or a pasted link) on the canvas. Agents Primer opens on the box start with its
+ * An MCP server (or a pasted link) on the canvas. Agents Pelota opens on the box start with its
  * MCP servers connected; links are listed for them to read.
  * Double-click to edit; an empty card disappears.
  */
@@ -74,7 +74,8 @@ export function SourceNode({ id, data, selected }: NodeProps<SourceNodeType>) {
   }
 
   let title = data.kind === 'mcp' ? data.name : data.url
-  let detail = data.kind === 'mcp' ? `MCP${data.token ? ` · ${data.token}` : ''}` : ''
+  // Below the title, like a file card's preview: an MCP server's address (and token name), a link's path.
+  let detail = data.kind === 'mcp' ? [data.url.replace(/^https?:\/\//, '').replace(/\/$/, ''), data.token].filter(Boolean).join('\n') : ''
   if (data.kind === 'link') {
     try {
       const u = new URL(data.url)
@@ -87,13 +88,19 @@ export function SourceNode({ id, data, selected }: NodeProps<SourceNodeType>) {
 
   return (
     <div className={classes} onDoubleClick={() => setEditing(id)} title={data.url}>
-      <span className="source-icon" aria-hidden>
-        {data.kind === 'mcp' ? <OctPlug size={16} /> : <LinkIcon size={16} />}
-      </span>
-      <span className="source-text">
-        <strong>{title}</strong>
-        {detail && <small>{detail}</small>}
-      </span>
+      <header>
+        <span className="file-icon" aria-hidden>
+          {data.kind === 'mcp' ? <OctPlug size={16} /> : <LinkIcon size={16} />}
+        </span>
+        <span className="file-name">{title}</span>
+      </header>
+      {detail && (
+        <p className="file-preview source-detail">
+          {detail.split('\n').map((line) => (
+            <span key={line}>{line}</span>
+          ))}
+        </p>
+      )}
     </div>
   )
 }

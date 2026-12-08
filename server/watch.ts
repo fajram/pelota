@@ -1,9 +1,11 @@
-// Watch every board's folder while Primer runs, so a file dropped in from Finder, an edit in
+// Watch every board's folder while Pelota runs, so a file dropped in from Finder, an edit in
 // an editor, or a git pull shows on the canvas at once; and watch the index, so the canvas hears
 // about every new version (its own saves, agents' MCP writes, folder changes) as it happens.
 import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { boardFolders, primerHome, readVersion, syncFromDisk } from './db.ts'
+import { saveCodexSession } from './conversations.ts'
+import { boardFolders, pelotaHome, readVersion, syncFromDisk } from './db.ts'
 import { DIR } from './folders.ts'
 
 const watchers = new Map<string, FSWatcher[]>()
@@ -12,7 +14,7 @@ let timer: ReturnType<typeof setTimeout> | null = null
 
 /** A burst of file events becomes one check. */
 function changed(name?: string | null) {
-  if (name && /(^|\/)\.board\.json$/.test(name)) return // Primer's own layout writes
+  if (name && /(^|\/)\.board\.json$/.test(name)) return // Pelota's own layout writes
   if (timer) clearTimeout(timer)
   timer = setTimeout(() => {
     timer = null
@@ -37,7 +39,7 @@ function watchFolder(folder: string): FSWatcher[] {
     }
   }
   if (existsSync(join(folder, DIR))) add(join(folder, DIR), true)
-  // The folder itself only for its AGENTS.md / CLAUDE.md (and primer/ appearing).
+  // The folder itself only for its AGENTS.md / CLAUDE.md (and pelota/ appearing).
   if (existsSync(folder)) add(folder, false, (n) => n === 'AGENTS.md' || n === 'CLAUDE.md' || n === DIR)
   return out
 }
@@ -54,6 +56,44 @@ export function ensureWatching() {
   if (!watching) {
     watching = true
     syncFromDisk() // remembers how the boards read now
+  }
+  watchCodex()
+}
+
+// ---------- Codex conversations ----------
+
+let codexWatcher: FSWatcher | null = null
+const codexTimers = new Map<string, ReturnType<typeof setTimeout>>()
+/**
+ * Codex has no session hooks, so watch the session files it writes (~/.codex/sessions) and save
+ * each to the board whose folder it runs in, a moment after it last changed. Only sessions
+ * written while Pelota runs; Codex not installed yet: tried again on the next check.
+ */
+function watchCodex() {
+  if (codexWatcher) return
+  const root = join(homedir(), '.codex', 'sessions')
+  if (!existsSync(root)) return
+  try {
+    codexWatcher = watch(root, { recursive: true }, (_e, name) => {
+      const rel = String(name ?? '')
+      if (!rel.endsWith('.jsonl')) return
+      const file = join(root, rel)
+      clearTimeout(codexTimers.get(file))
+      codexTimers.set(
+        file,
+        setTimeout(() => {
+          codexTimers.delete(file)
+          try {
+            saveCodexSession(file)
+          } catch {
+            // half-written, or the board is busy: the next change tries again
+          }
+        }, 1500),
+      )
+    })
+    codexWatcher.on('error', () => (codexWatcher = null))
+  } catch {
+    codexWatcher = null
   }
 }
 
@@ -80,8 +120,8 @@ function versionChanged() {
 export function onVersion(fn: (version: number) => void): () => void {
   if (!indexWatcher) {
     lastVersion = readVersion()
-    mkdirSync(primerHome(), { recursive: true })
-    indexWatcher = watch(primerHome(), (_e, name) => String(name ?? '').startsWith('primer.json') && versionChanged())
+    mkdirSync(pelotaHome(), { recursive: true })
+    indexWatcher = watch(pelotaHome(), (_e, name) => String(name ?? '').startsWith('pelota.json') && versionChanged())
     indexWatcher.on('error', () => (indexWatcher = null))
   }
   listeners.add(fn)

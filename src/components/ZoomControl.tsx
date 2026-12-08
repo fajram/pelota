@@ -6,6 +6,7 @@ const EASE = { duration: 220 }
 
 /**
  * Bottom-right zoom: − / percentage / +. Click the percentage for 100%.
+ * Zoom stops at 100% (maxZoom in App.tsx), where + is disabled.
  * Keys: Shift+0 → 100%, Shift+1 → fit everything, ⌘+ / ⌘− → zoom in and out.
  */
 export function ZoomControl() {
@@ -38,14 +39,17 @@ export function ZoomControl() {
 
   return (
     <div className="zoom" role="group" aria-label="Zoom">
-      <button onClick={() => void zoomOut(EASE)} aria-label="Zoom out" title="Zoom out (⌘−)">
+      <button onClick={() => void zoomOut(EASE)} aria-label="Zoom out">
         <DashIcon size={16} />
+        <span className="tip" role="tooltip">Zoom out<kbd>⌘−</kbd></span>
       </button>
-      <button className="zoom-pct" onClick={() => void zoomTo(1, EASE)} title="Zoom to 100% (Shift+0)">
-        {Math.round(zoom * 100)}%
+      <button className="zoom-pct" onClick={() => void zoomTo(1, EASE)} aria-label="Zoom to 100%">
+        <span className="zoom-value">{Math.round(zoom * 100)}%</span>
+        <span className="tip" role="tooltip">Zoom to 100%<kbd>⇧0</kbd></span>
       </button>
-      <button onClick={() => void zoomIn(EASE)} aria-label="Zoom in" title="Zoom in (⌘+)">
+      <button onClick={() => void zoomIn(EASE)} aria-label="Zoom in" disabled={zoom >= 0.999}>
         <PlusIcon size={16} />
+        <span className="tip" role="tooltip">Zoom in<kbd>⌘+</kbd></span>
       </button>
     </div>
   )

@@ -1,9 +1,9 @@
 // Save agent conversations into their box as readable Markdown files.
 //
-//   Claude Code: the plugin's SessionEnd hook runs `primer-session-end.mjs`, which reads the
+//   Claude Code: the plugin's SessionEnd hook runs `pelota-session-end.mjs`, which reads the
 //   session transcript (JSONL) and saves it.
-//   Codex: when Primer opens Codex on a box, the Terminal script runs
-//   `primer-codex-import.mjs <box> <started-at>` after Codex exits; it finds the session file(s)
+//   Codex: when Pelota opens Codex on a box, the Terminal script runs
+//   `pelota-codex-import.mjs <box> <started-at>` after Codex exits; it finds the session file(s)
 //   Codex wrote in ~/.codex/sessions and saves them.
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -23,11 +23,11 @@ const real = (p: string) => {
   }
 }
 
-/** The box a session belongs to: PRIMER_BOX if set (Primer opened it), else the folder's. */
+/** The box a session belongs to: PELOTA_BOX if set (Pelota opened it), else the folder's. */
 export function boxForSession(state: PrimerState, cwd: string): BoxRef | null {
-  if (process.env.PRIMER_BOX) {
+  if (process.env.PELOTA_BOX) {
     try {
-      return findBox(state, process.env.PRIMER_BOX)
+      return findBox(state, process.env.PELOTA_BOX)
     } catch {
       // deleted box: fall back to the folder
     }
@@ -135,7 +135,7 @@ export function saveConversation(boxId: string, agent: string, session: string, 
   return mutate((s) => putFile(s, boxId, { name: fileName(agent, started), kind: 'conversation', by: agent, session }, md)).result
 }
 
-/** Save the Codex sessions written since `since` (ms) in `folder` (where Primer opened Codex). */
+/** Save the Codex sessions written since `since` (ms) in `folder` (where Pelota opened Codex). */
 export function importCodex(boxId: string, since: number, folder = process.cwd()) {
   const root = join(homedir(), '.codex', 'sessions')
   const found: string[] = []
@@ -165,8 +165,34 @@ export function importCodex(boxId: string, since: number, folder = process.cwd()
   for (const file of found) {
     const { cwd, turns } = codexTurns(file)
     if (cwd && folder && real(cwd) !== real(folder)) continue // another Codex session, elsewhere
-    const started = new Date(Math.max(since, statSync(file).birthtimeMs || since))
+    const started = new Date(statSync(file).birthtimeMs || since) // as the server names it (saveCodexSession)
     if (saveConversation(ref.box.id, 'Codex', file, started, turns)) saved++
   }
   return saved
 }
+
+const lastSaved = new Map<string, string>()
+/**
+ * Save one Codex session file to the board whose folder it ran in, if any. The Pelota server calls
+ * this as Codex writes (`watchCodex` in watch.ts), so a session is saved even when its Terminal
+ * window is closed and the importer that runs after Codex never gets to. Skips unchanged ones.
+ */
+export function saveCodexSession(file: string): boolean {
+  const { cwd, turns } = codexTurns(file)
+  if (!cwd) return false
+  const state = readState()
+  const ref = boxForFolder(state, real(cwd)) ?? boxForFolder(state, cwd)
+  if (!ref || ref.box.data.missing) return false
+  const key = JSON.stringify(turns)
+  if (lastSaved.get(file) === key) return false
+  let started: Date
+  try {
+    started = new Date(statSync(file).birthtimeMs || Date.now())
+  } catch {
+    return false
+  }
+  const saved = !!saveConversation(ref.box.id, 'Codex', file, started, turns)
+  if (saved) lastSaved.set(file, key)
+  return saved
+}
+

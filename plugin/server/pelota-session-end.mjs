@@ -1,7 +1,7 @@
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
-import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 
 // src/model.ts
 /** The file every box has: standing instructions agents read first. */
@@ -14,47 +14,6 @@ function allBoxes(state) {
 	})));
 }
 const childrenOf = (board, boxId) => board.nodes.filter((n) => n.parentId === boxId);
-function boxSources(board, boxId) {
-	return childrenOf(board, boxId).filter((n) => n.type === "source" && !!n.data.url).map((n) => ({
-		...n.data,
-		id: n.id
-	}));
-}
-const INLINE_TEXT = 2e3;
-const byLine = (d) => d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ""}` : "";
-/** A box as Markdown: what an agent reads to pick up the project. Items carry ids so agents can edit them. */
-function boxToMarkdown({ board, box }, files) {
-	const { title, folder } = box.data;
-	const kids = childrenOf(board, box.id).sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
-	const notes = kids.filter((n) => n.type === "idea" && !!n.data.text.trim());
-	const all = kids.filter((n) => n.type === "file");
-	const agentsMd = all.find((n) => n.data.guide);
-	const texts = all.filter((n) => n.data.kind === "text" && n !== agentsMd);
-	const images = all.filter((n) => n.data.kind === "image");
-	const others = all.filter((n) => n.data.kind === "other");
-	const talks = all.filter((n) => n.data.kind === "conversation").sort((a, b) => (b.data.at ?? "").localeCompare(a.data.at ?? ""));
-	const sketches = kids.filter((n) => n.type === "drawing");
-	const sources = boxSources(board, box.id);
-	const out = [`# ${title || "Untitled"} (Primer board)`, `Canvas: ${board.name || "Untitled canvas"} · id: ${box.id}`];
-	const body = (agentsMd ? files.text(agentsMd)?.trim() : "")?.replace(/^#\s*(AGENTS|CLAUDE)\.md\s*\n+/i, "").trim();
-	if (body) out.push(`## ${agentsMd.data.name} (follow these instructions)\n\n${body.replace(/^#/gm, "###")}`);
-	out.push(`## Post-its\n\n${notes.length ? notes.map((n) => `- ${n.data.text.trim().replace(/\n+/g, " ")} [id ${n.id}${byLine(n.data)}]`).join("\n") : "(none yet)"}`);
-	if (texts.length) out.push(`## Files\n\n${texts.map((n) => {
-		const body = files.text(n) ?? "";
-		const head = `### ${n.data.name} [id ${n.id}${byLine(n.data)}]\nPath: ${files.path(n)}`;
-		return body.length <= INLINE_TEXT ? `${head}\n\n${body.trim().replace(/^#/gm, "####") || "(empty)"}` : `${head}\n(${body.length} characters: read it with read_file or from the path)\n\n${body.slice(0, 400).trim()}…`;
-	}).join("\n\n")}`);
-	if (images.length) out.push(`## Images (open them to see them)\n\n${images.map((n) => `- ${n.data.name}: ${files.path(n)} [id ${n.id}]`).join("\n")}`);
-	if (others.length) out.push(`## Other files\n\n${others.map((n) => `- ${n.data.name}: ${files.path(n)} [id ${n.id}]`).join("\n")}`);
-	if (sketches.length) out.push(`## Sketches (drawn by the person, SVG)\n\n${sketches.map((n) => `- ${files.path(n)} [id ${n.id}]`).join("\n")}`);
-	const mcps = sources.filter((s) => s.kind === "mcp");
-	const links = sources.filter((s) => s.kind === "link");
-	if (mcps.length) out.push(`## MCP servers for this project\n\nWhen Primer opens an agent on this board, these are connected. Use them for this project's work (for GitHub: its issues, PRs and code), and put what matters on post-its (e.g. the PR you opened).\n\n${mcps.map((s) => `- ${s.name}: ${s.url}${s.token ? ` (token from ${s.token})` : ""}`).join("\n")}`);
-	if (links.length) out.push(`## Links\n\n${links.map((s) => `- ${s.url}`).join("\n")}`);
-	if (talks.length) out.push(`## Past conversations (newest first; read one when you need its detail)\n\n${talks.slice(0, 8).map((n) => `- ${n.data.name}: ${files.path(n)}${n.data.preview ? `\n  Started with: ${n.data.preview.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.slice(0, 140) ?? ""}` : ""}`).join("\n")}`);
-	if (folder) out.push(`## Folder\n\n${folder}${box.data.missing ? " (missing: ask the person to choose the folder again)" : ""}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/primer (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Primer tools to add or change post-its, so they're signed.`);
-	return out.join("\n\n") + "\n";
-}
 
 // server/errors.ts
 /** An error worth showing the person or the agent as it is (not a crash). */
@@ -118,7 +77,7 @@ function place(board, boxId, node) {
 }
 
 // server/folders.ts
-const DIR = "primer";
+const DIR = "pelota";
 const META = `${DIR}/.board.json`;
 const GUIDES = [AGENTS_MD, "CLAUDE.md"];
 const SUBS = [
@@ -131,16 +90,16 @@ const SUBS = [
 const ORPHAN_KEEP_MS = 6048e5;
 const TRASH_KEEP_MS = 6048e5;
 const MAX_FILE_BYTES = 2e7;
-const PREVIEW = 400;
+const PREVIEW$1 = 400;
 const TEXT = new Set("md markdown txt text json jsonc yaml yml toml csv tsv xml html htm css scss js jsx mjs cjs ts tsx py rb go rs java kt swift c h cc cpp m sh zsh bash fish sql log ini cfg conf env graphql proto lua php pl r tex rst org adoc".split(" "));
 const IMAGE = new Set("png jpg jpeg gif webp svg heic avif bmp".split(" "));
 const extOf = (name) => extname(name).slice(1).toLowerCase();
 const kindOf = (name) => IMAGE.has(extOf(name)) ? "image" : TEXT.has(extOf(name)) ? "text" : "other";
-/** Where boards without a folder of their own live: ~/Primer/<title>. */
-const workspaceRoot = () => process.env.PRIMER_WORKSPACES || join(homedir(), "Primer");
+/** Where boards without a folder of their own live: ~/Pelota/<title>. */
+const workspaceRoot = () => process.env.PELOTA_WORKSPACES || join(homedir(), "Pelota");
 const inWorkspaces = (folder) => folder.startsWith(workspaceRoot() + sep);
 /** Deleted cards go here (the macOS Trash), so they can be put back. */
-const trashDir = () => process.env.PRIMER_TRASH || join(homedir(), ".Trash");
+const trashDir = () => process.env.PELOTA_TRASH || join(homedir(), ".Trash");
 const list = (dir) => {
 	try {
 		return readdirSync(dir);
@@ -256,7 +215,7 @@ function parseLink(bytes) {
 function sketchFile(paths, w, h) {
 	const W = Math.max(1, Math.round(w));
 	const H = Math.max(1, Math.round(h));
-	return `<svg xmlns="http://www.w3.org/2000/svg" data-primer-sketch="1" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${paths.map((d) => `  <path d="${d.replace(/[^\d\s.,MLQCZmlqcz-]/g, "")}"/>`).join("\n")}\n</g>\n</svg>\n`;
+	return `<svg xmlns="http://www.w3.org/2000/svg" data-pelota-sketch="1" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${paths.map((d) => `  <path d="${d.replace(/[^\d\s.,MLQCZmlqcz-]/g, "")}"/>`).join("\n")}\n</g>\n</svg>\n`;
 }
 function parseSketch(svg) {
 	const num = (k) => Number(new RegExp(`<svg[^>]*\\s${k}="([\\d.]+)`).exec(svg)?.[1]) || void 0;
@@ -384,7 +343,18 @@ function pathOfCard(state, id) {
 	const box = loc && boxOf(state, loc.box);
 	return loc && box ? join(box.data.folder, loc.rel) : null;
 }
-/** Every file of a board, relative to its folder: the guide first, then primer/ and its subfolders. */
+/** Give a new file card its path (and claim it), in its box's folder. */
+function claimPath(state, boxId, node) {
+	const box = boxOf(state, boxId);
+	const claimed = new Set([...locsOf(state).values()].filter((l) => l.box === boxId).map((l) => l.rel));
+	const rel = newRel(box.data.folder, node, claimed);
+	locsOf(state).set(node.id, {
+		box: boxId,
+		rel
+	});
+	return join(box.data.folder, rel);
+}
+/** Every file of a board, relative to its folder: the guide first, then pelota/ and its subfolders. */
 function scan(folder) {
 	const rels = [];
 	const guide = GUIDES.find((g) => isFile(join(folder, g)));
@@ -420,7 +390,10 @@ function readCard(folder, rel, id, layout, st, guide) {
 			id,
 			type: "idea",
 			position: pos,
-			data: parseNote(readFileSync(abs, "utf8"))
+			data: {
+				...parseNote(readFileSync(abs, "utf8")),
+				edited: new Date(st.mtimeMs).toISOString()
+			}
 		};
 		if (sub === "links" && (ext === "webloc" || ext === "url") && small) {
 			const url = parseLink(readFileSync(abs));
@@ -450,7 +423,7 @@ function readCard(folder, rel, id, layout, st, guide) {
 		}
 		if (sub === "sketches" && ext === "svg" && small) {
 			const svg = readFileSync(abs, "utf8");
-			if (svg.includes("data-primer-sketch")) {
+			if (svg.includes("data-pelota-sketch") || svg.includes("data-primer-sketch")) {
 				const sk = parseSketch(svg);
 				return {
 					id,
@@ -488,7 +461,7 @@ function readCard(folder, rel, id, layout, st, guide) {
 }
 const safeHead = (abs) => {
 	try {
-		return readHead(abs, PREVIEW * 4).slice(0, PREVIEW);
+		return readHead(abs, PREVIEW$1 * 4).slice(0, PREVIEW$1);
 	} catch {
 		return "";
 	}
@@ -513,6 +486,7 @@ const boxCache = (cache, id) => cache.boxes[id] ??= {
 */
 function readBox(entry, cache, now) {
 	const { folder } = entry;
+	adoptPrimerFolder(folder);
 	const there = statOf(folder)?.isDirectory() ?? false;
 	const meta = readMeta(folder);
 	const bc = boxCache(cache, entry.id);
@@ -529,7 +503,8 @@ function readBox(entry, cache, now) {
 			title: meta.title || basename(folder),
 			folder,
 			...there ? {} : { missing: true },
-			...inWorkspaces(folder) ? { workspace: true } : {}
+			...inWorkspaces(folder) ? { workspace: true } : {},
+			...entry.agents?.length ? { agents: entry.agents } : {}
 		}
 	};
 	const locs = /* @__PURE__ */ new Map();
@@ -668,6 +643,9 @@ function readBox(entry, cache, now) {
 		}
 		dirty = true;
 	}
+	const slots = kids.flatMap((n, i) => n.type === "idea" ? [i] : []);
+	const notes = slots.map((i) => kids[i]).sort((a, b) => edited(a).localeCompare(edited(b)));
+	slots.forEach((slot, k) => kids[slot] = notes[k]);
 	return {
 		box,
 		kids,
@@ -675,6 +653,7 @@ function readBox(entry, cache, now) {
 		dirty
 	};
 }
+const edited = (n) => n.type === "idea" ? n.data.edited ?? n.data.at ?? "" : "";
 function free(board, boxId, r) {
 	return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y);
 }
@@ -707,7 +686,7 @@ function assemble(index, cache, now = Date.now()) {
 		dirty
 	};
 }
-/** A box's own workspace, for boards made without a folder: ~/Primer/<title>, numbered if taken. */
+/** A box's own workspace, for boards made without a folder: ~/Pelota/<title>, numbered if taken. */
 function workspaceFor(taken, title) {
 	const name = safeName(title, "Untitled").slice(0, 80);
 	let dir = join(workspaceRoot(), name);
@@ -749,7 +728,7 @@ const metaJson = (m) => `${JSON.stringify({
 /**
 * Write a changed state back: each board's cards into its folder (new ones get files, changed
 * ones are rewritten, deleted ones go to the Trash, moved ones move folders) and its layout into
-* primer/.board.json. Returns the new index. Deleting a board from the canvas leaves its folder.
+* pelota/.board.json. Returns the new index. Deleting a board from the canvas leaves its folder.
 */
 function persist(before, after, index, cache, now = Date.now()) {
 	const locs = locsOf(after);
@@ -776,7 +755,8 @@ function persist(before, after, index, cache, now = Date.now()) {
 				x: Math.round(box.position.x),
 				y: Math.round(box.position.y),
 				w: Math.round(box.width ?? 420),
-				h: Math.round(box.height ?? 260)
+				h: Math.round(box.height ?? 260),
+				...d.agents?.length ? { agents: d.agents } : {}
 			});
 			if (!existsSync(d.folder)) {
 				if (!inWorkspaces(d.folder)) continue;
@@ -879,6 +859,17 @@ function writeBox(box, board, o) {
 		cards
 	}));
 }
+/** Whether a folder already holds a board's cards (a pelota/ folder with something in it). */
+/**
+* Pelota was called Primer, and a board's cards lived in primer/. Rename it to pelota/ the first
+* time the board is read (only a primer/ that holds a board: one with .board.json).
+*/
+function adoptPrimerFolder(folder) {
+	const old = join(folder, "primer");
+	if (existsSync(join(old, ".board.json")) && !existsSync(join(folder, "pelota"))) try {
+		renameSync(old, join(folder, DIR));
+	} catch {}
+}
 /**
 * Turn the old single-file data into folders: each board gets its first linked folder (or a
 * workspace), its files are copied in, and the returned state (with paths) is ready for persist(),
@@ -960,7 +951,7 @@ function fromOldState(old, oldFiles) {
 			if (repoGuide) {
 				const repoText = readFileSync(join(folder, repoGuide), "utf8");
 				if (guideText.trim() && guideText.trim() !== repoText.trim()) {
-					const rel = freeRel(folder, `${DIR}/AGENTS (from Primer).md`, claimed);
+					const rel = freeRel(folder, `${DIR}/AGENTS (from Pelota).md`, claimed);
 					writeIfChanged(join(folder, rel), guideText);
 					const id = `${guideId}-primer`;
 					out.push({
@@ -1047,6 +1038,10 @@ function fromOldState(old, oldFiles) {
 	return state;
 }
 
+// server/home.ts
+/** Where Pelota keeps everything: ~/.pelota (PELOTA_HOME overrides). */
+const pelotaHome = () => process.env.PELOTA_HOME || join(homedir(), ".pelota");
+
 // server/ops.ts
 /** Find a box by id, or by title (exact, then partial; case-insensitive). */
 function findBox(state, ref) {
@@ -1100,41 +1095,16 @@ function migrateLogs(state) {
 	return changed;
 }
 
-// server/files.ts
-/** Absolute path of a card's file (a sketch's SVG too). */
-function pathOf(state, id) {
-	const p = pathOfCard(state, id);
-	if (!p) throw new PrimerError("That card isn't saved yet.");
-	return p;
-}
-function readText(state, node) {
-	try {
-		return readFileSync(pathOf(state, node.id), "utf8");
-	} catch {
-		return null;
-	}
-}
-const fileAccess = (state) => ({
-	text: (n) => readText(state, n),
-	path: (n) => pathOfCard(state, n.id) ?? "(not saved yet)"
-});
-/** A box as Markdown, with its files' contents and paths. */
-const boxMarkdown = (state, ref) => boxToMarkdown(ref, fileAccess(state));
-
-// server/home.ts
-/** Where Primer keeps everything: ~/.primer (PRIMER_HOME overrides). */
-const primerHome = () => process.env.PRIMER_HOME || join(homedir(), ".primer");
-
 // server/db.ts
-const dataFile = () => join(primerHome(), "primer.json");
-const cacheFile = () => join(primerHome(), "cache.json");
+const dataFile = () => join(pelotaHome(), "pelota.json");
+const cacheFile = () => join(pelotaHome(), "cache.json");
 const LOCK_STALE_MS = 1e4;
 const LOCK_WAIT_MS = 5e3;
 function sleep(ms) {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function withLock(fn) {
-	mkdirSync(primerHome(), { recursive: true });
+	mkdirSync(pelotaHome(), { recursive: true });
 	const lock = `${dataFile()}.lock`;
 	const start = Date.now();
 	for (;;) try {
@@ -1144,7 +1114,7 @@ function withLock(fn) {
 		try {
 			if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmdirSync(lock);
 		} catch {}
-		if (Date.now() - start > LOCK_WAIT_MS) throw new Error("Primer data is busy; try again.");
+		if (Date.now() - start > LOCK_WAIT_MS) throw new Error("Pelota data is busy; try again.");
 		sleep(15);
 	}
 	try {
@@ -1190,11 +1160,11 @@ function loadIndex() {
 		return index;
 	}
 	const old = raw;
-	if (!old || !Array.isArray(old.boards)) throw new Error(`${dataFile()} isn't Primer data.`);
+	if (!old || !Array.isArray(old.boards)) throw new Error(`${dataFile()} isn't Pelota data.`);
 	migrateLogs(old);
-	const backup = join(primerHome(), `backup-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`);
+	const backup = join(pelotaHome(), `backup-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`);
 	mkdirSync(backup, { recursive: true });
-	const state = fromOldState({ boards: old.boards }, join(primerHome(), "files"));
+	const state = fromOldState({ boards: old.boards }, join(pelotaHome(), "files"));
 	const cache = { boxes: {} };
 	const index = persist({
 		boards: [],
@@ -1204,8 +1174,8 @@ function loadIndex() {
 		version: (old.version ?? 0) + 1,
 		canvases: []
 	}, cache);
-	writeFileSync(join(backup, "primer.json"), readFileSync(dataFile()));
-	for (const dir of ["files", "trash"]) if (existsSync(join(primerHome(), dir))) move(join(primerHome(), dir), join(backup, dir));
+	writeFileSync(join(backup, "pelota.json"), readFileSync(dataFile()));
+	for (const dir of ["files", "trash"]) if (existsSync(join(pelotaHome(), dir))) move(join(pelotaHome(), dir), join(backup, dir));
 	writeJson(cacheFile(), cache);
 	writeJson(dataFile(), index);
 	return index;
@@ -1219,7 +1189,7 @@ function readState() {
 	mutate(() => void 0);
 	return assemble(readJson(dataFile()), readCache()).state;
 }
-/** The boards as last saved or seen, in the process that watches folders (the Primer server). */
+/** The boards as last saved or seen, in the process that watches folders (the Pelota server). */
 let lastSeen = "";
 let watching = false;
 /** Change the state atomically. `fn` mutates the state it's given and may return a result. */
@@ -1246,39 +1216,172 @@ function mutate(fn) {
 	});
 }
 
-// server/hook.ts
-function main() {
-	let cwd = process.cwd();
-	try {
-		const input = JSON.parse(readFileSync(0, "utf8") || "{}");
-		if (input.cwd) cwd = input.cwd;
-	} catch {}
-	const state = readState();
-	let ref = boxForFolder(state, cwd);
-	if (process.env.PRIMER_BOX) try {
-		ref = findBox(state, process.env.PRIMER_BOX);
-	} catch {}
-	let context;
-	if (ref) context = [
-		`This session is for the Primer board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`,
-		`Keep this board current as you work, so the next agent (any tool) can continue: add a post-it (primer add_note, board "${ref.box.id}") for each decision or next step, update ones that changed, and remove ones that are done. Do it before you finish.`,
-		"",
-		boxMarkdown(state, ref)
-	].join("\n");
-	else {
-		const n = allBoxes(state).length;
-		if (!n) return;
-		context = `Primer is connected (${n} ${n === 1 ? "board" : "boards"}), but no board has ${cwd} as its folder. If the person's work here belongs to a project, suggest /primer:link to link it so its context loads automatically.`;
+// server/files.ts
+const PREVIEW = 400;
+const previewOf = (text) => text.slice(0, PREVIEW);
+const SIZE = {
+	text: {
+		w: 200,
+		h: 132
+	},
+	conversation: {
+		w: 200,
+		h: 132
+	},
+	other: {
+		w: 200,
+		h: 96
 	}
-	process.stdout.write(JSON.stringify({ hookSpecificOutput: {
-		hookEventName: "SessionStart",
-		additionalContext: context
-	} }));
+};
+/**
+* Add a file to a box, or update the one with the same name (or, for conversations, the same
+* session). Writes the bytes into the box's folder. Returns the node.
+*/
+function putFile(state, boxRef, file, bytes, opts = {}) {
+	const ref = findBox(state, boxRef);
+	if (ref.box.data.missing) throw new PrimerError(`The folder of "${ref.box.data.title}" is missing. Choose it again on the board first.`);
+	const size = Buffer.byteLength(bytes);
+	if (size > 2e7) throw new PrimerError("That file is too big (20 MB at most).");
+	const name = safeName(file.name, file.kind === "image" ? "Image.png" : "Untitled.md");
+	const kind = file.kind === "conversation" ? "conversation" : file.kind ?? kindOf(name);
+	const at = (/* @__PURE__ */ new Date()).toISOString();
+	const existing = childrenOf(ref.board, ref.box.id).find((n) => n.type === "file" && (file.session ? n.data.session === file.session : opts.replace === true && n.data.name === name && n.data.kind === kind && !n.data.guide));
+	const data = {
+		name: existing?.data.name ?? name,
+		kind,
+		...kind === "text" || kind === "conversation" ? { preview: previewOf(bytes.toString()) } : {},
+		size,
+		at,
+		...file.by ? { by: file.by } : {},
+		...file.session ? { session: file.session } : {}
+	};
+	let node;
+	if (existing) {
+		existing.data = data;
+		node = existing;
+	} else {
+		const dims = opts.size ?? (kind === "image" ? imageCardSize(Buffer.from(bytes), name) : SIZE[kind] ?? SIZE.text);
+		const fresh = {
+			id: randomUUID(),
+			type: "file",
+			position: {
+				x: 0,
+				y: 0
+			},
+			width: dims.w,
+			height: dims.h,
+			data
+		};
+		node = place(ref.board, ref.box.id, fresh);
+		ref.board.nodes.push(node);
+	}
+	const path = pathOfCard(state, node.id) ?? claimPath(state, ref.box.id, node);
+	node.data = {
+		...node.data,
+		name: basename(path)
+	};
+	writeIfChanged(path, bytes);
+	return {
+		ref,
+		node,
+		created: !existing
+	};
 }
+
+// server/conversations.ts
+const MAX_CHARS = 4e5;
+/** The box a session belongs to: PELOTA_BOX if set (Pelota opened it), else the folder's. */
+function boxForSession(state, cwd) {
+	if (process.env.PELOTA_BOX) try {
+		return findBox(state, process.env.PELOTA_BOX);
+	} catch {}
+	return boxForFolder(state, cwd);
+}
+const jsonLines = (file) => readFileSync(file, "utf8").split("\n").flatMap((l) => {
+	try {
+		return l.trim() ? [JSON.parse(l)] : [];
+	} catch {
+		return [];
+	}
+});
+/** Claude Code transcript → turns: what you said, what Claude said, and a line per tool it used. */
+function claudeTurns(file) {
+	const turns = [];
+	for (const line of jsonLines(file)) {
+		if (line.isSidechain || line.isMeta) continue;
+		const msg = line.message;
+		if (!msg || line.type !== "user" && line.type !== "assistant") continue;
+		if (line.type === "user") {
+			const text = typeof msg.content === "string" ? msg.content : (msg.content ?? []).filter((p) => p.type === "text").map((p) => p.text).join("\n");
+			if (text.trim() && !/^<(command-|local-command|system-reminder)/.test(text.trim())) turns.push({
+				who: "You",
+				text: text.trim()
+			});
+			continue;
+		}
+		for (const p of Array.isArray(msg.content) ? msg.content : []) if (p.type === "text" && p.text?.trim()) turns.push({
+			who: "Claude Code",
+			text: p.text.trim()
+		});
+		else if (p.type === "tool_use") {
+			const detail = p.input?.file_path ?? p.input?.command ?? p.input?.path ?? p.input?.pattern ?? "";
+			turns.push({
+				who: "tool",
+				text: `${p.name}${detail ? `: ${String(detail).slice(0, 160)}` : ""}`
+			});
+		}
+	}
+	return turns;
+}
+/** Turns → a Markdown file. Consecutive tool lines fold into one. */
+function toMarkdown(agent, started, turns) {
+	const out = [`# ${agent} · ${started.toLocaleString([], {
+		dateStyle: "medium",
+		timeStyle: "short"
+	})}`, ""];
+	let tools = [];
+	const flushTools = () => {
+		if (tools.length) out.push(`> ${agent} used ${tools.length === 1 ? "a tool" : `${tools.length} tools`}: ${tools.join(" · ")}`, "");
+		tools = [];
+	};
+	for (const t of turns) {
+		if (t.who === "tool") {
+			tools.push(t.text);
+			continue;
+		}
+		flushTools();
+		out.push(`**${t.who}:** ${t.text}`, "");
+	}
+	flushTools();
+	const md = out.join("\n");
+	return md.length > MAX_CHARS ? `${md.slice(0, MAX_CHARS)}\n\n… (cut: the conversation was very long)\n` : md;
+}
+const fileName = (agent, at) => {
+	const pad = (n) => String(n).padStart(2, "0");
+	return `${agent} ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`;
+};
+/** Save (or update, for a resumed session) a conversation file in a box. */
+function saveConversation(boxId, agent, session, started, turns) {
+	if (!turns.some((t) => t.who === "You")) return null;
+	const md = toMarkdown(agent, started, turns);
+	return mutate((s) => putFile(s, boxId, {
+		name: fileName(agent, started),
+		kind: "conversation",
+		by: agent,
+		session
+	}, md)).result;
+}
+
+// server/session-end.ts
 try {
-	main();
+	const input = JSON.parse(readFileSync(0, "utf8") || "{}");
+	const ref = input.transcript_path ? boxForSession(readState(), input.cwd ?? process.cwd()) : null;
+	if (ref && input.transcript_path) {
+		const started = new Date(statSync(input.transcript_path).birthtimeMs || Date.now());
+		saveConversation(ref.box.id, "Claude Code", input.session_id ?? input.transcript_path, started, claudeTurns(input.transcript_path));
+	}
 } catch (e) {
-	process.stderr.write(`Primer: ${e instanceof Error ? e.message : String(e)}\n`);
+	process.stderr.write(`Pelota: couldn't save the conversation: ${e instanceof Error ? e.message : String(e)}\n`);
 }
 
 export {  };
