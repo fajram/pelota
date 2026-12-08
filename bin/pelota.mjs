@@ -7327,13 +7327,89 @@ function saveSettings(patch) {
 }
 /** Is this copy of Pelota inside npm's npx cache? npm may clear that, which would break the login item. */
 const inNpxCache = () => /[/\\]_npx[/\\]/.test(ROOT$1);
+/** Where a Pelota run with npx keeps its own copy, for the login item to run. */
+const appDir = () => join(home(), "app");
+const PARTS = [
+	"bin",
+	"dist",
+	"plugin",
+	".claude-plugin",
+	"package.json"
+];
+const versionOf = (root) => {
+	try {
+		return JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version ?? "0.0.0";
+	} catch {
+		return "0.0.0";
+	}
+};
+/** What a copy is: its version and its built server and canvas. */
+function signature(root) {
+	const h = createHash("sha256").update(versionOf(root));
+	for (const f of ["bin/pelota.mjs", "dist/index.html"]) try {
+		h.update(readFileSync(join(root, f)));
+	} catch {
+		h.update("missing");
+	}
+	return h.digest("hex");
+}
+/** a < b, for versions like 0.1.0. */
+const older = (a, b) => {
+	const [x, y] = [a, b].map((v) => v.split(/[.-]/).map((n) => Number(n) || 0));
+	for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+	return false;
+};
+let copied = null;
 /**
-* Turn starting at login on by itself, the first time: only if nobody has chosen yet, on macOS,
-* and not from npm's cache. Says nothing if it can't (npx pelota --install still turns it on).
+* The Pelota the login item runs. From a git checkout or a global install, this one. From npm's
+* npx cache, a copy in ~/.pelota/app, made or brought up to date now (never replaced by an older
+* version); `updated` says it changed, so a running login item should restart.
+*/
+function stableCopy() {
+	if (copied) return copied;
+	if (!inNpxCache()) return copied = {
+		root: ROOT$1,
+		updated: false
+	};
+	const dest = appDir();
+	if (existsSync(join(dest, "bin", "pelota.mjs")) && (signature(dest) === signature(ROOT$1) || older(versionOf(ROOT$1), versionOf(dest)))) return copied = {
+		root: dest,
+		updated: false
+	};
+	const fresh = `${dest}.new-${process.pid}`;
+	const old = `${dest}.old-${process.pid}`;
+	try {
+		rmSync(fresh, {
+			recursive: true,
+			force: true
+		});
+		for (const part of PARTS) if (existsSync(join(ROOT$1, part))) cpSync(join(ROOT$1, part), join(fresh, part), { recursive: true });
+		if (existsSync(dest)) renameSync(dest, old);
+		renameSync(fresh, dest);
+		rmSync(old, {
+			recursive: true,
+			force: true
+		});
+	} catch (e) {
+		rmSync(fresh, {
+			recursive: true,
+			force: true
+		});
+		if (!existsSync(dest) && existsSync(old)) renameSync(old, dest);
+		throw new PrimerError(`Couldn't copy Pelota to ${dest.replace(homedir(), "~")} (${e.message}).`);
+	}
+	return copied = {
+		root: dest,
+		updated: true
+	};
+}
+/**
+* Turn starting at login on by itself, the first time: only if nobody has chosen yet, and on
+* macOS. Says nothing if it can't (npx pelota --install still turns it on).
 */
 async function autoStartAtLogin() {
 	if (process.platform !== "darwin" && !process.env.PELOTA_LAUNCH_LOG) return false;
-	if (readSettings().startAtLogin !== void 0 || startsAtLogin() || inNpxCache()) return false;
+	if (readSettings().startAtLogin !== void 0 || startsAtLogin()) return false;
 	try {
 		await setStartsAtLogin(true);
 		saveSettings({
@@ -7355,7 +7431,7 @@ async function retirePrimerLoginItem() {
 	if (!existsSync(old)) return;
 	await launchctl(["bootout", `${domain()}/dev.primer.server`]);
 	rmSync(old, { force: true });
-	if (readSettings().startAtLogin === true && !startsAtLogin() && !inNpxCache()) await setStartsAtLogin(true).catch(() => {});
+	if (readSettings().startAtLogin === true && !startsAtLogin()) await setStartsAtLogin(true).catch(() => {});
 }
 /** True once, for the canvas to say that Pelota turned this on by itself. */
 function takeAutoNotice() {
@@ -7366,7 +7442,7 @@ function takeAutoNotice() {
 }
 const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** The launch agent: run.sh → bin/pelota.mjs, no browser, restarted if it crashes (not when it exits cleanly). */
-function plist() {
+function plist(root) {
 	const env = {
 		PELOTA_NO_OPEN: "1",
 		PATH: process.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -7378,8 +7454,8 @@ function plist() {
 	]) if (process.env[k]) env[k] = process.env[k];
 	const args = [
 		"/bin/sh",
-		join(ROOT$1, "plugin/server/run.sh"),
-		join(ROOT$1, "bin/pelota.mjs")
+		join(root, "plugin/server/run.sh"),
+		join(root, "bin/pelota.mjs")
 	];
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -7437,8 +7513,9 @@ async function setStartsAtLogin(on) {
 	saveSettings({ startAtLogin: on });
 	if (on) {
 		try {
+			const { root } = stableCopy();
 			mkdirSync(agentsDir(), { recursive: true });
-			writeFileSync(loginPlist(), plist());
+			writeFileSync(loginPlist(), plist(root));
 		} catch (e) {
 			throw new PrimerError(`Couldn't turn on starting at login: ${loginPlist().replace(homedir(), "~")} can't be written (${e.message}).`);
 		}
@@ -7463,8 +7540,28 @@ const isLoginInstance = () => process.env.XPC_SERVICE_NAME === LOGIN_LABEL;
 * didn't come up in time: then this copy serves, as before.
 */
 async function handOffToLoginItem(url) {
-	if (!startsAtLogin() || isLoginInstance() || process.env.PELOTA_LAUNCH_LOG) return false;
-	if (!(await launchctl(["kickstart", `${domain()}/${"dev.pelota.server"}`])).ok && !(await launchctl([
+	if (!startsAtLogin() || isLoginInstance()) return false;
+	let started;
+	try {
+		const { root, updated } = stableCopy();
+		if (!readFileSync(loginPlist(), "utf8").includes(xml(join(root, "bin/pelota.mjs")))) {
+			writeFileSync(loginPlist(), plist(root));
+			await launchctl(["bootout", `${domain()}/${LOGIN_LABEL}`]);
+			started = await launchctl([
+				"bootstrap",
+				domain(),
+				loginPlist()
+			]);
+		} else started = await launchctl([
+			"kickstart",
+			...updated ? ["-k"] : [],
+			`${domain()}/${LOGIN_LABEL}`
+		]);
+	} catch {
+		return false;
+	}
+	if (process.env.PELOTA_LAUNCH_LOG) return false;
+	if (!started.ok && !(await launchctl([
 		"bootstrap",
 		domain(),
 		loginPlist()

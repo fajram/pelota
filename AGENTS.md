@@ -24,7 +24,9 @@ canvas says so once. There's no button: `pelota --uninstall` turns it off
 (remembered in `~/.pelota/settings.json`, never turned back on by itself) and
 `--install` on. While it's on, running `pelota` by hand hands off to the login
 item's copy (`handOffToLoginItem`), so closing Terminal doesn't stop Pelota.
-Not from npm's npx cache (npm may clear it). Tests set `PELOTA_LAUNCH_AGENTS`.
+Run with npx, it first copies itself to `~/.pelota/app` (`stableCopy`), since
+npm may clear its cache, and the login item runs that copy; a newer `npx pelota`
+updates it and restarts the login item (an older one leaves it). Tests set `PELOTA_LAUNCH_AGENTS`.
 
 **Words.** In the app and everything agents read, a **canvas** (Canvas #1, #2, …)
 holds **boards** (one project each). In the code and the data file the old

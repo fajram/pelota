@@ -5,7 +5,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -863,6 +863,35 @@ try {
   primer.kill()
   const on = cli('--install')
   check(on.status === 0 && existsSync(PLIST) && on.stdout.includes('Pelota now starts when you log in'), 'npx pelota --install turns it back on')
+  // Run with npx, Pelota lives in npm's cache (which npm may clear): it copies itself to
+  // ~/.pelota/app and the login item runs that copy. A newer npx run updates it; an older one doesn't.
+  rmSync(PLIST, { force: true })
+  writeFileSync(join(LOGIN_HOME, 'settings.json'), '{}')
+  const npxRoot = (version) => {
+    const root = join(LOGIN_HOME, '_npx', version, 'node_modules', 'pelota')
+    for (const part of ['bin', 'dist', 'plugin', '.claude-plugin']) cpSync(part, join(root, part), { recursive: true })
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'pelota', version }))
+    return root
+  }
+  const APP = join(LOGIN_HOME, 'app')
+  const fromNpx = (version, port) => {
+    const p = spawn('node', [join(npxRoot(version), 'bin', 'pelota.mjs')], { env: { ...loginEnv, PELOTA_PORT: String(port) }, stdio: 'ignore' })
+    return until(() => fetch(`http://127.0.0.1:${port}/api/version`).then((r) => r.ok, () => false)).then(() => p)
+  }
+  let npx = await fromNpx('0.1.0', 4597)
+  const appVersion = () => JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')).version
+  check(existsSync(join(APP, 'bin', 'pelota.mjs')) && existsSync(join(APP, 'dist', 'index.html')) && appVersion() === '0.1.0' && readFileSync(PLIST, 'utf8').includes(join(APP, 'bin', 'pelota.mjs')) && !readFileSync(PLIST, 'utf8').includes('_npx'), "run with npx, Pelota copies itself to ~/.pelota/app and starts that at login, not npm's cache")
+  npx.kill()
+  const appRun = spawn('node', [join(APP, 'bin', 'pelota.mjs')], { env: { ...loginEnv, PELOTA_PORT: '4596' }, stdio: 'ignore' })
+  check(await until(() => fetch('http://127.0.0.1:4596/').then((r) => r.ok && r.headers.get('content-type')?.includes('html'), () => false)), 'and that copy runs on its own (canvas and API)')
+  appRun.kill()
+  writeFileSync(join(LOGIN_HOME, 'launches.txt'), '')
+  npx = await fromNpx('0.2.0', 4597)
+  check(appVersion() === '0.2.0' && readFileSync(join(LOGIN_HOME, 'launches.txt'), 'utf8').includes('kickstart -k'), 'a newer npx pelota updates the copy and restarts the login item')
+  npx.kill()
+  npx = await fromNpx('0.1.5', 4597)
+  check(appVersion() === '0.2.0', "an older one doesn't replace it")
+  npx.kill()
   rmSync(LOGIN_HOME, { recursive: true, force: true })
   // The canvas says it once, as a toast, after Pelota turned it on by itself.
   writeFileSync(join(HOME, 'settings.json'), JSON.stringify({ startAtLogin: true, autoOn: true, announced: false }))

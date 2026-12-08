@@ -22,12 +22,12 @@
 <body>
 <div class="page">
   <header class="top">
-    <a class="mark" href="index.html" aria-label="Pelota, home"><span>Pelota</span><span class="tag">beta</span></a>
+    <a class="mark" href="/" aria-label="Pelota, home"><span>Pelota</span><span class="tag">beta</span></a>
     <nav aria-label="Site">
-      <a href="index.html#features">Features</a>
-      <a href="index.html#how">How it works</a>
-      <a href="docs.html">Docs</a>
-      <a href="changelog.html" aria-current="page">Changelog</a>
+      <a href="/#features">Features</a>
+      <a href="/#how">How it works</a>
+      <a href="/docs">Docs</a>
+      <a href="/changelog" aria-current="page">Changelog</a>
     </nav>
   </header>
 
@@ -39,7 +39,7 @@
 
   <footer class="foot">
     <span>Not affiliated with Anthropic or OpenAI.</span>
-    <span><a href="docs.html">Docs</a> · <a href="changelog.html">Changelog</a></span>
+    <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a></span>
   </footer>
 </div>
 <script>
@@ -68,10 +68,10 @@
     return out.join('')
   }
   const box = document.getElementById('log')
-  fetch('changelog.md')
+  fetch('/changelog.md')
     .then((r) => { if (!r.ok) throw new Error(r.status); return r.text() })
     .then((md) => { box.innerHTML = render(md) || '<p class="status">No releases yet.</p>' })
-    .catch(() => { box.innerHTML = '<p class="status">Couldn’t load the changelog. <a href="changelog.md">Open it as text</a>.</p>' })
+    .catch(() => { box.innerHTML = '<p class="status">Couldn’t load the changelog. <a href="/changelog.md">Open it as text</a>.</p>' })
 }
 </script>
 </body>

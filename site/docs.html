@@ -17,12 +17,12 @@
 </svg>
 <div class="page">
   <header class="top">
-    <a class="mark" href="index.html" aria-label="Pelota, home"><span>Pelota</span><span class="tag">beta</span></a>
+    <a class="mark" href="/" aria-label="Pelota, home"><span>Pelota</span><span class="tag">beta</span></a>
     <nav aria-label="Site">
-      <a href="index.html#features">Features</a>
-      <a href="index.html#how">How it works</a>
-      <a href="docs.html" aria-current="page">Docs</a>
-      <a href="changelog.html">Changelog</a>
+      <a href="/#features">Features</a>
+      <a href="/#how">How it works</a>
+      <a href="/docs" aria-current="page">Docs</a>
+      <a href="/changelog">Changelog</a>
     </nav>
   </header>
 
@@ -33,7 +33,7 @@
     <h2 id="install">Install</h2>
     <div class="code"><code><span class="ln">$</span>npx pelota</code><button class="copy" data-copy="npx pelota" aria-label="Copy npx pelota"><svg aria-hidden="true"><use href="#copy"/></svg></button></div>
     <p>Drop your project folder on the canvas, then drag Claude Code or Codex onto the board. The first drag connects it.</p>
-    <p>Pelota then starts when you log in, so it's always running and you can close Terminal.</p>
+    <p>Pelota then starts when you log in, so it's always running and you can close Terminal. Open it any time at <code>localhost:4417</code>.</p>
     <p class="muted">Needs macOS, Node.js 22 or later, and Claude Code, Codex or both.</p>
 
     <h2 id="board">What a board holds</h2>
@@ -50,7 +50,7 @@
     <h2 id="commands">Terminal</h2>
     <dl>
       <dt><code>npx pelota</code><button class="copy" data-copy="npx pelota" aria-label="Copy npx pelota"><svg aria-hidden="true"><use href="#copy"/></svg></button></dt>
-      <dd>Start Pelota and open the canvas. If it's already running, this just opens it.</dd>
+      <dd>Start Pelota and open the canvas. If it's already running, this just opens it. A newer version updates the copy that starts at login.</dd>
       <dt><code>npx pelota --uninstall</code><button class="copy" data-copy="npx pelota --uninstall" aria-label="Copy npx pelota --uninstall"><svg aria-hidden="true"><use href="#copy"/></svg></button></dt>
       <dd>Stop starting Pelota when you log in. It stays off until you turn it back on.</dd>
       <dt><code>npx pelota --install</code><button class="copy" data-copy="npx pelota --install" aria-label="Copy npx pelota --install"><svg aria-hidden="true"><use href="#copy"/></svg></button></dt>
@@ -88,7 +88,7 @@
 
   <footer class="foot">
     <span>Not affiliated with Anthropic or OpenAI.</span>
-    <span><a href="docs.html">Docs</a> · <a href="changelog.html">Changelog</a></span>
+    <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a></span>
   </footer>
 </div>
 <script src="site.js"></script>

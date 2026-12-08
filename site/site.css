@@ -31,7 +31,8 @@ a:hover{text-decoration-color:currentColor}
 .mark{display:flex;align-items:baseline;gap:.5rem;text-decoration:none;color:var(--ink)}
 .mark span:first-child{font:500 22px/1 'Shantell Sans',cursive;letter-spacing:-.4px}
 .mark .tag{font-size:11px;line-height:1;color:var(--ink-3)}
-.top nav{display:flex;gap:1.25rem}
+.top nav{display:flex;flex-wrap:wrap;gap:.35rem 1.25rem}
+.top nav a{white-space:nowrap}
 .top nav a{text-decoration:none;color:var(--ink-2)}
 .top nav a:hover,.top nav a[aria-current]{color:var(--ink)}
 
