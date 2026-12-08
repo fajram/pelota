@@ -5416,6 +5416,8 @@ async function connectAgent(id) {
 	const md = withoutGuide(read(codexAgentsMd()));
 	writeFileSync(codexAgentsMd(), `${md ? md + "\n\n" : ""}${CODEX_GUIDE}\n`);
 }
+/** Is Primer's plugin installed in Claude Code? (Read from its files: quicker than `claude plugin list`.) */
+const claudeConnected = () => pluginCopy() !== null;
 /** Where Claude Code keeps its own copy of the plugin, if it's installed. */
 function pluginCopy() {
 	try {
@@ -6977,11 +6979,14 @@ async function launch(agent, boxId) {
 	const { args, warn } = mcpArgs(agent, boxSources(ref.board, boxId).filter((s) => s.kind === "mcp"));
 	const pre = warn ? `${warn}\n` : "";
 	if (agent === "claude-code") {
-		await refreshClaudePlugin();
+		const connected = !claudeConnected();
+		if (connected) await connectAgent("claude-code");
+		else await refreshClaudePlugin();
 		await inTerminal(folder, `${pre}PRIMER_BOX=${quote(boxId)} claude${args}`);
 		return {
 			folder,
-			linked
+			linked,
+			connected
 		};
 	}
 	const connected = !codexConnected();

@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, PlusIcon } from '@primer/octicons-react'
+import { ChevronDownIcon, PlusIcon, TrashIcon } from '@primer/octicons-react'
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { deleteBoard, newBoard, renameBoard, switchBoard } from '../sync'
@@ -61,42 +61,43 @@ export function BoardBar() {
       {menu && (
         <div className="menu board-menu" role="menu">
           {boards.map((b, i) => (
-            <button
-              key={b.id}
-              role="menuitemradio"
-              aria-checked={b.id === boardId}
-              onClick={() => {
-                switchBoard(b.id)
-                setMenu(false)
-              }}
-            >
-              <span className="check">{b.id === boardId ? <CheckIcon size={16} /> : ''}</span>
-              {nameOf(b.name, i)}
-            </button>
+            <div key={b.id} className={`board-row${b.id === boardId ? ' is-current' : ''}`}>
+              <button
+                role="menuitemradio"
+                aria-checked={b.id === boardId}
+                onClick={() => {
+                  switchBoard(b.id)
+                  setMenu(false)
+                }}
+              >
+                {nameOf(b.name, i)}
+              </button>
+              {boards.length > 1 && (
+                <button
+                  className="board-delete"
+                  aria-label={`Delete “${nameOf(b.name, i)}”`}
+                  title="Delete canvas"
+                  onClick={() => {
+                    if (window.confirm(`Delete “${nameOf(b.name, i)}”? Its boards’ folders and files stay where they are.`)) deleteBoard(b.id)
+                    setMenu(false)
+                  }}
+                >
+                  <TrashIcon size={14} />
+                </button>
+              )}
+            </div>
           ))}
-          <hr />
           <button
-            role="menuitem"
+            className="board-new"
+            aria-label="New canvas"
+            title="New canvas"
             onClick={() => {
               newBoard()
               setMenu(false)
             }}
           >
-            <span className="check"><PlusIcon size={16} /></span>New canvas
+            <PlusIcon size={16} />
           </button>
-          {boards.length > 1 && (
-            <button
-              role="menuitem"
-              className="danger"
-              onClick={() => {
-                if (window.confirm(`Delete “${nameOf(board.name)}”? Its boards’ folders and files stay where they are.`)) deleteBoard()
-                setMenu(false)
-              }}
-            >
-              <span className="check" />
-              Delete this canvas
-            </button>
-          )}
         </div>
       )}
     </div>

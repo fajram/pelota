@@ -100,8 +100,10 @@ the folder picker; `PRIMER_PICK_FILE`, when it exists, overrides it) and `PRIMER
 for), so nothing really opens. Board headers show the agents that
 signed its post-its.
 
-**Canvases** are named canvases of boards. **Connect agents** finds agents on
-this computer and connects each in one click (`server/connect.ts`: the
+**Canvases** are named canvases of boards. The welcome screen finds agents on this
+computer and connects each in one click (`AgentList` in `ConnectPanel.tsx`); after that there's no
+Connect UI, since dragging an agent onto a board connects it the first time. The agents sit to the
+right of the toolbar (`AgentDock`) (`server/connect.ts`: the
 Claude Code plugin via its CLI; for Codex, `[mcp_servers.primer]` in its TOML
 plus a marked block in `~/.codex/AGENTS.md`, since Codex has no session hooks). Tests use a fake
 `HOME` and a fake `claude` on `PATH`, never your real apps.

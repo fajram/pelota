@@ -1,6 +1,4 @@
-import { XIcon } from '@primer/octicons-react'
 import { useEffect, useState } from 'react'
-import { useStore } from '../store'
 import { AgentIcon } from './AgentIcon'
 
 const INSTALL: Record<string, string> = {
@@ -80,35 +78,5 @@ export function AgentList({ lede = true }: { lede?: boolean }) {
       </ul>
       {error && <p className="connect-error">{error}</p>}
     </>
-  )
-}
-
-/** Connect Claude Code and Codex in one click (and disconnect). */
-export function ConnectPanel() {
-  const open = useStore((s) => s.connectOpen)
-  const { setConnectOpen } = useStore.getState()
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setConnectOpen(false)
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, setConnectOpen])
-
-  if (!open) return null
-  return (
-    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && setConnectOpen(false)}>
-      <div className="modal connect" role="dialog" aria-label="Connect agents">
-        <div className="modal-bar">
-          <h2>Connect agents</h2>
-          <button className="icon-button" onClick={() => setConnectOpen(false)} aria-label="Close">
-            <XIcon size={16} />
-          </button>
-        </div>
-        <div className="modal-body">
-          <AgentList />
-        </div>
-      </div>
-    </div>
   )
 }

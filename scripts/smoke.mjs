@@ -226,7 +226,7 @@ try {
 
   // 10. Boards
   await page.locator('.board-switch').click()
-  await page.locator('.board-menu button', { hasText: 'New canvas' }).click()
+  await page.locator('.board-menu button[aria-label="New canvas"]').click()
   await page.waitForSelector('input.board-name:focus')
   check((await page.locator('input.board-name').inputValue()) === 'Canvas #2', 'a new canvas is numbered (Canvas #2), ready to rename')
   await page.keyboard.type('Client work')
@@ -244,33 +244,34 @@ try {
   await page.locator('.board-menu button', { hasText: 'Side projects' }).click()
   await page.waitForSelector('.primer', { hasText: 'Website relaunch' })
 
-  // 12. Connect: Claude Code and Codex, one click each
-  await page.locator('.dock-connect').click()
-  await page.waitForSelector('.agent-row button.primary')
-  const row = (name) => page.locator('.agent-row', { hasText: name })
-  check((await page.locator('.agent-row').count()) === 2, 'Connect offers exactly Claude Code and Codex')
-  await row('Claude Code').locator('button.primary').click()
-  check(await until(() => row('Claude Code').locator('.connected').count().then((c) => c === 1)), 'one click connects Claude Code')
+  // 12. Connecting agents (the welcome screen and first drags use this): Claude Code and Codex
+  check((await page.locator('.dock-connect').count()) === 0, 'the agents panel holds only the agents (no Connect button)')
+  await page.locator('.board-switch').click()
+  check((await page.locator('.board-menu', { hasText: 'Agents' }).count()) === 0, 'the canvas menu has no Agents item')
+  await page.keyboard.press('Escape')
+  await page.locator('.react-flow__pane').click({ position: { x: 1300, y: 700 } })
+  const agentsApi = (body) => page.evaluate(async (b) => (await (await fetch(b ? '/api/agents/connect' : '/api/agents', b ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) } : {})).json()).agents, body)
+  const statusOf = (agents, id) => agents.find((a) => a.id === id)?.status
+  check((await agentsApi()).length === 2, 'Primer offers exactly Claude Code and Codex')
+  check(statusOf(await agentsApi({ id: 'claude-code' }), 'claude-code') === 'connected', 'connecting Claude Code works')
   const calls = readFileSync(CLAUDE_LOG, 'utf8')
   check(calls.includes('plugin marketplace add') && calls.includes('plugin install primer@primer'), 'by adding and installing the plugin')
-  await row('Codex').locator('button.primary').click()
-  check(await until(() => row('Codex').locator('.connected').count().then((c) => c === 1)), 'one click connects Codex')
+  check(statusOf(await agentsApi({ id: 'codex' }), 'codex') === 'connected', 'connecting Codex works')
   const toml = readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8')
   const guide = readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8')
   check(toml.includes('[mcp_servers.primer]') && toml.includes('run.sh') && toml.includes('[mcp_servers.other]') && toml.includes('model = "gpt-5"'), "Codex gets Primer's MCP server, keeping its other settings")
   check(guide.includes('Use British spelling.') && guide.includes('call `get_board`') && guide.includes('add_note'), "Codex's AGENTS.md tells it to load the box and keep it current, keeping the person's rules")
-  await row('Codex').locator('button', { hasText: 'Disconnect' }).click()
-  check(await until(() => row('Codex').locator('button.primary').count().then((c) => c === 1)), 'Disconnect works')
+  check(statusOf(await agentsApi({ id: 'codex', off: true }), 'codex') === 'ready', 'Disconnect works')
   const toml2 = readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8')
   const guide2 = readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8')
   check(!toml2.includes('primer') && toml2.includes('[mcp_servers.other]') && !guide2.includes('primer') && guide2.includes('British'), 'and removes only what Primer added')
-  await row('Codex').locator('button.primary').click()
-  await until(() => row('Codex').locator('.connected').count().then((c) => c === 1))
-  await page.keyboard.press('Escape')
+  await agentsApi({ id: 'codex' })
 
   // 13. Drag an agent onto a box to open it there
-  const dockNames = await page.locator('.dock-name').allTextContents()
-  check(dockNames.join(',') === 'Claude Code,Codex,Connect', 'the dock has Claude Code and Codex')
+  const dockNames = await page.locator('.dock-agent').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
+  check(dockNames.join(',') === 'Claude Code,Codex', 'the agents are Claude Code and Codex')
+  check(await page.locator('.dock').evaluate((d) => { const t = document.querySelector('.toolbar').getBoundingClientRect(), r = d.getBoundingClientRect(); return r.left >= t.right && Math.abs(r.top - t.top) < 4 }), 'they sit to the right of the toolbar')
+  check((await page.locator('.dock-name').count()) === 0, 'as icons only, without names')
   const dragTo = async (agent, title) => {
     const a = await page.locator('.dock-agent', { hasText: agent }).first().boundingBox()
     const t = await box(title).boundingBox()
@@ -281,6 +282,11 @@ try {
     await page.mouse.up()
     return highlighted
   }
+  // Claude Code without the plugin: dragging it onto a board installs it first.
+  const installs = () => readFileSync(CLAUDE_LOG, 'utf8').split('plugin install primer@primer').length - 1
+  const installedBefore = installs()
+  await dragTo('Claude Code', 'Mobile app')
+  check(await until(() => page.locator('.toast', { hasText: 'Connected Claude Code to Primer' }).count().then((c) => c === 1)) && installs() === installedBefore + 1, 'dragging Claude Code without the plugin installs it first, and says so')
   // Claude Code's own copy of the plugin is stale (Primer changed since it was installed).
   const STALE = join(FAKE_HOME, '.claude', 'plugins', 'cache', 'primer', 'primer', '0.1.0')
   mkdirSync(join(STALE, 'server'), { recursive: true })
@@ -309,7 +315,7 @@ try {
   check(diskBox('app').data.folder === PICKED && existsSync(join(PICKED, 'primer', 'notes')) && !existsSync(join(WS, 'primer')), 'and its files move there')
   await page.locator('.react-flow__pane').click({ position: { x: 1300, y: 700 } })
   await page.locator('.dock-agent', { hasText: 'Claude Code' }).click()
-  check((await page.locator('.toast').textContent()).includes('Drag Claude Code onto a board'), 'clicking an agent with no box selected explains the drag')
+  check(await until(() => page.locator('.dock-agent[aria-label="Claude Code"] .tip').evaluate((t) => getComputedStyle(t).opacity === '1' && t.textContent.includes('Drag onto a board'))), 'clicking an agent with no box selected shows the same tooltip as hovering')
   check((await box('Website relaunch').locator('.box-agents .avatar').count()) >= 1, 'a box shows which agents have worked in it')
 
   // 16. Files, images and sketches: the box is a desktop
@@ -451,7 +457,7 @@ try {
   await page.locator('.toolbar button[aria-label="Board"]').hover()
   check(await until(() => page.locator('.toolbar button[aria-label="Board"] .tip').evaluate((t) => getComputedStyle(t).opacity === '1' && t.textContent === 'BoardB')), 'toolbar buttons are icons only, with a tooltip naming them and their key on hover')
   await page.locator('.dock-agent[aria-label="Codex"]').hover()
-  check(await until(() => page.locator('.dock-agent[aria-label="Codex"] .tip').evaluate((t) => getComputedStyle(t).opacity === '1' && t.getBoundingClientRect().bottom < t.parentElement.getBoundingClientRect().top)), 'the agent dock has the same tooltip, above it')
+  check(await until(() => page.locator('.dock-agent[aria-label="Codex"] .tip').evaluate((t) => getComputedStyle(t).opacity === '1' && t.getBoundingClientRect().top > t.parentElement.getBoundingClientRect().bottom)), 'the agents have the same tooltip, below them')
   check((await page.locator('.toolbar button').evaluateAll((bs) => bs.every((b) => b.getBoundingClientRect().width <= 44))), 'no labels in the toolbar: every button is a square icon')
   await page.locator('.toolbar button[aria-label="Text file"]').click()
   await page.waitForSelector('.file-title')
@@ -630,7 +636,7 @@ try {
   await page.keyboard.press('Escape')
   const canvasBefore = await page.evaluate(() => window.primerStore.getState().boardId)
   await page.locator('.board-switch').click()
-  await page.locator('.board-menu button', { hasText: 'New canvas' }).click()
+  await page.locator('.board-menu button[aria-label="New canvas"]').click()
   await until(() => page.evaluate((b) => window.primerStore.getState().boardId !== b, canvasBefore))
   let at = await emptySpot()
   await page.mouse.dblclick(at.x + 30, at.y + 20)
@@ -668,6 +674,19 @@ try {
   await page.locator('.board-switch').click()
   await page.locator('.board-menu button', { hasText: beforeName }).first().click()
   await until(() => page.evaluate((b) => window.primerStore.getState().boardId === b, canvasBefore))
+  // The canvas menu: the open canvas has a background (no check), and a quiet trash icon deletes another
+  await page.locator('.board-switch').click()
+  const current = page.locator('.board-row.is-current button[role="menuitemradio"]')
+  check((await current.textContent()) === beforeName && (await current.evaluate((b) => getComputedStyle(b).backgroundColor !== 'rgba(0, 0, 0, 0)')) && (await page.locator('.board-menu svg.octicon-check').count()) === 0, 'the open canvas is marked with a background, not a check')
+  check((await page.locator('.board-menu .board-new').textContent()) === '' && (await page.locator('.board-menu', { hasText: 'Delete this canvas' }).count()) === 0, 'New canvas is just a plus, and delete is no longer a menu item')
+  const otherRow = page.locator('.board-row:not(.is-current)').last()
+  const otherName = await otherRow.locator('button[role="menuitemradio"]').textContent()
+  check((await otherRow.locator('.board-delete').evaluate((b) => getComputedStyle(b).opacity)) === '0', 'the trash icon is hidden until you point at the row')
+  await otherRow.hover()
+  check(await until(() => otherRow.locator('.board-delete').evaluate((b) => getComputedStyle(b).opacity === '1')), 'and shows when you do')
+  page.once('dialog', (d) => d.accept())
+  await otherRow.locator('.board-delete').click()
+  check(await until(() => !disk().boards.some((b) => b.name === otherName)) && (await page.evaluate((b) => window.primerStore.getState().boardId === b, canvasBefore)) && existsSync(join(FRESH, 'primer', '.board.json')), "deleting another canvas keeps you where you are, and its boards' folders stay")
 
   // 14. Reload keeps everything
   await page.reload()

@@ -9,7 +9,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { allBoxes, boxSources, type Source } from '../src/model.ts'
-import { codexConnected, connectAgent, refreshClaudePlugin } from './connect.ts'
+import { claudeConnected, codexConnected, connectAgent, refreshClaudePlugin } from './connect.ts'
 import { mutate, readState, setFolder } from './db.ts'
 import { existingTitle, workspaceRoot } from './folders.ts'
 import { createBox, findBox, PrimerError } from './ops.ts'
@@ -140,11 +140,13 @@ export async function launch(agent: AgentId, boxId: string): Promise<{ folder: s
   const { args, warn } = mcpArgs(agent, servers)
   const pre = warn ? `${warn}\n` : ''
   if (agent === 'claude-code') {
-    // The plugin's session hook loads the box (PRIMER_BOX wins over the folder link). Its copy in
-    // Claude Code is refreshed first if Primer changed since it was installed.
-    await refreshClaudePlugin()
+    // The plugin's session hook loads the box (PRIMER_BOX wins over the folder link). Not
+    // installed yet: install it now. Installed: refresh its copy if Primer changed since.
+    const connected = !claudeConnected()
+    if (connected) await connectAgent('claude-code')
+    else await refreshClaudePlugin()
     await inTerminal(folder, `${pre}PRIMER_BOX=${quote(boxId)} claude${args}`)
-    return { folder, linked }
+    return { folder, linked, connected }
   }
   // Codex not connected yet (never, or its config was reset): connect it now, so sessions started
   // outside Primer load boards too.

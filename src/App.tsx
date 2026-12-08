@@ -9,8 +9,6 @@ import {
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AgentDock } from './components/AgentDock'
 import { BoardBar } from './components/BoardBar'
-import { ConnectPanel } from './components/ConnectPanel'
-import { Coach } from './components/Coach'
 import { Welcome } from './components/Welcome'
 import { FileViewer } from './components/FileViewer'
 import { ZoomControl } from './components/ZoomControl'
@@ -70,12 +68,10 @@ export default function App() {
       <div className="topbar">
         <BoardBar />
         <Toolbar />
+        <AgentDock />
       </div>
-      <Coach />
-      <AgentDock />
       <ZoomControl />
       <FileViewer />
-      <ConnectPanel />
       <Welcome />
       <Toast />
     </ReactFlowProvider>

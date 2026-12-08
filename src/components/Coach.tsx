@@ -3,7 +3,7 @@ import { useStore } from '../store'
 
 const other = (name?: string) => (name === 'Codex' ? 'Claude Code' : 'Codex')
 
-/** First-run hint above the dock: drag an agent onto the board, then the other one. */
+/** First-run hint under the agents (top right of the toolbar): drag an agent onto the board, then the other one. */
 export function Coach() {
   const coach = useStore((s) => s.coach)
   const hasBoard = useStore((s) => s.nodes.some((n) => n.type === 'primer'))

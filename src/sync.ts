@@ -186,12 +186,17 @@ export function renameBoard(name: string) {
   renameTimer = setTimeout(() => void api('/boards', { op: 'rename', id: boardId, name }), SAVE_DELAY_MS)
 }
 
-export async function deleteBoard() {
+/** Delete a canvas (the open one by default). Its boards' folders stay where they are. */
+export async function deleteBoard(id = useStore.getState().boardId) {
   const { boardId, boards } = useStore.getState()
-  if (boards.length < 2) return
-  const next = boards[Math.max(0, boards.findIndex((b) => b.id === boardId) - 1)]!
-  if (next.id === boardId) return
-  await api('/boards', { op: 'delete', id: boardId })
+  if (boards.length < 2 || !boards.some((b) => b.id === id)) return
+  if (id !== boardId) {
+    await api('/boards', { op: 'delete', id })
+    return refresh(boardId)
+  }
+  const at = boards.findIndex((b) => b.id === id)
+  const next = boards[at > 0 ? at - 1 : 1]!
+  await api('/boards', { op: 'delete', id })
   synced = new Map()
   useStore.setState({ nodes: [] })
   await refresh(next.id)

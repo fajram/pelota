@@ -24,7 +24,7 @@
   --r-shape: 4px;
   /* shadow-1: shapes and small things; shadow-2: panels; shadow-3: menus and dialogs */
   --shadow: 0px 1px 2px hsl(0, 0%, 0%, 25%), 0px 1px 3px hsl(0, 0%, 0%, 9%);
-  --shadow-lg: 0px 0px 2px hsl(0, 0%, 0%, 16%), 0px 2px 3px hsl(0, 0%, 0%, 24%), 0px 2px 6px hsl(0, 0%, 0%, 0.1), inset 0px 0px 0px 1px hsl(0, 0%, 100%);
+  --shadow-lg: 0px 0px 2px hsl(0, 0%, 0%, 12%), 0px 2px 3px hsl(0, 0%, 0%, 16%), 0px 2px 6px hsl(0, 0%, 0%, 0.07), inset 0px 0px 0px 1px hsl(0, 0%, 100%);
   --shadow-menu: 0px 1px 2px hsl(0, 0%, 0%, 28%), 0px 2px 6px hsl(0, 0%, 0%, 14%), inset 0px 0px 0px 1px hsl(0, 0%, 100%);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --font-ui: 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
@@ -56,7 +56,7 @@
     --idea-bg: hsl(240, 5%, 9.5%);
     --note: #f2db7c;
     --shadow: 0px 1px 2px hsl(0, 0%, 0%, 16.1%), 0px 1px 3px hsl(0, 0%, 0%, 22%), inset 0px 0px 0px 1px hsl(245, 12%, 23%);
-    --shadow-lg: 0px 1px 3px hsl(0, 0%, 0%, 66.6%), 0px 2px 6px hsl(0, 0%, 0%, 33%), inset 0px 0px 0px 1px hsl(245, 12%, 23%);
+    --shadow-lg: 0px 1px 3px hsl(0, 0%, 0%, 50%), 0px 2px 6px hsl(0, 0%, 0%, 25%), inset 0px 0px 0px 1px hsl(245, 12%, 23%);
     --shadow-menu: 0px 1px 3px hsl(0, 0%, 0%, 50%), 0px 2px 12px hsl(0, 0%, 0%, 50%), inset 0px 0px 0px 1px hsl(245, 12%, 23%);
   }
 }
@@ -263,7 +263,7 @@ form.source .button { justify-self: end; }
 }
 .board-name {
   max-width: 320px;
-  padding: 6px 4px 6px 14px;
+  padding: 6px 14px;
   border: 0;
   border-radius: 99px;
   background: none;
@@ -276,12 +276,21 @@ form.source .button { justify-self: end; }
 }
 button.board-name:hover { background: var(--line); }
 input.board-name { width: 240px; outline: 0; box-shadow: 0 0 0 2px var(--accent); }
-.board-switch { width: 30px; height: 30px; border: 0; border-radius: 99px; background: none; color: var(--ink-3); }
+.board-switch { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 99px; background: none; color: var(--ink-3); }
+.board-switch svg { display: block; }
 .board-switch:hover, .board-switch[aria-expanded='true'] { background: var(--line); color: var(--ink); }
 .menu.board-menu { top: calc(100% + 8px); bottom: auto; left: 0; min-width: 220px; }
-.board-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
-.board-menu .check { width: 14px; color: var(--accent); flex: none; }
-.board-menu .danger { color: #e5484d; }
+.board-row { position: relative; display: flex; align-items: center; border-radius: 6px; }
+.board-row > button[role='menuitemradio'] { padding-right: 32px; }
+.board-row > button[role='menuitemradio']:hover { background: var(--hover); }
+.board-row.is-current > button[role='menuitemradio'] { background: var(--line); font-weight: 600; }
+/* Delete: a quiet trash icon at the right end of a row, only while you point at it. */
+.menu .board-delete { position: absolute; right: 4px; width: 24px; height: 24px; padding: 0; justify-content: center; color: var(--ink-3); opacity: 0; }
+.board-row:is(:hover, :focus-within) .board-delete { opacity: 1; }
+.menu .board-delete:hover { background: none; color: #e5484d; }
+/* New canvas: just a plus, quiet until pointed at. */
+.menu .board-new { width: 28px; height: 28px; margin-top: 2px; padding: 0; justify-content: center; color: var(--ink-3); }
+.menu .board-new:hover { color: var(--ink); }
 .board-empty {
   position: fixed;
   inset: 50% 0 auto;
@@ -540,8 +549,6 @@ input.board-name { width: 240px; outline: 0; box-shadow: 0 0 0 2px var(--accent)
 .loading { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; color: var(--ink-3); }
 
 /* ---------- Connect ---------- */
-.modal.connect { width: min(460px, calc(100vw - 32px)); }
-.connect .modal-body { padding: 4px 20px 18px; }
 .connect-lede { margin: 8px 0 6px; font-size: 13px; color: var(--ink-2); }
 .agents { margin: 0; padding: 0; list-style: none; }
 .agent-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
@@ -575,26 +582,20 @@ input.board-name { width: 240px; outline: 0; box-shadow: 0 0 0 2px var(--accent)
 
 /* ---------- Agent dock ---------- */
 .dock {
-  position: fixed;
-  left: 50%;
-  bottom: 18px;
-  translate: -50% 0;
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 6px 8px;
-  border-radius: 18px;
+  padding: 4px;
   background: var(--card);
-  border: 1px solid var(--line);
   box-shadow: var(--shadow-lg);
-  z-index: 10;
 }
 .dock-agent {
   position: relative;
   display: grid;
-  justify-items: center;
-  gap: 4px;
-  padding: 6px 4px;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
   border: 0;
   border-radius: 12px;
   background: none;
@@ -603,8 +604,7 @@ input.board-name { width: 240px; outline: 0; box-shadow: 0 0 0 2px var(--accent)
 }
 .dock-agent:hover { background: var(--line); }
 .dock-agent.is-dragging { opacity: 0.4; }
-.dock-agent .avatar { position: relative; width: 34px; height: 34px; font-size: 12px; }
-.dock-name { font-size: 10.5px; color: var(--ink-2); max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-agent .avatar { position: relative; width: 30px; height: 30px; font-size: 12px; }
 .agent-ghost {
   position: fixed;
   z-index: 50;
@@ -621,13 +621,7 @@ input.board-name { width: 240px; outline: 0; box-shadow: 0 0 0 2px var(--accent)
 .box-agents { display: flex; flex: none; }
 .box-agents .avatar.tiny + .avatar.tiny { margin-left: -5px; box-shadow: 0 0 0 2px var(--card-2); }
 
-.dock-agent { min-width: 66px; }
-.dock-divider { align-self: stretch; width: 1px; margin: 6px 4px; background: var(--line); }
-.dock-plus { background: none; color: var(--ink-2); box-shadow: inset 0 0 0 1.5px var(--line-2); font-size: 20px; font-weight: 400; }
-.dock-connect { cursor: pointer; }
-.dock-connect:hover .dock-plus { color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .dock-agent.is-missing .avatar { filter: grayscale(1); opacity: 0.35; }
-.dock-agent.is-missing .dock-name { color: var(--ink-3); }
 .connected-wrap { display: grid; justify-items: end; gap: 2px; }
 .agent-text code { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 11px; padding: 1px 4px; border-radius: 4px; background: var(--line); user-select: all; }
 
@@ -757,7 +751,7 @@ input.board-name { width: 240px; outline: 0; box-shadow: 0 0 0 2px var(--accent)
 .toolbar, .zoom { padding: 4px; gap: 0; }
 .toolbar button, .zoom button, .board-name, .board-switch { border-radius: var(--r-button); }
 .toolbar button { position: relative; width: 40px; height: 40px; padding: 0; justify-content: center; color: var(--ink); }
-/* Tooltips: black, after a short pause (tldraw style). Below the toolbar, above the agent dock. */
+/* Tooltips: black, after a short pause (tldraw style), below the toolbar and the agents. */
 .tip {
   position: absolute; left: 50%; transform: translate(-50%, 0);
   display: flex; align-items: center; gap: 8px; white-space: nowrap;
@@ -768,9 +762,9 @@ input.board-name { width: 240px; outline: 0; box-shadow: 0 0 0 2px var(--accent)
   transition: opacity 80ms ease, transform 80ms ease;
 }
 .tip kbd { font: inherit; font-size: 11px; color: rgba(255, 255, 255, 0.55); }
-.toolbar .tip { top: calc(100% + 8px); transform: translate(-50%, -2px); }
-.dock .tip { bottom: calc(100% + 10px); transform: translate(-50%, 2px); }
+:is(.toolbar, .dock) .tip { top: calc(100% + 8px); transform: translate(-50%, -2px); }
 :is(.toolbar, .dock) button:is(:hover, :focus-visible) .tip { opacity: 1; transform: translate(-50%, 0); transition-delay: 250ms; }
+.dock-agent.show-tip .tip { opacity: 1; transform: translate(-50%, 0); }
 .dock-agent.is-dragging .tip { display: none; }
 @media (prefers-color-scheme: dark) { .tip { background: #000; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.4); } }
 .toolbar button:hover, .zoom button:hover, .board-switch:hover { background: var(--hover); }
@@ -781,13 +775,14 @@ input.board-name { width: 240px; outline: 0; box-shadow: 0 0 0 2px var(--accent)
 .dock { border-radius: var(--r-panel); }
 .dock-agent { border-radius: var(--r-button); }
 .dock-agent:hover { background: var(--hover); }
-.dock-name { font-size: 11px; font-weight: 500; }
 /* Notifications float on their own: tldraw's menu shadow without its inset outline (it shows as a white edge on the dark toast) */
 .toast { border-radius: var(--r-menu); border: 0; box-shadow: 0px 1px 2px hsl(0, 0%, 0%, 28%), 0px 2px 6px hsl(0, 0%, 0%, 14%); }
 .toast.is-error { border-radius: var(--r-menu); }
 
 /* Menus and dialogs */
 .menu, .folder-menu { border-radius: var(--r-menu); border: 0; box-shadow: var(--shadow-menu); }
+/* The canvas menu hangs off the top bar, so it shares the bars' shadow. */
+.menu.board-menu { box-shadow: var(--shadow-lg); }
 .menu button, .folder-menu button { border-radius: 6px; }
 .modal, .panel { border-radius: var(--r-panel); border: 0; box-shadow: var(--shadow-menu); }
 .doc-editor { border-radius: 0 0 var(--r-panel) var(--r-panel); }
@@ -824,16 +819,11 @@ input.board-name { width: 240px; outline: 0; box-shadow: 0 0 0 2px var(--accent)
 input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .react-flow__node-drawing, .react-flow__node-drawing:focus, .react-flow__node-drawing:focus-visible { outline: none; box-shadow: none; background: none; border: 0; }
 
-/* Real agent marks (dock, connect panel): an app-icon tile instead of an initials circle. */
-.avatar.agent-mark { border-radius: 26%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); overflow: hidden; }
-.avatar.agent-mark svg { width: 64%; height: 64%; display: block; }
-.avatar.agent-mark.is-claude-code { background: #faf9f5; color: #d97757; }
-.avatar.agent-mark.is-codex { background: #fff; }
-.avatar.agent-mark.is-codex svg { width: 100%; height: 100%; }
-@media (prefers-color-scheme: dark) {
-  .avatar.agent-mark { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
-  .avatar.agent-mark.is-claude-code { background: #262624; }
-}
+/* Real agent marks (top bar, welcome screen): the logo alone, no tile or circle. */
+.avatar.agent-mark { border-radius: 0; background: none; }
+.avatar.agent-mark svg { width: 100%; height: 100%; display: block; }
+.avatar.agent-mark.is-claude-code { color: #d97757; }
+.avatar.agent-mark.is-claude-code svg { width: calc(88% - 2px); height: calc(88% - 2px); }
 /* On a board, Claude Code and Codex sign with a plain dot in their color. */
 .avatar.agent-dot.tiny, :is(.idea, .file-card) footer .avatar.agent-dot.tiny { width: 10px; height: 10px; margin-inline: 2px; }
 .box-agents { align-items: center; gap: 4px; }
@@ -875,11 +865,10 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .welcome-foot { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 12.5px; text-align: center; }
 
 .coach {
-  position: fixed;
-  left: 50%;
-  bottom: 104px;
+  position: absolute;
+  top: calc(100% + 14px);
+  right: 0;
   z-index: 30;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -898,12 +887,11 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .coach::after {
   content: '';
   position: absolute;
-  left: 50%;
-  bottom: -6px;
+  right: 38px;
+  top: -6px;
   width: 12px; height: 12px;
-  transform: translateX(-50%) rotate(45deg);
+  transform: rotate(45deg);
   background: var(--card);
-  box-shadow: 1px 1px 1px hsl(0, 0%, 0%, 12%);
+  box-shadow: -1px -1px 1px hsl(0, 0%, 0%, 8%);
 }
 .coach-step { flex: none; padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11.5px; font-weight: 650; }
-body:has(.coach) .toast { bottom: 176px; }

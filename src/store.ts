@@ -39,7 +39,6 @@ type Store = {
   openFileId: string | null
   /** The pencil draws on the canvas instead of selecting. */
   tool: 'select' | 'pencil'
-  connectOpen: boolean
   /** A board just created here: opens with its name ready to type. */
   freshBoardId: string | null
   coach: Coach | null
@@ -52,7 +51,6 @@ type Store = {
   setDropTarget: (id: string | null) => void
   setOpenFile: (id: string | null) => void
   setTool: (tool: 'select' | 'pencil') => void
-  setConnectOpen: (open: boolean) => void
   showToast: (message: string, opts?: { undo?: AppNode[]; tone?: 'error' }) => void
   dismissToast: () => void
   undoToast: () => void
@@ -131,7 +129,6 @@ export const useStore = create<Store>()((set, get) => ({
   dropTargetId: null,
   openFileId: null,
   tool: 'select',
-  connectOpen: false,
   freshBoardId: null,
   coach: savedCoach(),
   setCoach: (coach) => {
@@ -159,7 +156,6 @@ export const useStore = create<Store>()((set, get) => ({
   setDropTarget: (id) => get().dropTargetId !== id && set({ dropTargetId: id }),
   setOpenFile: (openFileId) => set({ openFileId }),
   setTool: (tool) => set({ tool }),
-  setConnectOpen: (connectOpen) => set({ connectOpen }),
   showToast: (message, opts) => set({ toast: { id: newId(), message, ...opts } }),
   dismissToast: () => set({ toast: null }),
   undoToast: () => {

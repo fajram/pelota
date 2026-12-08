@@ -1,9 +1,10 @@
-import { PlusIcon } from '@primer/octicons-react'
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { primerOf, useStore } from '../store'
 import { api, launchOnBox } from '../sync'
 import { folderName } from '../util'
 import { AgentIcon } from './AgentIcon'
+import { Coach } from './Coach'
 
 type DockAgent = { id: 'claude-code' | 'codex'; name: string; installed: boolean }
 
@@ -22,21 +23,30 @@ function boxAtPoint(x: number, y: number): string | null {
 }
 
 /**
- * Claude Code and Codex. Drag one onto a box to open it in Terminal in the box's folder, with
- * the box loaded. Clicking an agent opens it on the selected box.
+ * Claude Code and Codex, to the right of the toolbar. Drag one onto a box to open it in Terminal
+ * in the box's folder, with the box loaded. Clicking an agent opens it on the selected box; with
+ * none selected, it shows the same tooltip as hovering.
  */
 export function AgentDock() {
   const [agents, setAgents] = useState<DockAgent[]>([])
   const [drag, setDrag] = useState<{ agent: DockAgent; x: number; y: number } | null>(null)
   const moved = useRef(false)
-  const { setDropTarget, showToast, setConnectOpen } = useStore.getState()
+  const [tipFor, setTipFor] = useState<string | null>(null)
+  const tipTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const showTip = (id: string) => {
+    setTipFor(id)
+    clearTimeout(tipTimer.current)
+    tipTimer.current = setTimeout(() => setTipFor(null), 1800)
+  }
+  const { setDropTarget, showToast } = useStore.getState()
 
-  // Reload when Connect closes: an agent may have been installed meanwhile.
-  const connectOpen = useStore((s) => s.connectOpen)
+  // Load the agents, and again when the window comes back: one may have been installed meanwhile.
   useEffect(() => {
-    if (connectOpen) return
-    api<{ agents: DockAgent[] }>('/dock').then((r) => setAgents(r.agents), () => setAgents([]))
-  }, [connectOpen])
+    const load = () => api<{ agents: DockAgent[] }>('/dock').then((r) => setAgents(r.agents), () => setAgents([]))
+    void load()
+    window.addEventListener('focus', load)
+    return () => window.removeEventListener('focus', load)
+  }, [])
 
   const open = async (agent: DockAgent, boxId: string) => {
     if (!agent.installed) {
@@ -87,7 +97,7 @@ export function AgentDock() {
       const selected = useStore.getState().nodes.find((n) => n.selected && n.type === 'primer')
       if (selected) void open(agent, selected.id)
       else if (!agent.installed) void open(agent, '')
-      else showToast(`Drag ${agent.name} onto a board`)
+      else showTip(agent.id)
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -96,33 +106,30 @@ export function AgentDock() {
   return (
     <>
       <div className="dock" role="toolbar" aria-label="Agents">
+        <Coach />
         {agents.map((a) => (
           <button
             key={a.id}
-            className={`dock-agent${drag?.agent.id === a.id ? ' is-dragging' : ''}${a.installed ? '' : ' is-missing'}`}
+            className={`dock-agent${drag?.agent.id === a.id ? ' is-dragging' : ''}${a.installed ? '' : ' is-missing'}${tipFor === a.id ? ' show-tip' : ''}`}
             onPointerDown={onPointerDown(a)}
             aria-label={a.name}
           >
             <AgentIcon name={a.name} />
-            <span className="dock-name">{a.name}</span>
             <span className="tip" role="tooltip">
               {a.installed ? `Drag onto a board to open ${a.name} there` : `${a.name} isn't installed`}
             </span>
           </button>
         ))}
-        <span className="dock-divider" aria-hidden />
-        <button className="dock-agent dock-connect" onClick={() => setConnectOpen(true)} aria-label="Connect agents">
-          <span className="avatar dock-plus"><PlusIcon size={16} /></span>
-          <span className="dock-name">Connect</span>
-          <span className="tip" role="tooltip">Connect agents</span>
-        </button>
       </div>
-      {drag && (
-        <div className="agent-ghost" style={{ left: drag.x, top: drag.y }} aria-hidden>
-          <AgentIcon name={drag.agent.name} />
-          <span className="ghost-label">Open {drag.agent.name} here</span>
-        </div>
-      )}
+      {/* The topbar is translated, which would offset a fixed ghost inside it. */}
+      {drag &&
+        createPortal(
+          <div className="agent-ghost" style={{ left: drag.x, top: drag.y }} aria-hidden>
+            <AgentIcon name={drag.agent.name} />
+            <span className="ghost-label">Open {drag.agent.name} here</span>
+          </div>,
+          document.body,
+        )}
     </>
   )
 }

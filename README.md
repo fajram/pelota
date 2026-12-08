@@ -22,13 +22,17 @@ step. Release notes go at the top of `site/changelog.md`.
 
 ## Connect your agents
 
-Click **+ Connect** in the dock. One click each:
+The welcome screen connects them, and dragging an agent onto a board connects it
+the first time:
 
 - **Claude Code** gets the Primer plugin: the board loads at the start of every
   session, plus `/primer:link`, `/primer:save` and `/primer:load`.
 - **Codex** gets Primer's MCP server in `~/.codex/config.toml` and a short
   block in `~/.codex/AGENTS.md` telling it to load the board and keep it current.
-  **Disconnect** removes only what Primer added.
+
+To remove Primer: `claude plugin uninstall primer@primer`, and delete the
+`[mcp_servers.primer]` section of `~/.codex/config.toml` and the Primer block of
+`~/.codex/AGENTS.md`.
 
 In Claude Code, in a repo:
 

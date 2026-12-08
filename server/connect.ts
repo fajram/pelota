@@ -89,6 +89,9 @@ export async function connectAgent(id: AgentId): Promise<void> {
   writeFileSync(codexAgentsMd(), `${md ? md + '\n\n' : ''}${CODEX_GUIDE}\n`)
 }
 
+/** Is Primer's plugin installed in Claude Code? (Read from its files: quicker than `claude plugin list`.) */
+export const claudeConnected = () => pluginCopy() !== null
+
 /** Where Claude Code keeps its own copy of the plugin, if it's installed. */
 function pluginCopy(): string | null {
   try {
