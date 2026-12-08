@@ -6,16 +6,16 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
-import { AGENTS_MD, allBoxes, childrenOf } from '../src/model.ts'
-import { mutate, readState } from './db.ts'
-import { boxMarkdown, drawingPath, putFile, readBytes, writeText } from './files.ts'
+import { allBoxes, childrenOf } from '../src/model.ts'
+import { mutate, readState, setFolder } from './db.ts'
+import { boxMarkdown, pathOf, putFile, readBytes, writeText } from './files.ts'
+import { existingTitle, IMAGE_MIME, extOf } from './folders.ts'
 import {
   addNote,
   addSource,
   boxForFolder,
   createBox,
   findBox,
-  linkFolder,
   PrimerError,
   removeNote,
   search,
@@ -26,7 +26,7 @@ const server = new McpServer(
   { name: 'primer', version: '0.1.0' },
   {
     instructions: [
-      'Primer stores the person\'s projects as "boards" on a canvas, like desktops: an AGENTS.md file with standing instructions, post-its, text files, images, sketches, sources, saved past conversations, and linked folders. Claude Code and Codex share these boards, so either can pick up where the other stopped.',
+      'Primer stores the person\'s projects as "boards" on a canvas, like desktops. A board is a project folder: its AGENTS.md holds standing instructions, and its primer/ subfolder holds the post-its, text files, images, sketches, sources and saved past conversations, each a plain file. Claude Code and Codex share these boards, so either can pick up where the other stopped.',
       "When you start work on a project, call get_board (with the board, or the folder you're working in) and follow its AGENTS.md. The post-its are the project's current state.",
       'Keep the board current, so the next agent (possibly a different tool) can continue: when a decision is made or work is done, add a post-it for it, update post-its that changed, and remove ones that are done or wrong. One short point per post-it (under ~200 characters).',
       'Do this before you finish a meaningful piece of work. Change post-its others wrote only when they are clearly out of date.',
@@ -64,7 +64,7 @@ server.registerTool(
   'list_boards',
   {
     title: 'List boards',
-    description: 'List every Primer board (project) on every canvas, with its id and linked folders.',
+    description: 'List every Primer board (project) on every canvas, with its id and folder.',
     annotations: { readOnlyHint: true },
   },
   tool(() => {
@@ -74,7 +74,7 @@ server.registerTool(
       .map(({ board, box }) => {
         return [
           `- **${box.data.title || 'Untitled'}** (id ${box.id}) on canvas "${board.name}"`,
-          box.data.folders.length ? `  folders: ${box.data.folders.join(', ')}` : '',
+          `  folder: ${box.data.folder}${box.data.missing ? ' (missing)' : ''}`,
         ]
           .filter(Boolean)
           .join('\n')
@@ -88,7 +88,7 @@ server.registerTool(
   {
     title: 'Get a board',
     description:
-      "Read a board: its AGENTS.md (follow it), post-its (with ids, and who wrote them), text files, images and sketches (with paths), sources, past conversations and linked folders. Pass the board, or the folder you're working in to get the board linked to it. With neither, returns the board for this session.",
+      "Read a board: its AGENTS.md (follow it), post-its (with ids, and who wrote them), text files, images and sketches (with paths), sources, past conversations and its folder. Pass the board, or the folder you're working in to get its board. With neither, returns the board for this session.",
     inputSchema: {
       board: boxArg.optional(),
       folder: z.string().optional().describe('An absolute folder path, e.g. the current working directory.'),
@@ -97,13 +97,13 @@ server.registerTool(
   },
   tool(({ board: box, folder }: { board?: string; folder?: string }) => {
     const state = readState()
-    if (box) return boxMarkdown(findBox(state, box))
+    if (box) return boxMarkdown(state, findBox(state, box))
     // No box named: the one this session was opened on (PRIMER_BOX), else the folder's.
-    if (!folder && process.env.PRIMER_BOX) return boxMarkdown(findBox(state, process.env.PRIMER_BOX))
+    if (!folder && process.env.PRIMER_BOX) return boxMarkdown(state, findBox(state, process.env.PRIMER_BOX))
     const dir = folder || process.cwd()
     const ref = boxForFolder(state, dir)
-    if (!ref) throw new PrimerError(`No board is linked to ${dir}. Use link_folder, or pass a board (list_boards shows them).`)
-    return boxMarkdown(ref)
+    if (!ref) throw new PrimerError(`No board has ${dir} as its folder. Use link_folder or create_board, or pass a board (list_boards shows them).`)
+    return boxMarkdown(state, ref)
   }),
 )
 
@@ -183,10 +183,11 @@ server.registerTool(
   tool(({ board: box, content }: { board: string; content: string }) => {
     const { result } = mutate((s) => {
       const ref = findBox(s, box)
-      const file = childrenOf(ref.board, ref.box.id).find((n) => n.type === 'file' && n.data.name === AGENTS_MD)
-      return file ? (writeText(s, file.id, content, clientName()), ref) : putFile(s, box, { name: AGENTS_MD, kind: 'text', by: clientName() }, content).ref
+      const file = childrenOf(ref.board, ref.box.id).find((n) => n.type === 'file' && n.data.guide)!
+      writeText(s, file.id, content, clientName())
+      return ref
     })
-    return `Updated AGENTS.md in "${result.box.data.title}".`
+    return `Updated the instructions of "${result.box.data.title}" (${result.box.data.folder}).`
   }),
 )
 
@@ -204,16 +205,16 @@ server.registerTool(
       const state = readState()
       const drawing = state.boards.flatMap((b) => b.nodes).find((n) => n.id === id && n.type === 'drawing')
       if (drawing?.type === 'drawing') {
-        const svg = (await import('node:fs')).readFileSync(drawingPath(drawing), 'utf8')
+        const svg = (await import('node:fs')).readFileSync(pathOf(state, drawing.id), 'utf8')
         return text(`A sketch the person drew (SVG):\n\n${svg}`)
       }
       const got = readBytes(state, id)
       if (!got) return { ...text('That file is missing on disk.'), isError: true }
       if (got.node.data.kind === 'image') {
-        const ext = got.node.data.name.split('.').pop()?.toLowerCase() ?? 'png'
-        const mimeType = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : 'image/png'
+        const mimeType = IMAGE_MIME[extOf(got.node.data.name)] ?? 'image/png'
         return { content: [{ type: 'image' as const, data: got.bytes.toString('base64'), mimeType }] }
       }
+      if (got.node.data.kind === 'other') return text(`${got.node.data.name} isn't text. Open it with your own tools: ${pathOf(state, id)}`)
       return text(got.bytes.toString('utf8'))
     } catch (e) {
       if (e instanceof PrimerError) return { ...text(e.message), isError: true }
@@ -244,13 +245,18 @@ server.registerTool(
 server.registerTool(
   'link_folder',
   {
-    title: 'Link a folder to a board',
-    description: 'Link a folder (e.g. a repo) to a board, so agents working in that folder load the board automatically.',
+    title: "Set a board's folder",
+    description:
+      "Make a folder (e.g. a repo) the board's folder, and agents working in that folder load the board automatically. If the folder already has a board (a primer/ subfolder), the board shows that one's cards; otherwise its primer/ subfolder (post-its, files, sketches) moves there.",
     inputSchema: { board: boxArg, folder: z.string().describe('Absolute path, e.g. the current working directory.') },
   },
   tool(({ board: box, folder }: { board: string; folder: string }) => {
-    const { result } = mutate((s) => linkFolder(s, box, folder))
-    return `Linked ${result.path} to "${result.ref.box.data.title}".`
+    const id = findBox(readState(), box).box.id
+    const how = setFolder(id, folder)
+    const result = findBox(readState(), id)
+    return how === 'shown'
+      ? `"${result.box.data.title}" now shows the board already in ${result.box.data.folder} (its old folder keeps its files). Call get_board to read it.`
+      : `"${result.box.data.title}" now lives in ${result.box.data.folder}.`
   }),
 )
 
@@ -258,16 +264,17 @@ server.registerTool(
   'create_board',
   {
     title: 'Create a board',
-    description: 'Create a new board (project), optionally on a named canvas and linked to a folder.',
+    description: "Create a new board (project) for a folder, optionally on a named canvas. Without a folder it gets one of its own, ~/Primer/<title>.",
     inputSchema: {
       title: z.string().min(1).max(120),
       canvas: z.string().optional().describe('Canvas name or id. Default: the first canvas.'),
-      folder: z.string().optional().describe('Absolute folder path to link.'),
+      folder: z.string().optional().describe("Absolute path of the project's folder."),
     },
   },
   tool(({ title, canvas, folder }: { title: string; canvas?: string; folder?: string }) => {
-    const { result } = mutate((s) => createBox(s, { title, board: canvas, folder }))
-    return `Created "${result.ref.box.data.title}" (id ${result.ref.box.id}) on canvas "${result.ref.board.name}"${folder ? `, linked to ${folder}` : ''}.`
+    const { result } = mutate((s) => createBox(s, { title: (folder && existingTitle(folder)) || title, board: canvas, folder }))
+    const made = findBox(readState(), result.ref.box.id).box
+    return `Created "${made.data.title}" (id ${made.id}) on canvas "${result.ref.board.name}", in ${made.data.folder}.`
   }),
 )
 

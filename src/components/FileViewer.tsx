@@ -1,5 +1,5 @@
+import { XIcon } from '@primer/octicons-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AGENTS_MD } from '../model'
 import { useStore } from '../store'
 import { readFileText, renameFile, saveFileText } from '../sync'
 import type { FileNode } from '../types'
@@ -41,7 +41,7 @@ function Viewer({ file }: { file: FileNode }) {
   }, [id, save])
 
   const { kind } = file.data
-  const agentsMd = file.data.name === AGENTS_MD
+  const agentsMd = !!file.data.guide
   const hint = agentsMd
     ? 'Every agent working on this board follows these instructions'
     : kind === 'conversation'
@@ -75,7 +75,7 @@ function Viewer({ file }: { file: FileNode }) {
           )}
           <span className="hint">{hint}</span>
           <button className="icon-button" onClick={close} aria-label="Close">
-            ×
+            <XIcon size={16} />
           </button>
         </div>
         {kind === 'image' ? (

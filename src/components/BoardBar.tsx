@@ -1,8 +1,9 @@
+import { CheckIcon, ChevronDownIcon, PlusIcon } from '@primer/octicons-react'
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { deleteBoard, newBoard, renameBoard, switchBoard } from '../sync'
 
-/** Top-left: the open board's name (click to rename) and a menu to switch, add or delete boards. */
+/** Top-left: the open canvas's name (click to rename) and a menu to switch, add or delete canvases. */
 export function BoardBar() {
   const boards = useStore((s) => s.boards)
   const boardId = useStore((s) => s.boardId)
@@ -54,7 +55,7 @@ export function BoardBar() {
         </button>
       )}
       <button className="board-switch" onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-label="Canvases">
-        ▾
+        <ChevronDownIcon size={12} />
       </button>
       {offline && <span className="offline">Not saving: is the Primer server running?</span>}
       {menu && (
@@ -69,7 +70,7 @@ export function BoardBar() {
                 setMenu(false)
               }}
             >
-              <span className="check">{b.id === boardId ? '✓' : ''}</span>
+              <span className="check">{b.id === boardId ? <CheckIcon size={16} /> : ''}</span>
               {nameOf(b.name, i)}
             </button>
           ))}
@@ -81,19 +82,19 @@ export function BoardBar() {
               setMenu(false)
             }}
           >
-            <span className="check">+</span>New canvas
+            <span className="check"><PlusIcon size={16} /></span>New canvas
           </button>
           {boards.length > 1 && (
             <button
               role="menuitem"
               className="danger"
               onClick={() => {
-                if (window.confirm(`Delete “${nameOf(board.name)}” and everything on it?`)) deleteBoard()
+                if (window.confirm(`Delete “${nameOf(board.name)}”? Its boards’ folders and files stay where they are.`)) deleteBoard()
                 setMenu(false)
               }}
             >
               <span className="check" />
-              Delete this board
+              Delete this canvas
             </button>
           )}
         </div>

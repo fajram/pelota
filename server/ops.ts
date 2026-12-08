@@ -1,6 +1,7 @@
 // Operations on Primer's state, used by the MCP server (agents) and the local API (the app).
 // Each takes the state, changes it in place, and returns a result. Run them inside db.mutate().
 import { randomUUID } from 'node:crypto'
+import { place } from './place.ts'
 import { resolve, sep } from 'node:path'
 import {
   allBoxes,
@@ -12,10 +13,8 @@ import {
   type StoredNode,
 } from '../src/model.ts'
 
-const PAD = 24
-const HEADER = 64
-
-export class PrimerError extends Error {}
+export { PrimerError } from './errors.ts'
+import { PrimerError } from './errors.ts'
 
 /** Find a box by id, or by title (exact, then partial; case-insensitive). */
 export function findBox(state: PrimerState, ref: string): BoxRef {
@@ -35,55 +34,19 @@ export function findBox(state: PrimerState, ref: string): BoxRef {
   )
 }
 
-/** The box linked to a folder (or its nearest linked parent folder). */
+/** The box whose folder is `dir` (or its nearest parent that is one). */
 export function boxForFolder(state: PrimerState, dir: string): BoxRef | null {
   const path = resolve(dir)
   let best: { ref: BoxRef; len: number } | null = null
   for (const ref of allBoxes(state)) {
-    for (const f of ref.box.data.folders) {
-      const folder = resolve(f)
-      if ((path === folder || path.startsWith(folder + sep)) && (!best || folder.length > best.len)) {
-        best = { ref, len: folder.length }
-      }
-    }
+    if (!ref.box.data.folder) continue
+    const folder = resolve(ref.box.data.folder)
+    if ((path === folder || path.startsWith(folder + sep)) && (!best || folder.length > best.len)) best = { ref, len: folder.length }
   }
   return best?.ref ?? null
 }
 
-// ---------- Placing new cards inside a box ----------
-
-/** Post-its are squares, like FigJam's. Keep in step with NOTE_SIZE in src/store.ts. */
-export const NOTE = 160
-const estimateSize = (n: StoredNode) => {
-  if (n.type === 'source') return { w: 200, h: 58 }
-  if (n.type === 'idea') return { w: NOTE, h: NOTE }
-  if (n.type === 'file' || n.type === 'drawing') return { w: n.width ?? 200, h: n.height ?? 132 }
-  return { w: n.width ?? 420, h: n.height ?? 260 }
-}
-
-/** First free slot in the box's grid; grows the box if it's full. */
-export function place(board: Board, boxId: string, node: StoredNode): StoredNode {
-  const box = board.nodes.find((n) => n.id === boxId)!
-  const size = estimateSize(node)
-  const cell = NOTE + 16
-  const cols = Math.max(1, Math.floor(((box.width ?? 420) - PAD) / cell))
-  const taken = childrenOf(board, boxId).map((c) => ({ ...c.position, ...estimateSize(c) }))
-  const free = (x: number, y: number) =>
-    !taken.some((t) => x < t.x + t.w + 12 && t.x < x + size.w + 12 && y < t.y + t.h + 12 && t.y < y + size.h + 12)
-  let position = { x: PAD, y: HEADER }
-  search: for (let row = 0; row < 200; row++) {
-    for (let col = 0; col < cols; col++) {
-      const p = { x: PAD + col * cell, y: HEADER + row * 44 }
-      if (free(p.x, p.y)) {
-        position = p
-        break search
-      }
-    }
-  }
-  box.width = Math.max(box.width ?? 420, position.x + size.w + PAD)
-  box.height = Math.max(box.height ?? 260, position.y + size.h + PAD)
-  return { ...node, parentId: boxId, position }
-}
+export { NOTE, place } from './place.ts'
 
 // ---------- Operations ----------
 
@@ -139,22 +102,6 @@ export function addSource(state: PrimerState, boxRef: string, source: NewSource)
   return { ref, id: node.id }
 }
 
-/** Link a folder to a box. A folder belongs to one box, so it's unlinked from any other. */
-export function linkFolder(state: PrimerState, boxRef: string, folder: string) {
-  const ref = findBox(state, boxRef)
-  const path = resolve(folder)
-  for (const other of allBoxes(state)) other.box.data.folders = other.box.data.folders.filter((f) => resolve(f) !== path)
-  ref.box.data.folders = [...ref.box.data.folders, path]
-  return { ref, path }
-}
-
-export function unlinkFolder(state: PrimerState, boxRef: string, folder: string) {
-  const ref = findBox(state, boxRef)
-  const path = resolve(folder)
-  ref.box.data.folders = ref.box.data.folders.filter((f) => resolve(f) !== path)
-  return { ref }
-}
-
 /** Find a board by id or name (case-insensitive); defaults to the first. */
 function findBoard(state: PrimerState, board?: string): Board {
   if (!board) return state.boards[0]!
@@ -164,8 +111,15 @@ function findBoard(state: PrimerState, board?: string): Board {
   return found
 }
 
+/**
+ * A new board on a canvas, for a folder (absolute path; empty: persist makes ~/Primer/<title>).
+ * A folder is one board's: making a second board for it is refused.
+ */
 export function createBox(state: PrimerState, opts: { title: string; board?: string; folder?: string }) {
   const board = findBoard(state, opts.board)
+  const folder = opts.folder ? resolve(opts.folder) : ''
+  const owner = folder && allBoxes(state).find((b) => b.box.data.folder === folder)
+  if (owner) throw new PrimerError(`${folder} is already the folder of "${owner.box.data.title}" (id ${owner.box.id}).`)
   // To the right of everything on the board.
   const right = board.nodes.filter((n) => !n.parentId).reduce((m, n) => Math.max(m, n.position.x + (n.width ?? 200)), -80)
   const box: StoredNode = {
@@ -174,10 +128,9 @@ export function createBox(state: PrimerState, opts: { title: string; board?: str
     position: { x: right + 80, y: 0 },
     width: 420,
     height: 260,
-    data: { title: opts.title.trim(), folders: [] },
+    data: { title: opts.title.trim(), folder },
   }
   board.nodes.unshift(box)
-  if (opts.folder) linkFolder(state, box.id, opts.folder)
   return { ref: { board, box: box as BoxRef['box'] } }
 }
 
@@ -216,21 +169,27 @@ export function applyPatch(state: PrimerState, boardId: string, upserts: StoredN
   const board = state.boards.find((b) => b.id === boardId)
   if (!board) throw new PrimerError('That canvas no longer exists.')
   const gone = new Set(removes)
-  // Linked folders and files change only through their own operations (agents write them while
-  // the app may hold an older copy), so keep the stored ones; the app moves and resizes.
+  // Folders and files change only through their own operations (agents write them while the
+  // app may hold an older copy), so keep the stored ones; the app moves and resizes. Every card
+  // belongs to a board: loose ones aren't stored.
   const current = new Map(board.nodes.map((n) => [n.id, n]))
-  const safe = upserts.map((n): StoredNode => {
-    const old = current.get(n.id)
-    if (n.type === 'primer' && old?.type === 'primer') return { ...n, data: { ...n.data, folders: old.data.folders } }
-    if (n.type === 'file' && old?.type === 'file') return { ...n, data: old.data }
-    return n
-  })
+  const safe = upserts
+    .filter((n) => n.type === 'primer' || n.parentId)
+    .map((n): StoredNode => {
+      const old = current.get(n.id)
+      if (n.type === 'primer') {
+        const { folder, missing, workspace } = old?.type === 'primer' ? old.data : { folder: '', missing: undefined, workspace: undefined }
+        return { ...n, data: { title: n.data.title, folder, ...(missing ? { missing } : {}), ...(workspace ? { workspace } : {}) } }
+      }
+      if (n.type === 'file' && old?.type === 'file') return { ...n, data: old.data }
+      return n
+    })
   const byId = new Map(safe.map((n) => [n.id, n]))
   const nodes = board.nodes.filter((n) => !gone.has(n.id)).map((n) => byId.get(n.id) ?? n)
   for (const n of safe) if (!current.has(n.id)) nodes.push(n)
   // Children must come after their parent; drop children whose box was deleted.
   const ids = new Set(nodes.map((n) => n.id))
-  const kept = nodes.filter((n) => !n.parentId || ids.has(n.parentId))
+  const kept = nodes.filter((n) => (n.type === 'primer' && !n.parentId) || (n.parentId && ids.has(n.parentId)))
   board.nodes = [...kept.filter((n) => n.type === 'primer'), ...kept.filter((n) => n.type !== 'primer')]
 }
 

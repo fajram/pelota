@@ -19,7 +19,7 @@ export const initials = (name: string) =>
 
 /** A stable color per agent name (known tools get their brand-ish color). */
 export function agentColor(name: string): string {
-  const known: Record<string, string> = { 'claude code': '#d97757', claude: '#d97757', 'claude.ai': '#d97757', chatgpt: '#10a37f', codex: '#4b5563', cursor: '#6b6b6b', you: '#3b82f6' }
+  const known: Record<string, string> = { 'claude code': '#d97757', claude: '#d97757', 'claude.ai': '#d97757', chatgpt: '#10a37f', codex: '#5468ff', cursor: '#6b6b6b', you: '#3b82f6' }
   const k = name.trim().toLowerCase()
   if (known[k]) return known[k]
   const palette = ['#8b5cf6', '#0ea5e9', '#f59e0b', '#ec4899', '#14b8a6', '#64748b']
@@ -43,3 +43,15 @@ export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).
 /** A saved conversation's title: when it happened. */
 export const conversationTitle = (at?: string) =>
   at ? `Conversation · ${new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'Conversation'
+
+const KEPT_KEY = 'primer-kept-in-home'
+export const keptInHome = (): string[] => {
+  try {
+    return JSON.parse(localStorage.getItem(KEPT_KEY) ?? '[]') as string[]
+  } catch {
+    return []
+  }
+}
+/** The person chose to keep this board in ~/Primer: stop asking for its project folder. */
+export const keepInHome = (id: string) => localStorage.setItem(KEPT_KEY, JSON.stringify([...new Set([...keptInHome(), id])].slice(-500)))
+

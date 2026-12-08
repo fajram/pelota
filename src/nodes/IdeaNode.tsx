@@ -3,7 +3,8 @@ import { useRef } from 'react'
 import { useStore } from '../store'
 import type { IdeaNode as IdeaNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
-import { agentColor, ago, initials } from '../util'
+import { ago } from '../util'
+import { AgentIcon } from '../components/AgentIcon'
 
 /** Text shrinks as it grows, so a note always fits its square (like FigJam stickies). */
 const fontSize = (text: string) => (text.length <= 40 ? 17 : text.length <= 90 ? 14.5 : text.length <= 170 ? 12.5 : 11.5)
@@ -52,9 +53,7 @@ export function IdeaNode({ id, data, selected }: NodeProps<IdeaNodeType>) {
       )}
       {data.by && !editing && (
         <footer title={data.at ? new Date(data.at).toLocaleString() : undefined}>
-          <span className="avatar tiny" style={{ background: agentColor(data.by) }}>
-            {initials(data.by)}
-          </span>
+          <AgentIcon name={data.by} tiny />
           <span className="idea-by">{data.by}</span>
           {data.at && <span className="idea-at">{ago(data.at)}</span>}
         </footer>

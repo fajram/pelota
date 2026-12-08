@@ -4,12 +4,13 @@ import { createPortal } from 'react-dom'
 import { CARD_PAD, DEFAULT_SIZE, useStore } from '../store'
 import type { PrimerNode as PrimerNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
-import { chooseFolder, revealFolder, unlinkFolder } from '../sync'
-import { agentColor, folderName, initials } from '../util'
+import { chooseFolder, revealFolder } from '../sync'
+import { folderName, keepInHome, keptInHome } from '../util'
+import { AgentIcon } from '../components/AgentIcon'
 
 /**
- * A project box, like a desktop: post-its, files (AGENTS.md first), images, sketches, sources and
- * saved conversations inside belong to it. Agents read it through Primer's MCP server and keep
+ * A project box, like a desktop: it is a folder, and the post-its, files (AGENTS.md first),
+ * images, sketches, sources and saved conversations inside are files in it. Agents read it through Primer's MCP server and keep
  * its post-its current, so the next agent picks up from there.
  */
 export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
@@ -20,6 +21,12 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
     [...new Set(s.nodes.flatMap((n) => (n.parentId === id && (n.type === 'idea' || n.type === 'file') && n.data.by ? [n.data.by] : [])))].join('\n'),
   )
   // The smallest the box can be: its content must always fit (a string, so it's stable).
+  // A board still in Primer's own folder (~/Primer) asks where its project lives, until it has cards
+  // or the person chose to keep it there.
+  const unplaced = !data.missing && (!data.folder || !!data.workspace)
+  const empty = useStore((s) => !s.nodes.some((n) => n.parentId === id && !(n.type === 'file' && n.data.guide)))
+  const [kept, setKept] = useState(() => keptInHome().includes(id))
+  const askWhere = unplaced && empty && !kept
   const fit = useStore((s) => {
     let w = 240
     let h = 140
@@ -58,7 +65,9 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   const fail = (e: Error) => showToast(e.message, { tone: 'error' })
   const pick = () => {
     setFolderMenu(null)
-    chooseFolder(id).catch(fail)
+    chooseFolder(id)
+      .then((r) => r?.how === 'shown' && showToast(`Showing the board in ${folderName(r.folder)}. The old folder keeps its files.`))
+      .catch(fail)
   }
   const { screenToFlowPosition, getInternalNode } = useReactFlow()
   const ref = useRef<HTMLInputElement>(null)
@@ -107,57 +116,60 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
           {signers && (
             <span className="box-agents" title={`Worked on by ${signers.split('\n').join(', ')}`}>
               {signers.split('\n').slice(0, 4).map((name) => (
-                <span key={name} className="avatar tiny" style={{ background: agentColor(name) }}>
-                  {initials(name)}
-                </span>
+                <AgentIcon key={name} name={name} tiny />
               ))}
             </span>
           )}
-          {data.folders.length > 0 ? (
+          {askWhere && (
+            <span className="board-where nodrag">
+              <button
+                className="link subtle"
+                title={`Keep it in ${data.folder || '~/Primer'}`}
+                onClick={() => {
+                  keepInHome(id)
+                  setKept(true)
+                }}
+              >
+                Keep in ~/Primer
+              </button>
+              <button className="button primary small" onClick={pick} title="Put this board in your project's folder, next to its code">
+                Choose folder…
+              </button>
+            </span>
+          )}
+          {(data.folder || unplaced) && !askWhere && (
             <span className="folder-wrap">
               <button
                 ref={badgeRef}
-                className="nodrag folder-badge"
-                title={data.folders[0]}
+                className={`nodrag folder-badge${data.missing ? ' is-missing' : ''}`}
+                title={data.missing ? `${data.folder} isn't there anymore` : data.folder}
                 aria-expanded={!!folderMenu}
                 onClick={toggleMenu}
               >
-                {folderName(data.folders[0]!)}
+                {data.missing ? 'Folder missing' : unplaced ? `~/Primer/${folderName(data.folder) || 'Untitled'}` : folderName(data.folder)}
               </button>
               {folderMenu &&
                 createPortal(
-                <div ref={menuRef} className="menu folder-menu" role="menu" style={{ left: folderMenu.x, top: folderMenu.y }}>
-                  <span className="menu-path">{data.folders[0]}</span>
-                  <button role="menuitem" onClick={pick}>
-                    Choose another folder…
-                  </button>
-                  <button
-                    role="menuitem"
-                    onClick={() => {
-                      setFolderMenu(null)
-                      revealFolder(id, data.folders[0]!).catch(fail)
-                    }}
-                  >
-                    Show in Finder
-                  </button>
-                  <button
-                    role="menuitem"
-                    className="danger"
-                    onClick={() => {
-                      setFolderMenu(null)
-                      unlinkFolder(id, data.folders[0]!).catch(fail)
-                    }}
-                  >
-                    Unlink
-                  </button>
-                </div>,
-                document.body,
-              )}
+                  <div ref={menuRef} className="menu folder-menu" role="menu" style={{ left: folderMenu.x, top: folderMenu.y }}>
+                    {data.folder && <span className="menu-path">{data.folder}</span>}
+                    <button role="menuitem" onClick={pick}>
+                      {data.missing ? 'Find the folder…' : 'Change folder…'}
+                    </button>
+                    {!data.missing && data.folder && (
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          setFolderMenu(null)
+                          revealFolder(id).catch(fail)
+                        }}
+                      >
+                        Show in Finder
+                      </button>
+                    )}
+                  </div>,
+                  document.body,
+                )}
             </span>
-          ) : (
-            <button className="nodrag chip add-folder" onClick={pick} title="Link a folder, like your repo. Agents opened on this board work there.">
-              Folder…
-            </button>
           )}
         </header>
       </div>

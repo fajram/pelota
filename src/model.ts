@@ -16,12 +16,12 @@ export type IdeaData = { text: string; by?: string; at?: string }
 export type SourceData = NewSource
 
 /**
- * A file on the canvas: a text file (AGENTS.md is one), an image, or a saved conversation.
- * The bytes live on disk at ~/.primer/files/<node id>/<name>; the node keeps a preview.
+ * A file on the canvas: a text file (AGENTS.md is one), an image, a saved conversation, or any
+ * other file (opens in its own app). The bytes live in the board's folder; the node keeps a preview.
  */
 export type FileData = {
   name: string
-  kind: 'text' | 'image' | 'conversation'
+  kind: 'text' | 'image' | 'conversation' | 'other'
   /** First few hundred characters, for the canvas (text and conversations). */
   preview?: string
   size?: number
@@ -30,6 +30,8 @@ export type FileData = {
   at?: string
   /** For conversations: the agent session it came from (a resumed session updates the same file). */
   session?: string
+  /** The board's instructions: AGENTS.md (or CLAUDE.md) at the top of the folder. Can't be deleted. */
+  guide?: boolean
 }
 
 /** A pencil sketch: SVG path strings in the node's own coordinates. */
@@ -39,14 +41,18 @@ export type DrawingData = { paths: string[] }
 export const AGENTS_MD = 'AGENTS.md'
 
 /**
- * A box: one project, like a desktop. Holds post-its, files (AGENTS.md first), images,
- * sketches, sources and saved conversations (child nodes), and the folders it's linked to.
- * Agents read it and keep its post-its current, so the box itself is the handoff.
+ * A box: one project, like a desktop. It *is* a folder: AGENTS.md at the folder's top, and every
+ * other card a file in its primer/ subfolder (post-its in notes/, sketches, links, MCP servers,
+ * conversations). Agents read it and keep its post-its current, so the box itself is the handoff.
  */
 export type PrimerData = {
   title: string
-  /** Absolute paths. Claude Code in one of these folders loads this box automatically. */
-  folders: string[]
+  /** Absolute path of the project folder. Claude Code in it (or a subfolder) loads this box. */
+  folder: string
+  /** The folder isn't there anymore (moved or deleted): nothing is written until one is chosen. */
+  missing?: boolean
+  /** The folder is Primer's own (~/Primer/<title>), not a project's: the board asks for one. */
+  workspace?: boolean
 }
 
 type Base = { id: string; position: { x: number; y: number }; parentId?: string; width?: number; height?: number }
@@ -74,7 +80,6 @@ export const storedFields = (n: StoredNode): StoredNode =>
     data: n.data,
   }) as StoredNode
 
-export const SOURCE_PRESETS = [{ name: 'GitHub', url: 'https://api.githubcopilot.com/mcp/', token: '$GITHUB_TOKEN' }] as const
 
 /** A numbered name for a new canvas, so it's clear there can be more: Canvas #1, Canvas #2, … */
 export function nextBoardName(boards: { name: string }[]): string {
@@ -82,23 +87,9 @@ export function nextBoardName(boards: { name: string }[]): string {
   return `Canvas #${Math.max(boards.length, ...used) + 1}`
 }
 
-/** The first board on a fresh install. Its box gets a blank AGENTS.md like every box. */
+/** A fresh install: one empty canvas. The welcome screen makes the first board from a project. */
 export function seedState(): PrimerState {
-  return {
-    version: 1,
-    boards: [
-      {
-        id: 'board-1',
-        name: 'Canvas #1',
-        nodes: [
-          { id: 'primer-app', type: 'primer', position: { x: 0, y: 0 }, width: 760, height: 280, data: { title: 'Primer', folders: [] } },
-          { id: 'i1', type: 'idea', parentId: 'primer-app', position: { x: 240, y: 64 }, data: { text: 'Context is scattered across tools and chats' } },
-          { id: 'i2', type: 'idea', parentId: 'primer-app', position: { x: 416, y: 64 }, data: { text: 'Switch between Claude Code and Codex without starting over' } },
-          { id: 's1', type: 'source', parentId: 'primer-app', position: { x: 24, y: 200 }, data: { kind: 'link', url: 'https://modelcontextprotocol.io/introduction' } },
-        ],
-      },
-    ],
-  }
+  return { version: 1, boards: [{ id: 'board-1', name: 'Canvas #1', nodes: [] }] }
 }
 
 // ---------- Reading a box (what agents get) ----------
@@ -132,21 +123,22 @@ const byLine = (d: { by?: string; at?: string }) => (d.by ? `, by ${d.by}${d.at 
 
 /** A box as Markdown: what an agent reads to pick up the project. Items carry ids so agents can edit them. */
 export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess): string {
-  const { title, folders } = box.data
+  const { title, folder } = box.data
   const kids = childrenOf(board, box.id).sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
   const notes = kids.filter((n): n is Extract<StoredNode, { type: 'idea' }> => n.type === 'idea' && !!n.data.text.trim())
   const all = kids.filter((n): n is Extract<StoredNode, { type: 'file' }> => n.type === 'file')
-  const agentsMd = all.find((n) => n.data.name === AGENTS_MD && n.data.kind === 'text')
+  const agentsMd = all.find((n) => n.data.guide)
   const texts = all.filter((n) => n.data.kind === 'text' && n !== agentsMd)
   const images = all.filter((n) => n.data.kind === 'image')
+  const others = all.filter((n) => n.data.kind === 'other')
   const talks = all.filter((n) => n.data.kind === 'conversation').sort((a, b) => (b.data.at ?? '').localeCompare(a.data.at ?? ''))
   const sketches = kids.filter((n): n is Extract<StoredNode, { type: 'drawing' }> => n.type === 'drawing')
   const sources = boxSources(board, box.id)
 
   const out = [`# ${title || 'Untitled'} (Primer board)`, `Canvas: ${board.name || 'Untitled canvas'} · id: ${box.id}`]
   const rules = agentsMd ? files.text(agentsMd)?.trim() : ''
-  const body = rules?.replace(/^#\s*AGENTS\.md\s*\n+/i, '').trim()
-  if (body) out.push(`## AGENTS.md (follow these instructions)\n\n${body.replace(/^#/gm, '###')}`)
+  const body = rules?.replace(/^#\s*(AGENTS|CLAUDE)\.md\s*\n+/i, '').trim()
+  if (body) out.push(`## ${agentsMd!.data.name} (follow these instructions)\n\n${body.replace(/^#/gm, '###')}`)
   out.push(
     `## Post-its\n\n${
       notes.length
@@ -168,6 +160,7 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess): string
   if (images.length) {
     out.push(`## Images (open them to see them)\n\n${images.map((n) => `- ${n.data.name}: ${files.path(n)} [id ${n.id}]`).join('\n')}`)
   }
+  if (others.length) out.push(`## Other files\n\n${others.map((n) => `- ${n.data.name}: ${files.path(n)} [id ${n.id}]`).join('\n')}`)
   if (sketches.length) {
     out.push(`## Sketches (drawn by the person, SVG)\n\n${sketches.map((n) => `- ${files.path(n)} [id ${n.id}]`).join('\n')}`)
   }
@@ -189,6 +182,10 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess): string
         .join('\n')}`,
     )
   }
-  if (folders.length) out.push(`## Linked folders\n\n${folders.map((f) => `- ${f}`).join('\n')}`)
+  if (folder) {
+    out.push(
+      `## Folder\n\n${folder}${box.data.missing ? ' (missing: ask the person to choose the folder again)' : ''}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/primer (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Primer tools to add or change post-its, so they're signed.`,
+    )
+  }
   return out.join('\n\n') + '\n'
 }

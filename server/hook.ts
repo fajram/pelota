@@ -1,4 +1,4 @@
-// Claude Code SessionStart hook: if the folder Claude is working in is linked to a Primer box,
+// Claude Code SessionStart hook: if the folder Claude is working in is a Primer board's folder,
 // load that box (AGENTS.md, post-its, sources) into the session's context.
 // Reads the hook input (JSON with `cwd`) on stdin; prints the hook output on stdout.
 import { readFileSync } from 'node:fs'
@@ -32,12 +32,12 @@ function main() {
       `This session is for the Primer board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`,
       `Keep this board current as you work, so the next agent (any tool) can continue: add a post-it (primer add_note, board "${ref.box.id}") for each decision or next step, update ones that changed, and remove ones that are done. Do it before you finish.`,
       '',
-      boxMarkdown(ref),
+      boxMarkdown(state, ref),
     ].join('\n')
   } else {
     const n = allBoxes(state).length
     if (!n) return
-    context = `Primer is connected (${n} ${n === 1 ? 'board' : 'boards'}), but no board is linked to ${cwd}. If the person's work here belongs to a project, suggest /primer:link to link it so its context loads automatically.`
+    context = `Primer is connected (${n} ${n === 1 ? 'board' : 'boards'}), but no board has ${cwd} as its folder. If the person's work here belongs to a project, suggest /primer:link to link it so its context loads automatically.`
   }
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } }))
 }

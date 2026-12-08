@@ -1,6 +1,6 @@
+import { LinkIcon, PlugIcon as OctPlug } from '@primer/octicons-react'
 import type { NodeProps } from '@xyflow/react'
 import { useRef } from 'react'
-import { SOURCE_PRESETS } from '../model'
 import { useStore } from '../store'
 import type { SourceData, SourceNode as SourceNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
@@ -49,16 +49,6 @@ export function SourceNode({ id, data, selected }: NodeProps<SourceNodeType>) {
           <>
             <div className="source-kinds">
               <span className="source-form-title">MCP server</span>
-              {SOURCE_PRESETS.map((p) => (
-                <button
-                  key={p.name}
-                  type="button"
-                  className="preset"
-                  onClick={() => updateSource(id, { kind: 'mcp', name: p.name, url: p.url, token: p.token })}
-                >
-                  {p.name}
-                </button>
-              ))}
             </div>
             <input value={data.name} placeholder="Name" onChange={(e) => updateSource(id, { ...data, name: e.target.value })} />
             <input
@@ -69,10 +59,9 @@ export function SourceNode({ id, data, selected }: NodeProps<SourceNodeType>) {
             />
             <input
               value={data.token ?? ''}
-              placeholder="$TOKEN_NAME from your environment"
+              placeholder="$TOKEN_NAME (optional)"
               onChange={(e) => updateSource(id, { ...data, token: e.target.value.trim() || undefined })}
             />
-            <small className="source-form-hint">Agents you open on this board start with it connected.</small>
           </>
         ) : (
           <input ref={ref} value={data.url} placeholder="Paste a link" onChange={(e) => updateSource(id, { ...data, url: e.target.value.trim() })} />
@@ -99,7 +88,7 @@ export function SourceNode({ id, data, selected }: NodeProps<SourceNodeType>) {
   return (
     <div className={classes} onDoubleClick={() => setEditing(id)} title={data.url}>
       <span className="source-icon" aria-hidden>
-        {data.kind === 'mcp' ? '⚡︎' : '↗'}
+        {data.kind === 'mcp' ? <OctPlug size={16} /> : <LinkIcon size={16} />}
       </span>
       <span className="source-text">
         <strong>{title}</strong>

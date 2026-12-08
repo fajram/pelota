@@ -1,70 +1,11 @@
-import { mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { join, resolve, sep } from "node:path";
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 
 // src/model.ts
 /** The file every box has: standing instructions agents read first. */
 const AGENTS_MD = "AGENTS.md";
-/** The first board on a fresh install. Its box gets a blank AGENTS.md like every box. */
-function seedState() {
-	return {
-		version: 1,
-		boards: [{
-			id: "board-1",
-			name: "Canvas #1",
-			nodes: [
-				{
-					id: "primer-app",
-					type: "primer",
-					position: {
-						x: 0,
-						y: 0
-					},
-					width: 760,
-					height: 280,
-					data: {
-						title: "Primer",
-						folders: []
-					}
-				},
-				{
-					id: "i1",
-					type: "idea",
-					parentId: "primer-app",
-					position: {
-						x: 240,
-						y: 64
-					},
-					data: { text: "Context is scattered across tools and chats" }
-				},
-				{
-					id: "i2",
-					type: "idea",
-					parentId: "primer-app",
-					position: {
-						x: 416,
-						y: 64
-					},
-					data: { text: "Switch between Claude Code and Codex without starting over" }
-				},
-				{
-					id: "s1",
-					type: "source",
-					parentId: "primer-app",
-					position: {
-						x: 24,
-						y: 200
-					},
-					data: {
-						kind: "link",
-						url: "https://modelcontextprotocol.io/introduction"
-					}
-				}
-			]
-		}]
-	};
-}
 const boxesOf = (b) => b.nodes.filter((n) => n.type === "primer");
 function allBoxes(state) {
 	return state.boards.flatMap((board) => boxesOf(board).map((box) => ({
@@ -83,19 +24,20 @@ const INLINE_TEXT = 2e3;
 const byLine = (d) => d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ""}` : "";
 /** A box as Markdown: what an agent reads to pick up the project. Items carry ids so agents can edit them. */
 function boxToMarkdown({ board, box }, files) {
-	const { title, folders } = box.data;
+	const { title, folder } = box.data;
 	const kids = childrenOf(board, box.id).sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
 	const notes = kids.filter((n) => n.type === "idea" && !!n.data.text.trim());
 	const all = kids.filter((n) => n.type === "file");
-	const agentsMd = all.find((n) => n.data.name === "AGENTS.md" && n.data.kind === "text");
+	const agentsMd = all.find((n) => n.data.guide);
 	const texts = all.filter((n) => n.data.kind === "text" && n !== agentsMd);
 	const images = all.filter((n) => n.data.kind === "image");
+	const others = all.filter((n) => n.data.kind === "other");
 	const talks = all.filter((n) => n.data.kind === "conversation").sort((a, b) => (b.data.at ?? "").localeCompare(a.data.at ?? ""));
 	const sketches = kids.filter((n) => n.type === "drawing");
 	const sources = boxSources(board, box.id);
 	const out = [`# ${title || "Untitled"} (Primer board)`, `Canvas: ${board.name || "Untitled canvas"} · id: ${box.id}`];
-	const body = (agentsMd ? files.text(agentsMd)?.trim() : "")?.replace(/^#\s*AGENTS\.md\s*\n+/i, "").trim();
-	if (body) out.push(`## AGENTS.md (follow these instructions)\n\n${body.replace(/^#/gm, "###")}`);
+	const body = (agentsMd ? files.text(agentsMd)?.trim() : "")?.replace(/^#\s*(AGENTS|CLAUDE)\.md\s*\n+/i, "").trim();
+	if (body) out.push(`## ${agentsMd.data.name} (follow these instructions)\n\n${body.replace(/^#/gm, "###")}`);
 	out.push(`## Post-its\n\n${notes.length ? notes.map((n) => `- ${n.data.text.trim().replace(/\n+/g, " ")} [id ${n.id}${byLine(n.data)}]`).join("\n") : "(none yet)"}`);
 	if (texts.length) out.push(`## Files\n\n${texts.map((n) => {
 		const body = files.text(n) ?? "";
@@ -103,50 +45,24 @@ function boxToMarkdown({ board, box }, files) {
 		return body.length <= INLINE_TEXT ? `${head}\n\n${body.trim().replace(/^#/gm, "####") || "(empty)"}` : `${head}\n(${body.length} characters: read it with read_file or from the path)\n\n${body.slice(0, 400).trim()}…`;
 	}).join("\n\n")}`);
 	if (images.length) out.push(`## Images (open them to see them)\n\n${images.map((n) => `- ${n.data.name}: ${files.path(n)} [id ${n.id}]`).join("\n")}`);
+	if (others.length) out.push(`## Other files\n\n${others.map((n) => `- ${n.data.name}: ${files.path(n)} [id ${n.id}]`).join("\n")}`);
 	if (sketches.length) out.push(`## Sketches (drawn by the person, SVG)\n\n${sketches.map((n) => `- ${files.path(n)} [id ${n.id}]`).join("\n")}`);
 	const mcps = sources.filter((s) => s.kind === "mcp");
 	const links = sources.filter((s) => s.kind === "link");
 	if (mcps.length) out.push(`## MCP servers for this project\n\nWhen Primer opens an agent on this board, these are connected. Use them for this project's work (for GitHub: its issues, PRs and code), and put what matters on post-its (e.g. the PR you opened).\n\n${mcps.map((s) => `- ${s.name}: ${s.url}${s.token ? ` (token from ${s.token})` : ""}`).join("\n")}`);
 	if (links.length) out.push(`## Links\n\n${links.map((s) => `- ${s.url}`).join("\n")}`);
 	if (talks.length) out.push(`## Past conversations (newest first; read one when you need its detail)\n\n${talks.slice(0, 8).map((n) => `- ${n.data.name}: ${files.path(n)}${n.data.preview ? `\n  Started with: ${n.data.preview.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.slice(0, 140) ?? ""}` : ""}`).join("\n")}`);
-	if (folders.length) out.push(`## Linked folders\n\n${folders.map((f) => `- ${f}`).join("\n")}`);
+	if (folder) out.push(`## Folder\n\n${folder}${box.data.missing ? " (missing: ask the person to choose the folder again)" : ""}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/primer (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Primer tools to add or change post-its, so they're signed.`);
 	return out.join("\n\n") + "\n";
 }
 
-// server/home.ts
-/** Where Primer keeps everything: ~/.primer (PRIMER_HOME overrides). */
-const primerHome = () => process.env.PRIMER_HOME || join(homedir(), ".primer");
+// server/errors.ts
+/** An error worth showing the person or the agent as it is (not a crash). */
+var PrimerError = class extends Error {};
 
-// server/ops.ts
+// server/place.ts
 const PAD = 24;
 const HEADER = 64;
-var PrimerError = class extends Error {};
-/** Find a box by id, or by title (exact, then partial; case-insensitive). */
-function findBox(state, ref) {
-	const boxes = allBoxes(state);
-	const byId = boxes.find((b) => b.box.id === ref);
-	if (byId) return byId;
-	const q = ref.trim().toLowerCase();
-	const exact = boxes.filter((b) => b.box.data.title.trim().toLowerCase() === q);
-	if (exact.length === 1) return exact[0];
-	const partial = exact.length ? exact : boxes.filter((b) => b.box.data.title.toLowerCase().includes(q));
-	if (partial.length === 1) return partial[0];
-	const list = (partial.length ? partial : boxes).map((b) => `"${b.box.data.title || "Untitled"}" (id ${b.box.id}, canvas "${b.board.name}")`).join(", ");
-	throw new PrimerError(partial.length ? `More than one board matches "${ref}": ${list}. Use the id.` : `No board matches "${ref}". Boards: ${list || "none"}.`);
-}
-/** The box linked to a folder (or its nearest linked parent folder). */
-function boxForFolder(state, dir) {
-	const path = resolve(dir);
-	let best = null;
-	for (const ref of allBoxes(state)) for (const f of ref.box.data.folders) {
-		const folder = resolve(f);
-		if ((path === folder || path.startsWith(folder + sep)) && (!best || folder.length > best.len)) best = {
-			ref,
-			len: folder.length
-		};
-	}
-	return best?.ref ?? null;
-}
 /** Post-its are squares, like FigJam's. Keep in step with NOTE_SIZE in src/store.ts. */
 const NOTE = 160;
 const estimateSize = (n) => {
@@ -200,6 +116,965 @@ function place(board, boxId, node) {
 		position
 	};
 }
+
+// server/folders.ts
+const DIR = "primer";
+const META = `${DIR}/.board.json`;
+const GUIDES = [AGENTS_MD, "CLAUDE.md"];
+const SUBS = [
+	"notes",
+	"sketches",
+	"links",
+	"mcp",
+	"conversations"
+];
+const ORPHAN_KEEP_MS = 6048e5;
+const TRASH_KEEP_MS = 6048e5;
+const MAX_FILE_BYTES = 2e7;
+const PREVIEW = 400;
+const TEXT = new Set("md markdown txt text json jsonc yaml yml toml csv tsv xml html htm css scss js jsx mjs cjs ts tsx py rb go rs java kt swift c h cc cpp m sh zsh bash fish sql log ini cfg conf env graphql proto lua php pl r tex rst org adoc".split(" "));
+const IMAGE = new Set("png jpg jpeg gif webp svg heic avif bmp".split(" "));
+const extOf = (name) => extname(name).slice(1).toLowerCase();
+const kindOf = (name) => IMAGE.has(extOf(name)) ? "image" : TEXT.has(extOf(name)) ? "text" : "other";
+/** Where boards without a folder of their own live: ~/Primer/<title>. */
+const workspaceRoot = () => process.env.PRIMER_WORKSPACES || join(homedir(), "Primer");
+const inWorkspaces = (folder) => folder.startsWith(workspaceRoot() + sep);
+/** Deleted cards go here (the macOS Trash), so they can be put back. */
+const trashDir = () => process.env.PRIMER_TRASH || join(homedir(), ".Trash");
+const list = (dir) => {
+	try {
+		return readdirSync(dir);
+	} catch {
+		return [];
+	}
+};
+const statOf = (abs) => {
+	try {
+		return statSync(abs);
+	} catch {
+		return null;
+	}
+};
+const isFile = (abs) => statOf(abs)?.isFile() ?? false;
+/** Dotfiles, Finder's and editors' leftovers. */
+const ignored = (name) => name.startsWith(".") || name.startsWith("#") || name.endsWith("~") || name.endsWith(".swp") || name.endsWith(".tmp") || name === "Icon\r";
+function readHeadBytes(abs, bytes = 65536) {
+	try {
+		const fd = openSync(abs, "r");
+		try {
+			const buf = Buffer.alloc(bytes);
+			return buf.subarray(0, readSync(fd, buf, 0, bytes, 0));
+		} finally {
+			closeSync(fd);
+		}
+	} catch {
+		return Buffer.alloc(0);
+	}
+}
+const readHead = (abs, bytes) => readHeadBytes(abs, bytes).toString("utf8");
+const readJson$1 = (abs) => {
+	try {
+		return JSON.parse(readFileSync(abs, "utf8"));
+	} catch {
+		return null;
+	}
+};
+/** Write a file, making its folder; skipped when the bytes are already there (no churn in git or the watcher). */
+function writeIfChanged(abs, bytes) {
+	try {
+		if (readFileSync(abs).equals(Buffer.from(bytes))) return;
+	} catch {}
+	mkdirSync(dirname(abs), { recursive: true });
+	writeFileSync(abs, bytes);
+}
+/** Move a file or folder, across disks too. */
+function move(from, to) {
+	mkdirSync(dirname(to), { recursive: true });
+	try {
+		renameSync(from, to);
+	} catch (e) {
+		if (e.code !== "EXDEV") throw e;
+		cpSync(from, to, { recursive: true });
+		rmSync(from, {
+			recursive: true,
+			force: true
+		});
+	}
+}
+const hashOf = (abs) => {
+	try {
+		return createHash("sha1").update(readFileSync(abs)).digest("hex");
+	} catch {
+		return;
+	}
+};
+/** A name for a new file: the first few words, lowercase, dashes. */
+function slug(text, fallback = "note") {
+	return text.toLowerCase().replace(/https?:\/\//g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/).slice(0, 6).join("-").slice(0, 48).replace(/-+$/, "") || fallback;
+}
+/** A safe file name: no folders or control characters. */
+function safeName(name, fallback = "Untitled.md") {
+	return name.replace(/[/\\:\u0000-\u001f]/g, "-").replace(/^\.+/, "").trim().slice(0, 120) || fallback;
+}
+/** `rel`, or `name 2.ext`, `name 3.ext`, … if that's taken on disk or in `claimed`. */
+function freeRel(folder, rel, claimed = /* @__PURE__ */ new Set(), dash = false) {
+	const dir = dirname(rel);
+	const ext = extname(rel);
+	const stem = basename(rel, ext);
+	let out = rel;
+	for (let i = 2; existsSync(join(folder, out)) || claimed.has(out); i++) out = join(dir, `${stem}${dash ? "-" : " "}${i}${ext}`);
+	claimed.add(out);
+	return out;
+}
+const XML = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const unXML = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+function noteFile(d) {
+	return `${d.by ? `---\nby: ${d.by.replace(/\n/g, " ")}\n${d.at ? `at: ${d.at}\n` : ""}---\n` : ""}${d.text.trim()}\n`;
+}
+function parseNote(raw) {
+	const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
+	if (!m) return { text: raw.trim() };
+	const field = (k) => new RegExp(`^${k}:\\s*(.+)$`, "m").exec(m[1])?.[1]?.trim();
+	const by = field("by");
+	const at = field("at");
+	return {
+		text: raw.slice(m[0].length).trim(),
+		...by ? { by } : {},
+		...by && at ? { at } : {}
+	};
+}
+const weblocFile = (url) => `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n\t<key>URL</key>\n\t<string>${XML(url)}</string>\n</dict>\n</plist>\n`;
+/** The URL in a .webloc (XML or binary plist) or a .url file. */
+function parseLink(bytes) {
+	const s = bytes.toString("latin1");
+	const xml = /<key>URL<\/key>\s*<string>([^<]*)<\/string>/.exec(s);
+	if (xml) return unXML(xml[1].trim());
+	const ini = /^URL=(\S+)/m.exec(s);
+	if (ini) return ini[1];
+	return /https?:\/\/[^\s\x00-\x1f"<>]+/.exec(s)?.[0] ?? null;
+}
+function sketchFile(paths, w, h) {
+	const W = Math.max(1, Math.round(w));
+	const H = Math.max(1, Math.round(h));
+	return `<svg xmlns="http://www.w3.org/2000/svg" data-primer-sketch="1" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${paths.map((d) => `  <path d="${d.replace(/[^\d\s.,MLQCZmlqcz-]/g, "")}"/>`).join("\n")}\n</g>\n</svg>\n`;
+}
+function parseSketch(svg) {
+	const num = (k) => Number(new RegExp(`<svg[^>]*\\s${k}="([\\d.]+)`).exec(svg)?.[1]) || void 0;
+	return {
+		paths: [...svg.matchAll(/<path[^>]*\sd="([^"]*)"/g)].map((m) => m[1]),
+		w: num("width"),
+		h: num("height")
+	};
+}
+/** The file for a post-it, link, MCP server or sketch (files keep their own bytes). */
+function cardBytes(n) {
+	if (n.type === "idea") return noteFile(n.data);
+	if (n.type === "drawing") return sketchFile(n.data.paths, n.width ?? 100, n.height ?? 100);
+	if (n.type === "source") {
+		if (n.data.kind === "link") return weblocFile(n.data.url);
+		return `${JSON.stringify({
+			name: n.data.name,
+			url: n.data.url,
+			...n.data.token ? { token: n.data.token } : {}
+		}, null, 2)}\n`;
+	}
+	return null;
+}
+/** Where a new card's file goes, or null while it's still empty (written once it has content). */
+function newRel(folder, n, claimed) {
+	if (n.type === "idea") return n.data.text.trim() ? freeRel(folder, `${DIR}/notes/${slug(n.data.text)}.md`, claimed, true) : null;
+	if (n.type === "drawing") return n.data.paths.length ? freeRel(folder, `${DIR}/sketches/sketch.svg`, claimed, true) : null;
+	if (n.type === "source") {
+		if (!n.data.url) return null;
+		if (n.data.kind === "link") return freeRel(folder, `${DIR}/links/${slug(n.data.url, "link")}.webloc`, claimed, true);
+		return n.data.name ? freeRel(folder, `${DIR}/mcp/${slug(n.data.name, "mcp")}.json`, claimed, true) : null;
+	}
+	if (n.type === "file") return freeRel(folder, `${DIR}/${n.data.kind === "conversation" ? "conversations/" : ""}${safeName(n.data.name)}`, claimed);
+	return null;
+}
+const SIZES = {
+	text: {
+		w: 200,
+		h: 132
+	},
+	conversation: {
+		w: 200,
+		h: 132
+	},
+	other: {
+		w: 200,
+		h: 96
+	},
+	image: {
+		w: 240,
+		h: 180
+	}
+};
+/** An image's own width and height, from its header (PNG, JPEG, GIF, WebP) or its SVG attributes. */
+function imageDims(b, ext) {
+	if (ext === "svg") {
+		const tag = /<svg\b[^>]*>/i.exec(b.toString("utf8", 0, Math.min(b.length, 8192)))?.[0] ?? "";
+		const attr = (k) => new RegExp(`\\s${k}\\s*=\\s*["']\\s*([\\d.]+)(px)?\\s*["']`).exec(tag);
+		const w = attr("width"), h = attr("height");
+		if (w && h) return {
+			w: Number(w[1]),
+			h: Number(h[1])
+		};
+		const vb = /\sviewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(tag);
+		return vb ? {
+			w: Number(vb[1]),
+			h: Number(vb[2])
+		} : null;
+	}
+	if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return {
+		w: b.readUInt32BE(16),
+		h: b.readUInt32BE(20)
+	};
+	if (b.length > 10 && b.toString("latin1", 0, 3) === "GIF") return {
+		w: b.readUInt16LE(6),
+		h: b.readUInt16LE(8)
+	};
+	if (b.length > 30 && b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") {
+		const t = b.toString("latin1", 12, 16);
+		if (t === "VP8X") return {
+			w: 1 + b.readUIntLE(24, 3),
+			h: 1 + b.readUIntLE(27, 3)
+		};
+		if (t === "VP8 ") return {
+			w: b.readUInt16LE(26) & 16383,
+			h: b.readUInt16LE(28) & 16383
+		};
+		if (t === "VP8L") return {
+			w: 1 + (b.readUInt16LE(21) & 16383),
+			h: 1 + (b.readUInt32LE(21) >> 14 & 16383)
+		};
+	}
+	if (b.length > 4 && b[0] === 255 && b[1] === 216) for (let i = 2; i + 9 < b.length;) {
+		if (b[i] !== 255) return null;
+		const m = b[i + 1];
+		if (m >= 192 && m <= 207 && m !== 196 && m !== 200 && m !== 204) return {
+			w: b.readUInt16BE(i + 7),
+			h: b.readUInt16BE(i + 5)
+		};
+		i += 2 + b.readUInt16BE(i + 2);
+	}
+	return null;
+}
+/** A card the shape of its image: longest side at most 320 (SVGs, being vectors, also grow to it). */
+function imageCardSize(bytes, name) {
+	const ext = extOf(name);
+	const d = imageDims(bytes, ext);
+	if (!d || !(d.w > 0) || !(d.h > 0)) return SIZES.image;
+	const scale = Math.min(320 / Math.max(d.w, d.h), ext === "svg" ? 1e400 : 1);
+	return {
+		w: Math.max(40, Math.round(d.w * scale)),
+		h: Math.max(40, Math.round(d.h * scale))
+	};
+}
+const LOCS = /* @__PURE__ */ new WeakMap();
+function locsOf(state) {
+	let m = LOCS.get(state);
+	if (!m) LOCS.set(state, m = /* @__PURE__ */ new Map());
+	return m;
+}
+const boxOf = (state, id) => allBoxes(state).find((b) => b.box.id === id)?.box;
+/** Absolute path of a card's file (null for a card not written yet). */
+function pathOfCard(state, id) {
+	const loc = locsOf(state).get(id);
+	const box = loc && boxOf(state, loc.box);
+	return loc && box ? join(box.data.folder, loc.rel) : null;
+}
+/** Every file of a board, relative to its folder: the guide first, then primer/ and its subfolders. */
+function scan(folder) {
+	const rels = [];
+	const guide = GUIDES.find((g) => isFile(join(folder, g)));
+	if (guide) rels.push(guide);
+	for (const name of list(join(folder, DIR)).sort()) {
+		if (ignored(name)) continue;
+		const abs = join(folder, DIR, name);
+		const st = statOf(abs);
+		if (st?.isFile()) rels.push(`${DIR}/${name}`);
+		else if (st?.isDirectory() && SUBS.includes(name)) {
+			for (const f of list(abs).sort()) if (!ignored(f) && isFile(join(abs, f))) rels.push(`${DIR}/${name}/${f}`);
+		}
+	}
+	return rels;
+}
+const stableId = (boxId, rel) => `c-${createHash("sha1").update(`${boxId}\0${rel}`).digest("hex").slice(0, 16)}`;
+/** A card from its file. */
+function readCard(folder, rel, id, layout, st, guide) {
+	const abs = join(folder, rel);
+	const sub = rel.split("/").length === 3 ? rel.split("/")[1] : null;
+	const ext = extOf(rel);
+	const pos = {
+		x: layout?.x ?? 0,
+		y: layout?.y ?? 0
+	};
+	const size = {
+		...layout?.w ? { width: layout.w } : {},
+		...layout?.h ? { height: layout.h } : {}
+	};
+	const small = st.size <= 1e6;
+	try {
+		if (sub === "notes" && (ext === "md" || ext === "txt") && small) return {
+			id,
+			type: "idea",
+			position: pos,
+			data: parseNote(readFileSync(abs, "utf8"))
+		};
+		if (sub === "links" && (ext === "webloc" || ext === "url") && small) {
+			const url = parseLink(readFileSync(abs));
+			if (url) return {
+				id,
+				type: "source",
+				position: pos,
+				data: {
+					kind: "link",
+					url
+				}
+			};
+		}
+		if (sub === "mcp" && ext === "json" && small) {
+			const j = readJson$1(abs);
+			if (j && typeof j.url === "string" && typeof j.name === "string") return {
+				id,
+				type: "source",
+				position: pos,
+				data: {
+					kind: "mcp",
+					name: j.name,
+					url: j.url,
+					...typeof j.token === "string" ? { token: j.token } : {}
+				}
+			};
+		}
+		if (sub === "sketches" && ext === "svg" && small) {
+			const svg = readFileSync(abs, "utf8");
+			if (svg.includes("data-primer-sketch")) {
+				const sk = parseSketch(svg);
+				return {
+					id,
+					type: "drawing",
+					position: pos,
+					width: layout?.w ?? sk.w,
+					height: layout?.h ?? sk.h,
+					data: { paths: sk.paths }
+				};
+			}
+		}
+	} catch {}
+	const kind = guide ? "text" : sub === "conversations" && ext === "md" ? "conversation" : kindOf(rel);
+	const preview = kind === "text" || kind === "conversation" ? safeHead(abs) : void 0;
+	const data = {
+		name: basename(rel),
+		kind,
+		...preview !== void 0 ? { preview } : {},
+		size: st.size,
+		at: layout?.at ?? new Date(st.mtimeMs).toISOString(),
+		...layout?.by ? { by: layout.by } : {},
+		...layout?.session ? { session: layout.session } : {},
+		...guide ? { guide: true } : {}
+	};
+	const dims = kind === "image" && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : SIZES[kind];
+	return {
+		id,
+		type: "file",
+		position: pos,
+		width: layout?.w ?? dims.w,
+		height: layout?.h ?? dims.h,
+		data,
+		...size
+	};
+}
+const safeHead = (abs) => {
+	try {
+		return readHead(abs, PREVIEW * 4).slice(0, PREVIEW);
+	} catch {
+		return "";
+	}
+};
+/** The board's own file: title and where each card sits. */
+function readMeta(folder) {
+	const m = readJson$1(join(folder, META));
+	return {
+		title: typeof m?.title === "string" ? m.title : "",
+		cards: m?.cards && typeof m.cards === "object" ? m.cards : {}
+	};
+}
+const boxCache = (cache, id) => cache.boxes[id] ??= {
+	files: {},
+	orphans: [],
+	trashed: {}
+};
+/**
+* One board from its folder. Cards keep their place across renames: a file is matched to a card
+* that lost its file by name, then inode (Finder, mv), then content (git, another disk).
+* Returns the nodes, and whether anything needs saving (new cards placed, renames, the board grown).
+*/
+function readBox(entry, cache, now) {
+	const { folder } = entry;
+	const there = statOf(folder)?.isDirectory() ?? false;
+	const meta = readMeta(folder);
+	const bc = boxCache(cache, entry.id);
+	const box = {
+		id: entry.id,
+		type: "primer",
+		position: {
+			x: entry.x,
+			y: entry.y
+		},
+		width: entry.w,
+		height: entry.h,
+		data: {
+			title: meta.title || basename(folder),
+			folder,
+			...there ? {} : { missing: true },
+			...inWorkspaces(folder) ? { workspace: true } : {}
+		}
+	};
+	const locs = /* @__PURE__ */ new Map();
+	if (!there) return {
+		box,
+		kids: [],
+		locs,
+		dirty: false
+	};
+	let dirty = false;
+	const rels = scan(folder);
+	const guide = GUIDES.includes(rels[0] ?? "") ? rels[0] : null;
+	const guideRel = guide ?? "AGENTS.md";
+	const cards = { ...meta.cards };
+	for (const g of GUIDES) if (g !== guideRel && cards[g] && !cards[guideRel]) {
+		cards[guideRel] = cards[g];
+		delete cards[g];
+	}
+	const stats = new Map(rels.map((r) => [r, statSync(join(folder, r))]));
+	const hash = (rel) => {
+		const st = stats.get(rel);
+		const prev = bc.files[rel];
+		if (prev && prev.ino === st.ino && prev.size === st.size && prev.mtime === st.mtimeMs && prev.hash) return prev.hash;
+		return st.size <= 2e7 ? hashOf(join(folder, rel)) : void 0;
+	};
+	const present = new Set(rels);
+	const lost = Object.keys(cards).filter((r) => !present.has(r) && r !== guideRel && !GUIDES.includes(r)).map((r) => ({
+		rel: r,
+		layout: cards[r],
+		ino: bc.files[r]?.ino,
+		hash: bc.files[r]?.hash
+	}));
+	const candidates = [...lost, ...bc.orphans.map((o) => ({
+		rel: o.rel,
+		layout: o,
+		ino: o.ino,
+		hash: o.hash,
+		orphan: o
+	}))];
+	for (const rel of rels) {
+		if (cards[rel] || rel === guideRel) continue;
+		const st = stats.get(rel);
+		const free = candidates.filter((c) => !c.used);
+		let match = free.find((c) => c.rel === rel) ?? free.find((c) => c.ino !== void 0 && c.ino === st.ino);
+		if (!match && free.some((c) => c.hash)) {
+			const h = hash(rel);
+			match = h ? free.find((c) => c.hash === h) : void 0;
+		}
+		if (!match) continue;
+		match.used = true;
+		const { id, x, y, w, h, by, at, session } = match.layout;
+		cards[rel] = {
+			id,
+			x,
+			y,
+			...w ? { w } : {},
+			...h ? { h } : {},
+			...by ? { by } : {},
+			...at ? { at } : {},
+			...session ? { session } : {}
+		};
+		dirty = true;
+	}
+	for (const c of lost) {
+		delete cards[c.rel];
+		if (!c.used) bc.orphans.push({
+			...c.layout,
+			rel: c.rel,
+			...c.ino !== void 0 ? { ino: c.ino } : {},
+			...c.hash ? { hash: c.hash } : {},
+			gone: now
+		});
+		dirty = true;
+	}
+	bc.orphans = bc.orphans.filter((o) => !candidates.some((c) => c.orphan === o && c.used) && now - o.gone < ORPHAN_KEEP_MS);
+	bc.files = Object.fromEntries(rels.map((r) => {
+		const st = stats.get(r);
+		const h = hash(r);
+		return [r, {
+			ino: st.ino,
+			size: st.size,
+			mtime: st.mtimeMs,
+			...h ? { hash: h } : {}
+		}];
+	}));
+	const kids = [];
+	const unplaced = [];
+	const seen = /* @__PURE__ */ new Set();
+	const all = guide ? rels : [AGENTS_MD, ...rels];
+	for (const rel of all) {
+		const layout = cards[rel];
+		let id = layout?.id ?? stableId(entry.id, rel);
+		if (seen.has(id)) id = stableId(entry.id, rel);
+		seen.add(id);
+		const st = stats.get(rel) ?? {
+			size: 0,
+			mtimeMs: now
+		};
+		const node = {
+			...readCard(folder, rel, id, layout, st, rel === guideRel),
+			parentId: entry.id
+		};
+		if (rel === guideRel && !guide && node.type === "file") node.data = {
+			...node.data,
+			preview: "",
+			size: 0
+		};
+		locs.set(id, {
+			box: entry.id,
+			rel
+		});
+		if (layout) kids.push(node);
+		else unplaced.push(node);
+	}
+	if (unplaced.length) {
+		const board = {
+			id: "",
+			name: "",
+			nodes: [box, ...kids]
+		};
+		for (const n of unplaced) {
+			const placed = n.type === "file" && n.data.guide && free(board, entry.id, {
+				x: 24,
+				y: 64,
+				w: 200,
+				h: 132
+			}) ? {
+				...n,
+				position: {
+					x: 24,
+					y: 64
+				}
+			} : place(board, entry.id, n);
+			board.nodes.push(placed);
+			kids.push(placed);
+		}
+		dirty = true;
+	}
+	return {
+		box,
+		kids,
+		locs,
+		dirty
+	};
+}
+function free(board, boxId, r) {
+	return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y);
+}
+/** Every canvas and board, read from the index and the boards' folders. */
+function assemble(index, cache, now = Date.now()) {
+	let dirty = false;
+	const state = {
+		version: index.version,
+		boards: []
+	};
+	const locs = locsOf(state);
+	for (const c of index.canvases) {
+		const nodes = [];
+		const kids = [];
+		for (const entry of c.boxes) {
+			const r = readBox(entry, cache, now);
+			nodes.push(r.box);
+			kids.push(...r.kids);
+			for (const [id, l] of r.locs) locs.set(id, l);
+			dirty ||= r.dirty || r.box.width !== entry.w || r.box.height !== entry.h;
+		}
+		state.boards.push({
+			id: c.id,
+			name: c.name,
+			nodes: [...nodes, ...kids]
+		});
+	}
+	return {
+		state,
+		dirty
+	};
+}
+/** A box's own workspace, for boards made without a folder: ~/Primer/<title>, numbered if taken. */
+function workspaceFor(taken, title) {
+	const name = safeName(title, "Untitled").slice(0, 80);
+	let dir = join(workspaceRoot(), name);
+	for (let i = 2; taken(dir); i++) dir = join(workspaceRoot(), `${name} ${i}`);
+	return dir;
+}
+function trash(cache, boxId, id, folder, rel, now) {
+	const from = join(folder, rel);
+	if (!existsSync(from)) return;
+	const ext = extname(rel);
+	let to = join(trashDir(), `${basename(rel, ext)}${ext}`);
+	for (let i = 2; existsSync(to); i++) to = join(trashDir(), `${basename(rel, ext)} ${i}${ext}`);
+	move(from, to);
+	boxCache(cache, boxId).trashed[id] = {
+		rel,
+		to,
+		at: now
+	};
+}
+const sameData = (a, b) => !!a && JSON.stringify(a.data) === JSON.stringify(b.data) && (b.type !== "drawing" || a.width === b.width && a.height === b.height);
+const layoutOf = (n) => {
+	const f = n.type === "file" ? n.data : null;
+	const sized = n.type === "file" || n.type === "drawing";
+	return {
+		id: n.id,
+		x: Math.round(n.position.x),
+		y: Math.round(n.position.y),
+		...sized && n.width !== void 0 ? { w: Math.round(n.width) } : {},
+		...sized && n.height !== void 0 ? { h: Math.round(n.height) } : {},
+		...f?.by ? { by: f.by } : {},
+		...f?.by && f.at ? { at: f.at } : {},
+		...f?.session ? { session: f.session } : {}
+	};
+};
+const metaJson = (m) => `${JSON.stringify({
+	title: m.title,
+	cards: Object.fromEntries(Object.keys(m.cards).sort().map((k) => [k, m.cards[k]]))
+}, null, 1)}\n`;
+/**
+* Write a changed state back: each board's cards into its folder (new ones get files, changed
+* ones are rewritten, deleted ones go to the Trash, moved ones move folders) and its layout into
+* primer/.board.json. Returns the new index. Deleting a board from the canvas leaves its folder.
+*/
+function persist(before, after, index, cache, now = Date.now()) {
+	const locs = locsOf(after);
+	const prevNodes = new Map(before.boards.flatMap((b) => b.nodes).map((n) => [n.id, n]));
+	const liveIds = new Set(after.boards.flatMap((b) => b.nodes).map((n) => n.id));
+	const folders = /* @__PURE__ */ new Set();
+	const taken = (dir) => folders.has(dir) || allBoxes(after).some((b) => b.box.data.folder === dir) || existsSync(join(dir, META)) && !index.canvases.some((c) => c.boxes.some((e) => e.folder === dir));
+	const prevFolder = new Map(index.canvases.flatMap((c) => c.boxes).map((e) => [e.id, e.folder]));
+	const canvases = [];
+	for (const board of after.boards) {
+		const entries = [];
+		for (const box of board.nodes.filter((n) => n.type === "primer")) {
+			const d = box.data;
+			if (!d.folder) d.folder = workspaceFor(taken, d.title);
+			const want = d.title.trim() && inWorkspaces(d.folder) ? workspaceFor((dir) => dir !== d.folder && taken(dir), d.title) : d.folder;
+			if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want)) {
+				renameSync(d.folder, want);
+				d.folder = want;
+			}
+			folders.add(d.folder);
+			entries.push({
+				id: box.id,
+				folder: d.folder,
+				x: Math.round(box.position.x),
+				y: Math.round(box.position.y),
+				w: Math.round(box.width ?? 420),
+				h: Math.round(box.height ?? 260)
+			});
+			if (!existsSync(d.folder)) {
+				if (!inWorkspaces(d.folder)) continue;
+				mkdirSync(d.folder, { recursive: true });
+			}
+			const kids = childrenOf(board, box.id);
+			if (!prevFolder.has(box.id) && existsSync(join(d.folder, META))) {
+				if (!kids.length) continue;
+				for (const [id, l] of readBox({
+					id: box.id,
+					folder: d.folder,
+					x: 0,
+					y: 0,
+					w: 0,
+					h: 0
+				}, cache, now).locs) if (!locs.has(id)) locs.set(id, l);
+			}
+			writeBox(box, board, {
+				prevNodes,
+				locs,
+				beforeLocs: before.locs,
+				liveIds,
+				cache,
+				now,
+				folderOf: (id) => id === box.id ? d.folder : allBoxes(after).find((b) => b.box.id === id)?.box.data.folder ?? prevFolder.get(id) ?? ""
+			});
+		}
+		canvases.push({
+			id: board.id,
+			name: board.name,
+			boxes: entries
+		});
+	}
+	for (const id of Object.keys(cache.boxes)) if (!canvases.some((c) => c.boxes.some((e) => e.id === id))) delete cache.boxes[id];
+	return {
+		format: 2,
+		version: index.version,
+		canvases
+	};
+}
+function writeBox(box, board, o) {
+	const folder = box.data.folder;
+	const primer = join(folder, DIR);
+	if (!existsSync(primer)) {
+		mkdirSync(primer, { recursive: true });
+		writeIfChanged(join(primer, ".gitignore"), "conversations/\n");
+	}
+	const bc = boxCache(o.cache, box.id);
+	const claimed = new Set([...o.locs.values()].filter((l) => l.box === box.id).map((l) => l.rel));
+	const cards = {};
+	for (const kid of childrenOf(board, box.id)) {
+		let loc = o.locs.get(kid.id);
+		const prev = o.prevNodes.get(kid.id);
+		if (loc && loc.box !== box.id) {
+			const from = join(o.folderOf(loc.box), loc.rel);
+			const rel = freeRel(folder, loc.rel, claimed);
+			if (existsSync(from) && !(kid.type === "file" && kid.data.guide)) move(from, join(folder, rel));
+			loc = {
+				box: box.id,
+				rel
+			};
+			o.locs.set(kid.id, loc);
+		}
+		if (!loc) {
+			const back = Object.values(o.cache.boxes).find((c) => c.trashed[kid.id])?.trashed[kid.id];
+			if (back && existsSync(back.to)) {
+				const rel = freeRel(folder, back.rel, claimed);
+				move(back.to, join(folder, rel));
+				for (const c of Object.values(o.cache.boxes)) delete c.trashed[kid.id];
+				loc = {
+					box: box.id,
+					rel
+				};
+			} else {
+				const rel = newRel(folder, kid, claimed);
+				if (!rel) continue;
+				loc = {
+					box: box.id,
+					rel
+				};
+			}
+			o.locs.set(kid.id, loc);
+			const bytes = cardBytes(kid);
+			if (bytes !== null && !(back && sameData(prev, kid))) writeIfChanged(join(folder, loc.rel), bytes);
+		} else if (!sameData(prev, kid)) {
+			const bytes = cardBytes(kid);
+			if (bytes !== null) writeIfChanged(join(folder, loc.rel), bytes);
+		}
+		cards[loc.rel] = layoutOf(kid);
+	}
+	for (const [id, loc] of o.beforeLocs) {
+		if (loc.box !== box.id || o.liveIds.has(id)) continue;
+		const prev = o.prevNodes.get(id);
+		if (prev?.type === "file" && prev.data.guide) continue;
+		trash(o.cache, box.id, id, folder, loc.rel, o.now);
+	}
+	for (const [id, t] of Object.entries(bc.trashed)) if (o.now - t.at > TRASH_KEEP_MS) delete bc.trashed[id];
+	writeIfChanged(join(folder, META), metaJson({
+		title: box.data.title,
+		cards
+	}));
+}
+/**
+* Turn the old single-file data into folders: each board gets its first linked folder (or a
+* workspace), its files are copied in, and the returned state (with paths) is ready for persist(),
+* which writes the post-its, sketches, sources and layout. Loose cards go to an "Unsorted" board.
+*/
+function fromOldState(old, oldFiles) {
+	const state = {
+		version: 1,
+		boards: []
+	};
+	const locs = locsOf(state);
+	const used = /* @__PURE__ */ new Set();
+	const taken = (dir) => used.has(dir) || existsSync(join(dir, META));
+	for (const canvas of old.boards) {
+		const nodes = canvas.nodes;
+		const boxes = nodes.filter((n) => n.type === "primer");
+		const loose = nodes.filter((n) => n.type !== "primer" && !n.parentId);
+		if (loose.length) {
+			const x = Math.min(...loose.map((n) => n.position.x)) - 24;
+			const y = Math.min(...loose.map((n) => n.position.y)) - 64;
+			const id = `unsorted-${canvas.id}`;
+			boxes.push({
+				id,
+				type: "primer",
+				position: {
+					x,
+					y
+				},
+				width: 480,
+				height: 300,
+				data: {
+					title: "Unsorted",
+					folders: []
+				}
+			});
+			for (const n of loose) Object.assign(n, {
+				parentId: id,
+				position: {
+					x: n.position.x - x,
+					y: n.position.y - y
+				}
+			});
+		}
+		const out = [];
+		for (const b of boxes) {
+			const title = (b.data.title ?? "").trim();
+			let folder = b.data.folders?.[0] ? resolve(b.data.folders[0]) : "";
+			if (!folder || used.has(folder)) folder = workspaceFor(taken, title || "Untitled");
+			used.add(folder);
+			mkdirSync(folder, { recursive: true });
+			out.push({
+				id: b.id,
+				type: "primer",
+				position: b.position,
+				width: b.width ?? 480,
+				height: b.height ?? 300,
+				data: {
+					title,
+					folder
+				}
+			});
+			const claimed = /* @__PURE__ */ new Set();
+			const kids = nodes.filter((n) => n.parentId === b.id);
+			const oldGuide = kids.find((n) => n.type === "file" && n.data.name === "AGENTS.md");
+			const oldBytes = (n) => {
+				try {
+					return readFileSync(join(oldFiles, n.id.replace(/[^\w-]/g, ""), n.data.name));
+				} catch {
+					return null;
+				}
+			};
+			const guideText = oldGuide ? oldBytes(oldGuide)?.toString("utf8") ?? "" : b.data.agentsMd ?? "";
+			const repoGuide = GUIDES.find((g) => isFile(join(folder, g)));
+			const guideId = oldGuide?.id ?? `${b.id}-agents`;
+			const guidePos = oldGuide?.position ?? {
+				x: 24,
+				y: 64
+			};
+			if (repoGuide) {
+				const repoText = readFileSync(join(folder, repoGuide), "utf8");
+				if (guideText.trim() && guideText.trim() !== repoText.trim()) {
+					const rel = freeRel(folder, `${DIR}/AGENTS (from Primer).md`, claimed);
+					writeIfChanged(join(folder, rel), guideText);
+					const id = `${guideId}-primer`;
+					out.push({
+						id,
+						type: "file",
+						parentId: b.id,
+						position: {
+							x: guidePos.x + 24,
+							y: guidePos.y + 24
+						},
+						width: 200,
+						height: 132,
+						data: {
+							name: basename(rel),
+							kind: "text"
+						}
+					});
+					locs.set(id, {
+						box: b.id,
+						rel
+					});
+				}
+				locs.set(guideId, {
+					box: b.id,
+					rel: repoGuide
+				});
+			} else {
+				if (guideText.trim()) writeIfChanged(join(folder, AGENTS_MD), guideText);
+				locs.set(guideId, {
+					box: b.id,
+					rel: AGENTS_MD
+				});
+			}
+			const guideNode = {
+				id: guideId,
+				type: "file",
+				parentId: b.id,
+				position: guidePos,
+				width: oldGuide?.width ?? 200,
+				height: oldGuide?.height ?? 132,
+				data: {
+					name: repoGuide ?? "AGENTS.md",
+					kind: "text",
+					guide: true
+				}
+			};
+			if (!oldGuide) {
+				const tmp = {
+					id: "",
+					name: "",
+					nodes: [out.find((n) => n.id === b.id), ...kids.filter((k) => k.type !== "file" || k !== oldGuide)]
+				};
+				out.push(free(tmp, b.id, {
+					x: 24,
+					y: 64,
+					w: 200,
+					h: 132
+				}) ? guideNode : {
+					...place(tmp, b.id, guideNode),
+					parentId: b.id
+				});
+			} else out.push(guideNode);
+			for (const k of kids) {
+				if (k === oldGuide) continue;
+				if (k.type === "file") {
+					const bytes = oldBytes(k);
+					if (!bytes) continue;
+					const rel = newRel(folder, k, claimed);
+					writeIfChanged(join(folder, rel), bytes);
+					locs.set(k.id, {
+						box: b.id,
+						rel
+					});
+				}
+				out.push(k);
+			}
+		}
+		state.boards.push({
+			id: canvas.id,
+			name: canvas.id === "board-1" && /^(My board|Board #1)$/.test(canvas.name) ? "Canvas #1" : canvas.name,
+			nodes: [...out.filter((n) => n.type === "primer"), ...out.filter((n) => n.type !== "primer")]
+		});
+	}
+	return state;
+}
+
+// server/ops.ts
+/** Find a box by id, or by title (exact, then partial; case-insensitive). */
+function findBox(state, ref) {
+	const boxes = allBoxes(state);
+	const byId = boxes.find((b) => b.box.id === ref);
+	if (byId) return byId;
+	const q = ref.trim().toLowerCase();
+	const exact = boxes.filter((b) => b.box.data.title.trim().toLowerCase() === q);
+	if (exact.length === 1) return exact[0];
+	const partial = exact.length ? exact : boxes.filter((b) => b.box.data.title.toLowerCase().includes(q));
+	if (partial.length === 1) return partial[0];
+	const list = (partial.length ? partial : boxes).map((b) => `"${b.box.data.title || "Untitled"}" (id ${b.box.id}, canvas "${b.board.name}")`).join(", ");
+	throw new PrimerError(partial.length ? `More than one board matches "${ref}": ${list}. Use the id.` : `No board matches "${ref}". Boards: ${list || "none"}.`);
+}
+/** The box whose folder is `dir` (or its nearest parent that is one). */
+function boxForFolder(state, dir) {
+	const path = resolve(dir);
+	let best = null;
+	for (const ref of allBoxes(state)) {
+		if (!ref.box.data.folder) continue;
+		const folder = resolve(ref.box.data.folder);
+		if ((path === folder || path.startsWith(folder + sep)) && (!best || folder.length > best.len)) best = {
+			ref,
+			len: folder.length
+		};
+	}
+	return best?.ref ?? null;
+}
 /** Files from before post-its replaced the handoff log: turn recent entries into signed post-its. */
 function migrateLogs(state) {
 	let changed = false;
@@ -226,134 +1101,33 @@ function migrateLogs(state) {
 }
 
 // server/files.ts
-const PREVIEW = 400;
-const MAX_FILE_BYTES = 2e7;
-const filesDir = () => join(primerHome(), "files");
-const dirOf = (id) => join(filesDir(), id.replace(/[^\w-]/g, ""));
-const pathOf = (node) => join(dirOf(node.id), node.data.name);
-/** A safe file name: no folders or control characters. */
-function safeName(name, fallback = "Untitled.md") {
-	return name.replace(/[/\\:\u0000-\u001f]/g, "-").replace(/^\.+/, "").trim().slice(0, 120) || fallback;
+/** Absolute path of a card's file (a sketch's SVG too). */
+function pathOf(state, id) {
+	const p = pathOfCard(state, id);
+	if (!p) throw new PrimerError("That card isn't saved yet.");
+	return p;
 }
-const previewOf = (text) => text.slice(0, PREVIEW);
-function readText(node) {
+function readText(state, node) {
 	try {
-		return readFileSync(pathOf(node), "utf8");
+		return readFileSync(pathOf(state, node.id), "utf8");
 	} catch {
 		return null;
 	}
 }
-/** A sketch as an SVG file agents can open. Written on demand. */
-function drawingPath(node) {
-	const w = Math.max(1, Math.round(node.width ?? 100));
-	const h = Math.max(1, Math.round(node.height ?? 100));
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">\n<rect width="100%" height="100%" fill="white"/>\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${node.data.paths.map((d) => `  <path d="${d.replace(/[^\d\s.,MLQCZmlqcz-]/g, "")}"/>`).join("\n")}\n</g>\n</svg>\n`;
-	mkdirSync(dirOf(node.id), { recursive: true });
-	const file = join(dirOf(node.id), "sketch.svg");
-	writeFileSync(file, svg);
-	return file;
-}
-const fileAccess = {
-	text: readText,
-	path: (n) => n.type === "drawing" ? drawingPath(n) : pathOf(n)
-};
+const fileAccess = (state) => ({
+	text: (n) => readText(state, n),
+	path: (n) => pathOfCard(state, n.id) ?? "(not saved yet)"
+});
 /** A box as Markdown, with its files' contents and paths. */
-const boxMarkdown = (ref) => boxToMarkdown(ref, fileAccess);
-const SIZE = {
-	text: {
-		w: 200,
-		h: 132
-	},
-	conversation: {
-		w: 200,
-		h: 132
-	}
-};
-/**
-* Add a file to a box, or update the one with the same name (or, for conversations, the same
-* session). Writes the bytes. Returns the node.
-*/
-function putFile(state, boxRef, file, bytes, opts = {}) {
-	const ref = findBox(state, boxRef);
-	const size = Buffer.byteLength(bytes);
-	if (size > 2e7) throw new PrimerError("That file is too big (20 MB at most).");
-	const name = safeName(file.name, file.kind === "image" ? "Image.png" : "Untitled.md");
-	const at = (/* @__PURE__ */ new Date()).toISOString();
-	const existing = childrenOf(ref.board, ref.box.id).find((n) => n.type === "file" && (file.session ? n.data.session === file.session : opts.replace === true && n.data.name === name && n.data.kind === file.kind));
-	const data = {
-		name: existing?.data.name ?? name,
-		kind: file.kind,
-		...file.kind === "image" ? {} : { preview: previewOf(bytes.toString()) },
-		size,
-		at,
-		...file.by ? { by: file.by } : {},
-		...file.session ? { session: file.session } : {}
-	};
-	let node;
-	if (existing) {
-		existing.data = data;
-		node = existing;
-	} else {
-		const dims = opts.size ?? SIZE[file.kind];
-		const fresh = {
-			id: randomUUID(),
-			type: "file",
-			position: {
-				x: 0,
-				y: 0
-			},
-			width: dims.w,
-			height: dims.h,
-			data
-		};
-		node = place(ref.board, ref.box.id, fresh);
-		ref.board.nodes.push(node);
-	}
-	mkdirSync(dirOf(node.id), { recursive: true });
-	writeFileSync(pathOf(node), bytes);
-	return {
-		ref,
-		node,
-		created: !existing
-	};
-}
-/**
-* Bring old data up to date and make sure every box has an AGENTS.md file. Returns true if
-* anything changed. Runs on every write.
-*/
-function prepare(state) {
-	let changed = false;
-	for (const ref of allBoxes(state)) {
-		const data = ref.box.data;
-		const legacy = typeof data.agentsMd === "string" ? data.agentsMd : null;
-		if ("agentsMd" in data) {
-			delete data.agentsMd;
-			changed = true;
-		}
-		if (!childrenOf(ref.board, ref.box.id).some((n) => n.type === "file" && n.data.name === "AGENTS.md")) {
-			const keep = legacy && !/^# AGENTS\.md\s+What every agent should know[\s\S]*## Goal\s+## Decisions so far\s+## How to help\s+- Be concise and concrete\.\s*$/.test(legacy) ? legacy : "";
-			const { node } = putFile(state, ref.box.id, {
-				name: AGENTS_MD,
-				kind: "text"
-			}, keep);
-			const spot = {
-				x: 24,
-				y: 64,
-				w: node.width ?? 200,
-				h: node.height ?? 132
-			};
-			if (childrenOf(ref.board, ref.box.id).every((n) => n === node || n.position.x >= spot.x + spot.w || n.position.y >= spot.y + spot.h || n.position.x + (n.width ?? 160) <= spot.x || n.position.y + (n.height ?? 160) <= spot.y)) node.position = {
-				x: spot.x,
-				y: spot.y
-			};
-			changed = true;
-		}
-	}
-	return changed;
-}
+const boxMarkdown = (state, ref) => boxToMarkdown(ref, fileAccess(state));
+
+// server/home.ts
+/** Where Primer keeps everything: ~/.primer (PRIMER_HOME overrides). */
+const primerHome = () => process.env.PRIMER_HOME || join(homedir(), ".primer");
 
 // server/db.ts
 const dataFile = () => join(primerHome(), "primer.json");
+const cacheFile = () => join(primerHome(), "cache.json");
 const LOCK_STALE_MS = 1e4;
 const LOCK_WAIT_MS = 5e3;
 function sleep(ms) {
@@ -379,57 +1153,95 @@ function withLock(fn) {
 		rmdirSync(lock);
 	}
 }
-/** Current state (creates the file with an example board on first run). */
-function readState() {
+function writeJson(file, value) {
+	const tmp = `${file}.${process.pid}.tmp`;
+	writeFileSync(tmp, JSON.stringify(value, null, 1));
+	renameSync(tmp, file);
+}
+const readJson = (file) => {
 	try {
-		const state = JSON.parse(readFileSync(dataFile(), "utf8"));
-		if (!needsUpgrade(state)) return state;
-		mutate(() => void 0);
-		return JSON.parse(readFileSync(dataFile(), "utf8"));
-	} catch (e) {
-		if (e.code !== "ENOENT") throw e;
-		return withLock(() => {
-			try {
-				return JSON.parse(readFileSync(dataFile(), "utf8"));
-			} catch {
-				const seed = seedState();
-				prepare(seed);
-				write(seed);
-				return seed;
-			}
-		});
+		return JSON.parse(readFileSync(file, "utf8"));
+	} catch {
+		return null;
 	}
+};
+const isIndex = (v) => !!v && v.format === 2 && Array.isArray(v.canvases);
+const readCache = () => {
+	const c = readJson(cacheFile());
+	return c && typeof c.boxes === "object" ? c : { boxes: {} };
+};
+/** A fresh install: one empty canvas. The welcome screen makes the first board from a project. */
+const seedIndex = () => ({
+	format: 2,
+	version: 1,
+	canvases: [{
+		id: "board-1",
+		name: "Canvas #1",
+		boxes: []
+	}]
+});
+/** The index, made on first run or moved from the old single-file format. Run under the lock. */
+function loadIndex() {
+	const raw = readJson(dataFile());
+	if (isIndex(raw)) return raw;
+	if (!raw && !existsSync(dataFile())) {
+		const index = seedIndex();
+		writeJson(dataFile(), index);
+		return index;
+	}
+	const old = raw;
+	if (!old || !Array.isArray(old.boards)) throw new Error(`${dataFile()} isn't Primer data.`);
+	migrateLogs(old);
+	const backup = join(primerHome(), `backup-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`);
+	mkdirSync(backup, { recursive: true });
+	const state = fromOldState({ boards: old.boards }, join(primerHome(), "files"));
+	const cache = { boxes: {} };
+	const index = persist({
+		boards: [],
+		locs: /* @__PURE__ */ new Map()
+	}, state, {
+		format: 2,
+		version: (old.version ?? 0) + 1,
+		canvases: []
+	}, cache);
+	writeFileSync(join(backup, "primer.json"), readFileSync(dataFile()));
+	for (const dir of ["files", "trash"]) if (existsSync(join(primerHome(), dir))) move(join(primerHome(), dir), join(backup, dir));
+	writeJson(cacheFile(), cache);
+	writeJson(dataFile(), index);
+	return index;
 }
-/** The first canvas's old default names, never changed by the person: now "Canvas #1". */
-const isOldDefault = (b) => b.id === "board-1" && (b.name === "My board" || b.name === "Board #1");
-/** Old data (handoff logs, AGENTS.md as a field) or a box missing its AGENTS.md file. */
-function needsUpgrade(state) {
-	return state.boards.some(isOldDefault) || allBoxes(state).some(({ board, box }) => "log" in box.data || "agentsMd" in box.data || !childrenOf(board, box.id).some((n) => n.type === "file" && n.data.name === "AGENTS.md"));
+/** Current state: every canvas, with its boards read from their folders. */
+function readState() {
+	const raw = readJson(dataFile());
+	const index = isIndex(raw) ? raw : withLock(loadIndex);
+	const { state, dirty } = assemble(index, readCache());
+	if (!dirty) return state;
+	mutate(() => void 0);
+	return assemble(readJson(dataFile()), readCache()).state;
 }
-function write(state) {
-	const tmp = `${dataFile()}.${process.pid}.tmp`;
-	writeFileSync(tmp, JSON.stringify(state, null, 1));
-	renameSync(tmp, dataFile());
-}
+/** The boards as last saved or seen, in the process that watches folders (the Primer server). */
+let lastSeen = "";
+let watching = false;
 /** Change the state atomically. `fn` mutates the state it's given and may return a result. */
 function mutate(fn) {
 	return withLock(() => {
-		let state;
-		try {
-			state = JSON.parse(readFileSync(dataFile(), "utf8"));
-		} catch {
-			state = seedState();
-		}
-		migrateLogs(state);
-		prepare(state);
-		for (const b of state.boards) if (isOldDefault(b)) b.name = "Canvas #1";
+		const index = loadIndex();
+		const cache = readCache();
+		const { state } = assemble(index, cache);
+		const before = {
+			boards: structuredClone(state.boards),
+			locs: new Map(locsOf(state))
+		};
 		const result = fn(state);
-		prepare(state);
-		state.version += 1;
-		write(state);
+		const next = persist(before, state, index, cache);
+		next.version = index.version + 1;
+		state.version = next.version;
+		writeJson(cacheFile(), cache);
+		writeJson(dataFile(), next);
+		if (watching) lastSeen = JSON.stringify(assemble(next, cache).state.boards);
 		return {
 			result,
-			version: state.version
+			version: next.version
 		};
 	});
 }
@@ -451,12 +1263,12 @@ function main() {
 		`This session is for the Primer board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`,
 		`Keep this board current as you work, so the next agent (any tool) can continue: add a post-it (primer add_note, board "${ref.box.id}") for each decision or next step, update ones that changed, and remove ones that are done. Do it before you finish.`,
 		"",
-		boxMarkdown(ref)
+		boxMarkdown(state, ref)
 	].join("\n");
 	else {
 		const n = allBoxes(state).length;
 		if (!n) return;
-		context = `Primer is connected (${n} ${n === 1 ? "board" : "boards"}), but no board is linked to ${cwd}. If the person's work here belongs to a project, suggest /primer:link to link it so its context loads automatically.`;
+		context = `Primer is connected (${n} ${n === 1 ? "board" : "boards"}), but no board has ${cwd} as its folder. If the person's work here belongs to a project, suggest /primer:link to link it so its context loads automatically.`;
 	}
 	process.stdout.write(JSON.stringify({ hookSpecificOutput: {
 		hookEventName: "SessionStart",

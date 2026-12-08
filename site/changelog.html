@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Primer changelog</title>
+<meta name="claude:search" content="The changelog for Primer, a Mac app for project context shared by Claude Code and Codex. It lists each release with its date and what changed, grouped by area. Similar to a release notes page.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=Shantell+Sans:wght@500&display=swap">
+<link rel="stylesheet" href="site.css">
+<style>
+.rel{display:grid;grid-template-columns:7rem minmax(0,1fr);gap:.25rem 1.5rem;padding:1.5rem 0;border-top:1px solid var(--rule)}
+.rel .when b{color:var(--ink)}
+.rel:first-child{border-top:0;padding-top:.5rem}
+.rel .when{color:var(--ink-3)}
+.rel .when b{display:block;color:var(--ink);font-weight:500}
+.rel h3{margin:1rem 0 .25rem;color:var(--ink-2);font-weight:550;font-size:13px}
+.rel h3:first-child{margin-top:0}
+.rel ul{padding-top:.25rem}
+.rel p+h3,.rel ul+h3{margin-top:1rem}
+.status{color:var(--ink-3)}
+@media (max-width:520px){.rel{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <a class="mark" href="index.html" aria-label="Primer, home">Primer</a>
+    <nav class="sections" aria-label="Site">
+      <a href="index.html">Overview</a>
+      <a href="index.html#install">Install</a>
+      <a href="changelog.html" aria-current="page">Changelog</a>
+    </nav>
+    <p class="ver">v0.1.0 · macOS</p>
+    <nav class="top-links" aria-label="Site"><a href="index.html">Overview</a></nav>
+  </aside>
+  <main class="col">
+    <h1 style="font-weight:550;color:var(--ink)">Changelog</h1>
+    <p style="color:var(--ink-2)">What's new in each release</p>
+    <section class="rule"><h2>Releases</h2></section>
+    <div id="log"><p class="status">Loading the changelog…</p></div>
+  </main>
+</div>
+<script>
+{
+  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+  const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+  // changelog.md: "## version · date" starts a release; "###" a group; "- " items; other lines are text.
+  const render = (md) => {
+    const out = []
+    let rel = null, list = null
+    const close = () => { if (list) { rel.push('<ul>' + list.join('') + '</ul>'); list = null } }
+    const end = () => { if (rel) { close(); out.push(rel.join('') + '</div></section>') } }
+    for (const raw of md.split('\n')) {
+      const line = raw.trimEnd()
+      let m
+      if ((m = /^## (.+)$/.exec(line))) {
+        end()
+        const [ver, date] = m[1].split(' · ')
+        rel = [`<section class="rel" id="v${esc(ver.replace(/[^\w.-]/g, ''))}"><div class="when"><b>${inline(ver)}</b>${date ? inline(date) : ''}</div><div>`]
+      } else if (!rel) continue
+      else if ((m = /^### (.+)$/.exec(line))) { close(); rel.push(`<h3>${inline(m[1])}</h3>`) }
+      else if ((m = /^- (.+)$/.exec(line))) (list ??= []).push(`<li>${inline(m[1])}</li>`)
+      else if (line.trim()) { close(); rel.push(`<p>${inline(line)}</p>`) }
+    }
+    end()
+    return out.join('')
+  }
+  const box = document.getElementById('log')
+  fetch('changelog.md')
+    .then((r) => { if (!r.ok) throw new Error(r.status); return r.text() })
+    .then((md) => { box.innerHTML = render(md) || '<p class="status">No releases yet.</p>' })
+    .catch(() => { box.innerHTML = '<p class="status">Couldn’t load the changelog. <a href="changelog.md">Open it as text</a>.</p>' })
+}
+</script>
+</body>
+</html>

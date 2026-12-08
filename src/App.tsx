@@ -1,3 +1,4 @@
+import { NoteIcon, ProjectIcon, XIcon } from '@primer/octicons-react'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -5,10 +6,12 @@ import {
   type NodeTypes,
   type OnNodeDrag,
 } from '@xyflow/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AgentDock } from './components/AgentDock'
 import { BoardBar } from './components/BoardBar'
 import { ConnectPanel } from './components/ConnectPanel'
+import { Coach } from './components/Coach'
+import { Welcome } from './components/Welcome'
 import { FileViewer } from './components/FileViewer'
 import { ZoomControl } from './components/ZoomControl'
 import { PencilLayer } from './components/PencilLayer'
@@ -19,33 +22,38 @@ import { IdeaNode } from './nodes/IdeaNode'
 import { PrimerNode } from './nodes/PrimerNode'
 import { SourceNode } from './nodes/SourceNode'
 import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, fitBoxes, useStore } from './store'
-import { addFile, startSync } from './sync'
+import { addFile, dropFolder, startSync } from './sync'
 import type { AppNode, PrimerNode as PrimerNodeType } from './types'
 
 const nodeTypes: NodeTypes = { idea: IdeaNode, source: SourceNode, primer: PrimerNode, file: FileNode, drawing: DrawingNode }
 const TEXT_FILE = /\.(md|markdown|txt|text|json|csv|tsv|ya?ml|toml|xml|html?|css|js|jsx|ts|tsx|py|rb|go|rs|swift|kt|java|c|h|cpp|sh|sql|log)$/i
 const MAX_TEXT = 2_000_000
-const MAX_IMAGE_SIDE = 320
+const MAX_FILE = 20_000_000
 
-/** An image file as base64, with a size for the canvas (longest side at most 320). */
-function readImage(file: File): Promise<{ base64: string; w: number; h: number }> {
+/** The names in a dropped folder (to find it on disk: browsers don't give its path). */
+async function entryNames(dir: FileSystemDirectoryEntry): Promise<string[]> {
+  const reader = dir.createReader()
+  const names: string[] = []
+  for (;;) {
+    const batch = await new Promise<FileSystemEntry[]>((done, fail) => reader.readEntries(done, fail))
+    if (!batch.length || names.length > 2000) return names.slice(0, 2000)
+    names.push(...batch.map((e) => e.name))
+  }
+}
+/** Any file as base64. */
+function readBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onerror = () => reject(new Error(`Couldn't read ${file.name}`))
     reader.onload = () => {
       const url = String(reader.result)
-      const img = new Image()
-      img.onload = () => {
-        const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(img.naturalWidth, img.naturalHeight))
-        resolve({ base64: url.slice(url.indexOf(',') + 1), w: Math.max(60, Math.round(img.naturalWidth * scale)), h: Math.max(40, Math.round(img.naturalHeight * scale)) })
-      }
-      img.onerror = () => resolve({ base64: url.slice(url.indexOf(',') + 1), w: 240, h: 180 })
-      img.src = url
+      resolve(url.slice(url.indexOf(',') + 1))
     }
     reader.readAsDataURL(file)
   })
 }
 const TOAST_MS = 5000
+const NO_BOARD = 'Cards live on a board: add one first (B)'
 const IDEA_W = DEFAULT_SIZE.idea.w
 const IDEA_H = DEFAULT_SIZE.idea.h
 
@@ -63,10 +71,12 @@ export default function App() {
         <BoardBar />
         <Toolbar />
       </div>
+      <Coach />
       <AgentDock />
       <ZoomControl />
       <FileViewer />
       <ConnectPanel />
+      <Welcome />
       <Toast />
     </ReactFlowProvider>
   )
@@ -147,14 +157,6 @@ function Board() {
     [screenToFlowPosition, boxAt, boxRect],
   )
 
-  /** A pasted or dropped URL becomes a link card where the pointer is. */
-  const addLinkAt = useCallback(
-    (url: string, screen: { x: number; y: number }) => {
-      const { position, parentId } = placeAt(screen, 'source')
-      useStore.getState().addSource(position, parentId, { kind: 'link', url })
-    },
-    [placeAt],
-  )
 
   /** Which box new files go into: the one at the point, else the selected one, else the only one. */
   const targetBox = useCallback(
@@ -172,26 +174,51 @@ function Board() {
   )
 
   /** Images and text files (dropped, pasted or picked) become cards in a box. */
+  const addFoldersAt = useCallback(
+    async (dirs: FileSystemDirectoryEntry[], screen: { x: number; y: number }) => {
+      const store = useStore.getState()
+      for (const [i, dir] of dirs.entries()) {
+        const at = screenToFlowPosition({ x: screen.x + i * 40, y: screen.y + i * 40 })
+        store.showToast(`Finding “${dir.name}”…`)
+        try {
+          const r = await dropFolder(dir.name, await entryNames(dir), at)
+          if (!r) {
+            store.showToast(`Couldn't find “${dir.name}” on this Mac`, { tone: 'error' })
+            continue
+          }
+          const st = useStore.getState()
+          st.setNodes(st.nodes.map((n) => (n.selected === (n.id === r.box) ? n : { ...n, selected: n.id === r.box })))
+          st.bringToFront(r.box)
+          useStore.getState().showToast(r.existed ? `“${dir.name}” is already a board` : `“${dir.name}” is a board now`)
+        } catch (err) {
+          useStore.getState().showToast(err instanceof Error ? err.message : "Couldn't add that folder", { tone: 'error' })
+        }
+      }
+    },
+    [screenToFlowPosition],
+  )
   const addFilesAt = useCallback(
     async (files: File[], screen: { x: number; y: number }) => {
       const store = useStore.getState()
       const box = targetBox(screen)
-      if (!box) return store.showToast('Drop files onto a board', { tone: 'error' })
+      if (!box) return store.showToast(NO_BOARD, { tone: 'error' })
       for (const [i, f] of files.entries()) {
         const spot = placeAt({ x: screen.x + i * 28, y: screen.y + i * 28 }, 'file')
         const position = spot.parentId === box ? spot.position : undefined
         try {
           if (f.type.startsWith('image/')) {
-            const { base64, w, h } = await readImage(f)
+            // The server sizes the card from the image itself (an SVG's own width or viewBox too).
+            const base64 = await readBase64(f)
             const pasted = !f.name || /^image\.\w+$/.test(f.name)
-            const ext = f.type.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png'
+            const ext = (f.type.split('/')[1] ?? 'png').replace('jpeg', 'jpg').replace(/\+xml$/, '')
             const name = pasted ? `Pasted image ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.')}.${ext}` : f.name
-            store.bringToFront(await addFile({ box, name, kind: 'image', base64, position, size: { w, h } }))
+            store.bringToFront(await addFile({ box, name, kind: 'image', base64, position }))
           } else if (f.type.startsWith('text/') || TEXT_FILE.test(f.name)) {
             if (f.size > MAX_TEXT) throw new Error(`${f.name} is too long (2 MB at most)`)
             store.bringToFront(await addFile({ box, name: f.name, kind: 'text', text: await f.text(), position }))
           } else {
-            store.showToast(`${f.name}: images and text files only, for now`, { tone: 'error' })
+            if (f.size > MAX_FILE) throw new Error(`${f.name} is too big (20 MB at most)`)
+            store.bringToFront(await addFile({ box, name: f.name, kind: 'other', base64: await readBase64(f), position }))
           }
         } catch (e) {
           store.showToast(e instanceof Error ? e.message : `Couldn't add ${f.name}`, { tone: 'error' })
@@ -220,12 +247,28 @@ function Board() {
     [placeAt, targetBox],
   )
 
+  /** A new post-it or source card: on a board (every card belongs to one). */
+  const addCardAt = useCallback(
+    (screen: { x: number; y: number }, kind: 'idea' | 'source', data?: { kind: 'link'; url: string }, atPointer = false) => {
+      const store = useStore.getState()
+      // At the pointer (keys, paste, drop): the board there wins; else the selected board.
+      const here = atPointer ? placeAt(screen, kind) : null
+      const { position, parentId } = here?.parentId ? here : placeNew(screen, kind)
+      if (!parentId) return store.showToast(NO_BOARD, { tone: 'error' })
+      if (kind === 'idea') store.addIdea(position, parentId)
+      else store.addSource(position, parentId, data)
+    },
+    [placeNew, placeAt],
+  )
+  /** A pasted or dropped URL becomes a link card where the pointer is. */
+  const addLinkAt = useCallback((url: string, screen: { x: number; y: number }) => addCardAt(screen, 'source', { kind: 'link', url }, true), [addCardAt])
+
   /** A new, empty text file, opened for writing. */
   const newTextAt = useCallback(
     async (screen: { x: number; y: number }) => {
       const store = useStore.getState()
       const box = targetBox(screen)
-      if (!box) return store.showToast('Select a board first', { tone: 'error' })
+      if (!box) return store.showToast(NO_BOARD, { tone: 'error' })
       const spot = placeAt(screen, 'file')
       const id = await addFile({ box, name: 'Untitled.md', kind: 'text', text: '', position: spot.parentId === box ? spot.position : undefined })
       store.bringToFront(id)
@@ -248,12 +291,16 @@ function Board() {
       const h = Math.max(...ys) + PAD - y0
       const box = boxAt(x0 + w / 2, y0 + h / 2)
       const r = box ? boxRect(box.id) : null
-      const position = r ? { x: x0 - r.x, y: y0 - r.y } : { x: x0, y: y0 }
-      useStore.getState().addDrawing(position, box?.id, strokes.map((s) => pathOf(s, x0, y0)), { w: Math.ceil(w), h: Math.ceil(h) })
+      if (!box || !r) return useStore.getState().showToast('Sketches live on a board: draw inside one', { tone: 'error' })
+      useStore.getState().addDrawing({ x: x0 - r.x, y: y0 - r.y }, box.id, strokes.map((s) => pathOf(s, x0, y0)), { w: Math.ceil(w), h: Math.ceil(h) })
     },
     [boxAt, boxRect],
   )
 
+  const dragStart = useRef(new Map<string, { x: number; y: number }>())
+  const onNodeDragStart: OnNodeDrag<AppNode> = useCallback((_, __, dragged) => {
+    dragStart.current = new Map(dragged.map((d) => [d.id, { ...d.position }]))
+  }, [])
   const onNodeDrag: OnNodeDrag<AppNode> = useCallback(
     (_, node) => {
       if (node.type !== 'primer') useStore.getState().setDropTarget(boxUnder(node)?.id ?? null)
@@ -273,6 +320,17 @@ function Board() {
         const target = boxUnder(d)
         const current = nodes.find((n) => n.id === d.id)
         if (!current || target?.id === current.parentId) continue
+        // Every card belongs to a board, and a board's AGENTS.md stays in it: dropped outside
+        // (or AGENTS.md elsewhere), the card goes back where it was.
+        if (!target || (current.type === 'file' && current.data.guide)) {
+          const start = dragStart.current.get(d.id)
+          if (start) {
+            nodes = nodes.map((n) => (n.id === d.id ? { ...n, position: start } : n))
+            changed = true
+          }
+          if (!target) store.showToast(NO_BOARD.replace(': add one first (B)', ''), { tone: 'error' })
+          continue
+        }
         const abs = liveRect(d)
         const parent = target ? boxRect(target.id) : null
         const moved: AppNode = {
@@ -308,9 +366,7 @@ function Board() {
       }
       if (e.key === 'n' || e.key === 's') {
         e.preventDefault()
-        const { position, parentId } = placeAt(pointer.current, e.key === 'n' ? 'idea' : 'source')
-        if (e.key === 'n') store.addIdea(position, parentId)
-        else store.addSource(position, parentId)
+        addCardAt(pointer.current, e.key === 'n' ? 'idea' : 'source', undefined, true)
       } else if (e.key === 'b') {
         e.preventDefault()
         store.addPrimer(screenToFlowPosition(pointer.current))
@@ -333,10 +389,7 @@ function Board() {
     const center = () => ({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
     const onNewText = () => void newTextAt(center())
     const onNewCard = (e: Event) => {
-      const kind = (e as CustomEvent<'idea' | 'source'>).detail
-      const spot = placeNew(center(), kind)
-      if (kind === 'idea') useStore.getState().addIdea(spot.position, spot.parentId)
-      else useStore.getState().addSource(spot.position, spot.parentId)
+      addCardAt(center(), (e as CustomEvent<'idea' | 'source'>).detail)
     }
     const onFiles = (e: Event) => void addFilesAt((e as CustomEvent<File[]>).detail, center())
     window.addEventListener('keydown', onKey)
@@ -351,7 +404,7 @@ function Board() {
       window.removeEventListener('primer:new-card', onNewCard)
       window.removeEventListener('primer:files', onFiles)
     }
-  }, [screenToFlowPosition, placeAt, addLinkAt, addFilesAt, newTextAt, placeNew])
+  }, [screenToFlowPosition, addLinkAt, addFilesAt, newTextAt, addCardAt])
 
   const pencil = useStore((s) => s.tool === 'pencil')
 
@@ -369,6 +422,12 @@ function Board() {
         if (e.dataTransfer.types.includes('text/uri-list') || e.dataTransfer.types.includes('Files')) e.preventDefault()
       }}
       onDrop={(e) => {
+        // A folder from Finder becomes a board (read now: the drop's items vanish after this event).
+        const dirs = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter((en): en is FileSystemDirectoryEntry => !!en?.isDirectory)
+        if (dirs.length) {
+          e.preventDefault()
+          return void addFoldersAt(dirs, { x: e.clientX, y: e.clientY })
+        }
         if (e.dataTransfer.files.length) {
           e.preventDefault()
           return void addFilesAt([...e.dataTransfer.files], { x: e.clientX, y: e.clientY })
@@ -390,6 +449,7 @@ function Board() {
         nodes={nodes}
         onNodesChange={onNodesChange}
         nodeTypes={nodeTypes}
+        onNodeDragStart={onNodeDragStart}
         onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
         nodesConnectable={false}
@@ -409,48 +469,56 @@ function Board() {
   )
 }
 
+/** An icon-only toolbar button with a dark tooltip (name and shortcut), like tldraw's. */
+function ToolButton({ label, keys, on, onClick, children }: { label: string; keys?: string; on?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button className={on ? 'is-on' : undefined} aria-pressed={on} aria-label={label} onClick={onClick}>
+      {children}
+      <span className="tip" role="tooltip">
+        {label}
+        {keys && <kbd>{keys}</kbd>}
+      </span>
+    </button>
+  )
+}
+
 function Toolbar() {
   const { screenToFlowPosition } = useReactFlow()
   const tool = useStore((s) => s.tool)
   const picker = useRef<HTMLInputElement>(null)
   const center = () => screenToFlowPosition({ x: window.innerWidth / 2 - 100, y: window.innerHeight / 2 - 40 })
+  const pencil = tool === 'pencil'
   return (
     <div className="toolbar" role="toolbar">
-      <button onClick={() => useStore.getState().addPrimer(center())} title="New board (B, or double-click the canvas)">
-        <span className="glyph primer-glyph" /> Board
-      </button>
-      <button onClick={() => window.dispatchEvent(new CustomEvent('primer:new-card', { detail: 'idea' }))} title="New post-it (N, or double-click inside a board)">
-        <span className="glyph idea-glyph" /> Idea
-      </button>
-      <button onClick={() => window.dispatchEvent(new Event('primer:new-text'))} title="New text file (T)">
-        <DocIcon /> Text
-      </button>
-      <button onClick={() => picker.current?.click()} title="Add images or text files (or drop or paste them on a board)">
-        <ImageIcon /> Image
-      </button>
+      <ToolButton label="Board" keys="B" onClick={() => useStore.getState().addPrimer(center())}>
+        <ProjectIcon size={16} />
+      </ToolButton>
+      <ToolButton label="Post-it" keys="N" onClick={() => window.dispatchEvent(new CustomEvent('primer:new-card', { detail: 'idea' }))}>
+        <NoteIcon size={16} />
+      </ToolButton>
+      <ToolButton label="Text file" keys="T" onClick={() => window.dispatchEvent(new Event('primer:new-text'))}>
+        <DocIcon />
+      </ToolButton>
+      <ToolButton label="Add files" onClick={() => picker.current?.click()}>
+        <ImageIcon />
+      </ToolButton>
       <input
         ref={picker}
         type="file"
         multiple
         hidden
-        accept="image/*,.md,.markdown,.txt,.json,.csv,.yaml,.yml,.toml"
         onChange={(e) => {
           const files = [...(e.target.files ?? [])]
           e.target.value = ''
           if (files.length) window.dispatchEvent(new CustomEvent('primer:files', { detail: files }))
         }}
       />
-      <button
-        className={tool === 'pencil' ? 'is-on' : undefined}
-        aria-pressed={tool === 'pencil'}
-        onClick={() => useStore.getState().setTool(tool === 'pencil' ? 'select' : 'pencil')}
-        title="Pencil: draw on the canvas (P)"
-      >
-        <PencilIcon /> {tool === 'pencil' ? 'Done' : 'Pencil'}
-      </button>
-      <button onClick={() => window.dispatchEvent(new CustomEvent('primer:new-card', { detail: 'source' }))} title="Add an MCP server (S). Agents opened on the board start with it connected. Paste a URL for a link.">
-        <PlugIcon /> MCP
-      </button>
+      <ToolButton label={pencil ? 'Done drawing' : 'Pencil'} keys={pencil ? 'Esc' : 'P'} on={pencil} onClick={() => useStore.getState().setTool(pencil ? 'select' : 'pencil')}>
+        <PencilIcon />
+      </ToolButton>
+      <ToolButton label="MCP server" keys="S" onClick={() => window.dispatchEvent(new CustomEvent('primer:new-card', { detail: 'source' }))}>
+        <PlugIcon />
+      </ToolButton>
     </div>
   )
 }
@@ -477,7 +545,7 @@ function Toast() {
       )}
       {toast.tone === 'error' && (
         <button className="link" onClick={dismiss} aria-label="Dismiss">
-          ×
+          <XIcon size={16} />
         </button>
       )}
     </div>

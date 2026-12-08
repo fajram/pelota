@@ -3,6 +3,17 @@ import { create } from 'zustand'
 import type { AppNode, DrawingNode, IdeaNode, PrimerData, PrimerNode, SourceData, SourceNode } from './types'
 import { newId } from './util'
 
+/** First-run hints: drag one agent onto the new board, then the other. */
+export type Coach = { step: 'first' | 'second'; first?: string }
+const COACH_KEY = 'primer-coach'
+const savedCoach = (): Coach | null => {
+  try {
+    return JSON.parse(localStorage.getItem(COACH_KEY) ?? 'null') as Coach | null
+  } catch {
+    return null
+  }
+}
+
 export type Toast = { id: string; message: string; undo?: AppNode[]; tone?: 'error' }
 export type BoardMeta = { id: string; name: string }
 
@@ -31,6 +42,8 @@ type Store = {
   connectOpen: boolean
   /** A board just created here: opens with its name ready to type. */
   freshBoardId: string | null
+  coach: Coach | null
+  setCoach: (coach: Coach | null) => void
   toast: Toast | null
 
   onNodesChange: (changes: NodeChangeset<AppNode>) => void
@@ -120,6 +133,11 @@ export const useStore = create<Store>()((set, get) => ({
   tool: 'select',
   connectOpen: false,
   freshBoardId: null,
+  coach: savedCoach(),
+  setCoach: (coach) => {
+    localStorage.setItem(COACH_KEY, JSON.stringify(coach))
+    set({ coach })
+  },
   toast: null,
 
   onNodesChange: (changes) => {
@@ -184,7 +202,7 @@ export const useStore = create<Store>()((set, get) => ({
       position,
       width: 480,
       height: 300,
-      data: { title: '', folders: [] }, // the server adds its AGENTS.md
+      data: { title: '', folder: '' }, // the server gives it a folder (~/Primer/<title>) and its AGENTS.md
     }
     // Boxes go first so they render beneath loose cards.
     set({ nodes: [node, ...clean(get().nodes)], editingId: id })

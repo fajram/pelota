@@ -1,12 +1,17 @@
 // Keeps the canvas in sync with Primer's data file (via the local API), both ways:
 // - the person's edits are saved shortly after they happen (only the cards that changed);
-// - agents' changes (made through the MCP server) appear on the canvas within a couple of seconds.
-import { AGENTS_MD, nextBoardName, storedFields, type PrimerState, type StoredNode } from './model'
+// - changes from agents, Finder and editors are pushed by the server (/api/events) and appear at
+//   once; polling is only the fallback while that stream is down.
+import { nextBoardName, storedFields, type PrimerState, type StoredNode } from './model'
 import { useStore } from './store'
 import type { AppNode } from './types'
 
 const SAVE_DELAY_MS = 300
+const MAX_SAVE_WAIT_MS = 1000
+let pendingSince = 0
 const POLL_MS = 1500
+/** The newest version the server announced; applied as soon as nothing is pending. */
+let announced = 0
 const LAST_BOARD_KEY = 'primer-last-board'
 
 /** What the server has for each card of the open board (stored fields as JSON). */
@@ -39,8 +44,8 @@ function applyBoard(state: PrimerState & { file?: string; root?: string }, board
     const mine = local.get(n.id)
     if (mine && n.id === editing?.id) return mine // don't yank a card out from under the cursor
     if (mine && json(mine as StoredNode) === json(n)) return mine
-    // A box's AGENTS.md can't be deleted (an empty one is fine).
-    const fixed = n.type === 'file' && n.data.name === AGENTS_MD ? { deletable: false } : {}
+    // A box's AGENTS.md can't be deleted (an empty one is fine), nor moved to another box.
+    const fixed = n.type === 'file' && n.data.guide ? { deletable: false } : {}
     return { ...n, ...fixed, measured: mine?.measured, selected: mine?.selected, zIndex: mine?.zIndex } as AppNode
   })
   if (editing && !nodes.some((n) => n.id === editing.id)) nodes.push(editing)
@@ -81,7 +86,10 @@ function flush(): Promise<void> {
   const upserts = nodes.map((n) => storedFields(n as StoredNode)).filter((n) => synced.get(n.id) !== JSON.stringify(n))
   const ids = new Set(nodes.map((n) => n.id))
   const removes = [...synced.keys()].filter((id) => !ids.has(id))
-  if (!upserts.length && !removes.length) return Promise.resolve()
+  if (!upserts.length && !removes.length) {
+    if (announced > version) void refresh() // a change arrived while this save was waiting
+    return Promise.resolve()
+  }
 
   inflight = api<{ version: number }>('/patch', { boardId, upserts, removes })
     .then(async (res) => {
@@ -89,7 +97,9 @@ function flush(): Promise<void> {
       for (const id of removes) synced.delete(id)
       const missed = res.version > version + 1 // someone else (an agent) wrote in between
       version = res.version
-      if (missed) await refresh()
+      // A board's own save can change it on the server too (a new board's folder, a workspace
+      // renamed with its title): show that.
+      if (missed || upserts.some((n) => n.type === 'primer')) await refresh()
     })
     .catch((e: unknown) => {
       useStore.setState({ offline: true })
@@ -97,6 +107,7 @@ function flush(): Promise<void> {
     })
     .finally(() => {
       inflight = null
+      if (announced > version && !saveTimer) void refresh()
     })
   return inflight
 }
@@ -112,6 +123,25 @@ async function poll() {
   }
 }
 
+/** Whether the server's event stream is connected (then polling stays quiet). */
+let live = false
+function listen() {
+  if (typeof EventSource === 'undefined') return
+  const events = new EventSource('/api/events')
+  events.onopen = () => {
+    live = true
+    if (useStore.getState().offline) useStore.setState({ offline: false })
+  }
+  events.onmessage = (e) => {
+    const v = (JSON.parse(e.data as string) as { version: number }).version
+    announced = Math.max(announced, v)
+    if (v > version && !saveTimer && !inflight) void refresh()
+  }
+  events.onerror = () => {
+    live = false // EventSource reconnects by itself; polling covers the gap
+  }
+}
+
 export async function startSync() {
   const state = await api<PrimerState & { file: string; root: string }>('/state')
   const last = localStorage.getItem(LAST_BOARD_KEY)
@@ -119,10 +149,16 @@ export async function startSync() {
   applyBoard(state, wantedBoard)
   useStore.subscribe((s, prev) => {
     if (s.nodes === prev.nodes || applyingRemote || !s.loaded) return
-    if (saveTimer) clearTimeout(saveTimer)
+    // Wait for a pause, but never more than a second: a canvas that keeps changing still saves.
+    if (saveTimer && Date.now() - pendingSince > MAX_SAVE_WAIT_MS) return
+    if (!saveTimer) pendingSince = Date.now()
+    else clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void flush(), SAVE_DELAY_MS)
   })
-  setInterval(() => void poll(), POLL_MS)
+  listen()
+  setInterval(() => {
+    if (!live) void poll()
+  }, POLL_MS)
   window.addEventListener('beforeunload', () => void flush())
 }
 
@@ -163,15 +199,10 @@ export async function deleteBoard() {
 
 // ---------- Box operations that only the server changes (agents write these too) ----------
 
-export async function unlinkFolder(box: string, folder: string) {
-  await api('/box', { op: 'unlink-folder', box, folder })
-  await refresh()
-}
-
 /** Open a local agent (Claude Code, Codex, Cursor) on a box; links a folder first if needed. */
 export async function launchOnBox(agent: string, box: string) {
   await flush()
-  const r = await api<{ folder: string; linked: boolean }>('/launch', { agent, box })
+  const r = await api<{ folder: string; linked: boolean; connected?: boolean }>('/launch', { agent, box })
   if (r.linked) await refresh()
   return r
 }
@@ -179,12 +210,30 @@ export async function launchOnBox(agent: string, box: string) {
 /** Pick a different folder for a box (native picker). False if the person cancelled. */
 export async function chooseFolder(box: string) {
   await flush()
-  const r = await api<{ folder: string | null }>('/box', { op: 'choose-folder', box })
+  const r = await api<{ folder: string | null; how: 'shown' | 'moved' | null }>('/box', { op: 'choose-folder', box })
   if (r.folder) await refresh()
-  return !!r.folder
+  return r.folder ? { folder: r.folder, how: r.how! } : null
 }
 
-export const revealFolder = (box: string, folder: string) => api('/box', { op: 'reveal-folder', box, folder })
+/** A folder dropped on the canvas: becomes a board there. Null if it couldn't be found and the person cancelled. */
+export async function dropFolder(name: string, entries: string[], at: { x: number; y: number }) {
+  await flush()
+  const { dropped } = await api<{ dropped: { box: string; folder: string; existed: boolean } | null }>('/drop-folder', { name, entries, canvas: useStore.getState().boardId, ...at })
+  if (dropped) await refresh()
+  return dropped
+}
+
+/** The first board, from a project folder (native picker) or blank. Null if the person cancelled. */
+export async function startProject(pick: boolean) {
+  await flush()
+  const { started } = await api<{ started: { box: string; title: string; imported: string | null } | null }>('/start', { pick, canvas: useStore.getState().boardId })
+  if (started) await refresh()
+  return started
+}
+
+export const revealFolder = (box: string) => api('/box', { op: 'reveal-folder', box })
+/** Open a file card in its own app. */
+export const openFile = (id: string) => api('/open', { id })
 
 // ---------- Files ----------
 
@@ -197,7 +246,7 @@ export async function reload() {
 export type NewFile = {
   box: string
   name: string
-  kind: 'text' | 'image'
+  kind: 'text' | 'image' | 'other'
   text?: string
   base64?: string
   position?: { x: number; y: number }

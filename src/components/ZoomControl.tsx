@@ -1,3 +1,4 @@
+import { DashIcon, PlusIcon } from '@primer/octicons-react'
 import { useReactFlow, useViewport } from '@xyflow/react'
 import { useEffect } from 'react'
 
@@ -38,13 +39,13 @@ export function ZoomControl() {
   return (
     <div className="zoom" role="group" aria-label="Zoom">
       <button onClick={() => void zoomOut(EASE)} aria-label="Zoom out" title="Zoom out (⌘−)">
-        −
+        <DashIcon size={16} />
       </button>
       <button className="zoom-pct" onClick={() => void zoomTo(1, EASE)} title="Zoom to 100% (Shift+0)">
         {Math.round(zoom * 100)}%
       </button>
       <button onClick={() => void zoomIn(EASE)} aria-label="Zoom in" title="Zoom in (⌘+)">
-        +
+        <PlusIcon size={16} />
       </button>
     </div>
   )

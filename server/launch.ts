@@ -1,22 +1,25 @@
 // Drag Claude Code or Codex onto a box → it opens in Terminal in the box's folder, with the box
-// loaded. A box with no folder gets its own workspace (~/Primer/<title>), linked to it.
+// loaded. Every box has a folder: a project the person picked, or its own ~/Primer/<title>.
 //
 // Tests: PRIMER_LAUNCH_LOG=<file> records what would run instead of running it, and
 // PRIMER_PICK_FOLDER=<path> answers the folder picker.
 import { execFile } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { allBoxes, boxSources, type PrimerState, type Source } from '../src/model.ts'
-import { mutate, readState } from './db.ts'
-import { findBox, linkFolder, PrimerError, unlinkFolder } from './ops.ts'
+import { allBoxes, boxSources, type Source } from '../src/model.ts'
+import { codexConnected, connectAgent, refreshClaudePlugin } from './connect.ts'
+import { mutate, readState, setFolder } from './db.ts'
+import { existingTitle, workspaceRoot } from './folders.ts'
+import { createBox, findBox, PrimerError } from './ops.ts'
 
 export type DockAgent = { id: AgentId; name: string; installed: boolean }
 type AgentId = 'claude-code' | 'codex'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 const RUN = join(ROOT, 'plugin/server/run.sh')
+const MCP = join(ROOT, 'plugin/server/primer-mcp.mjs')
 const IMPORTER = join(ROOT, 'plugin/server/primer-codex-import.mjs')
 
 const run = (cmd: string, args: string[]) =>
@@ -72,9 +75,14 @@ export function mcpArgs(agent: AgentId, servers: Mcp[]): { args: string; warn: s
   return { args, warn }
 }
 
-export async function pickFolder(title: string): Promise<string | null> {
-  if (process.env.PRIMER_LAUNCH_LOG) return process.env.PRIMER_PICK_FOLDER ?? null
-  const prompt = `Choose the folder for “${title || 'Untitled'}”`.replace(/"/g, '\\"')
+export async function pickFolder(title: string, ask?: string): Promise<string | null> {
+  if (process.env.PRIMER_LAUNCH_LOG) {
+    // Tests: PRIMER_PICK_FILE (if it exists) names the folder to answer with, else PRIMER_PICK_FOLDER.
+    const file = process.env.PRIMER_PICK_FILE
+    if (file && existsSync(file)) return readFileSync(file, 'utf8').trim() || null
+    return process.env.PRIMER_PICK_FOLDER ?? null
+  }
+  const prompt = (ask ?? `Choose the folder for “${title || 'Untitled'}”`).replace(/"/g, '\\"')
   const r = await run('osascript', ['-e', `POSIX path of (choose folder with prompt "${prompt}")`])
   return r.ok && r.out ? r.out.replace(/\/$/, '') : null // not ok: the person cancelled
 }
@@ -91,29 +99,20 @@ async function inTerminal(folder: string, command: string) {
 }
 
 /**
- * A box's own workspace, for boxes with no folder: ~/Primer/<title>. Reuses the folder if no
- * other box uses it; otherwise adds a number.
+ * Give a box a folder the person picks: one that already has a board is shown as it is, otherwise
+ * the box's primer/ folder moves there. Null if they cancelled.
  */
-function workspaceFor(state: PrimerState, boxId: string, title: string): string {
-  const base = join(homedir(), 'Primer')
-  const name = title.replace(/[/:\\]/g, '-').replace(/^\.+/, '').trim().slice(0, 80) || 'Untitled'
-  const taken = (dir: string) => allBoxes(state).some((b) => b.box.id !== boxId && b.box.data.folders.includes(dir))
-  let dir = join(base, name)
-  for (let i = 2; taken(dir); i++) dir = join(base, `${name} ${i}`)
-  mkdirSync(dir, { recursive: true })
-  return dir
-}
-
-/** Replace a box's folder with one the person picks. Returns it, or null if they cancelled. */
-export async function chooseFolder(boxId: string): Promise<string | null> {
+export async function chooseFolder(boxId: string): Promise<{ folder: string; how: 'shown' | 'moved' } | null> {
   const ref = findBox(readState(), boxId)
   const picked = await pickFolder(ref.box.data.title)
   if (!picked) return null
-  mutate((s) => {
-    for (const f of findBox(s, boxId).box.data.folders) unlinkFolder(s, boxId, f)
-    linkFolder(s, boxId, picked)
-  })
-  return picked
+  return { folder: picked, how: setFolder(boxId, picked) }
+}
+
+/** Open a file in its own app (a PDF in Preview, …). */
+export async function openFile(path: string) {
+  if (process.env.PRIMER_LAUNCH_LOG) return appendFileSync(process.env.PRIMER_LAUNCH_LOG, `open ${path}\n`)
+  if (!(await run('open', [path])).ok) throw new PrimerError(`Couldn't open ${path}.`)
 }
 
 /** Show a folder in Finder. */
@@ -123,38 +122,153 @@ export async function revealFolder(folder: string) {
 }
 
 /** Open a local agent on a box. A box with no folder gets its own workspace folder first. */
-export async function launch(agent: AgentId, boxId: string): Promise<{ folder: string; linked: boolean }> {
+export async function launch(agent: AgentId, boxId: string): Promise<{ folder: string; linked: boolean; connected?: boolean }> {
   if (process.platform !== 'darwin' && !process.env.PRIMER_LAUNCH_LOG) {
     throw new PrimerError('Opening agents from the canvas works on macOS for now.')
   }
   const ref = findBox(readState(), boxId)
-  let folder = ref.box.data.folders[0]
-  let linked = false
-  if (folder && !existsSync(folder)) {
+  const folder = ref.box.data.folder
+  if (!existsSync(folder)) {
     // A workspace Primer made (~/Primer/…) is simply made again; a repo that moved needs the person.
-    if (folder.startsWith(join(homedir(), 'Primer') + '/')) mkdirSync(folder, { recursive: true })
+    if (folder.startsWith(workspaceRoot() + '/')) mkdirSync(folder, { recursive: true })
     else throw new PrimerError(`${folder} doesn't exist anymore. Click the folder on the board to choose another.`)
   }
-  if (!folder) {
-    const dir = workspaceFor(readState(), boxId, ref.box.data.title)
-    mutate((s) => linkFolder(s, boxId, dir))
-    folder = dir
-    linked = true
-  }
+  const linked = false
   const title = ref.box.data.title || 'Untitled'
   // The box's MCP servers come along (GitHub, …), so the agent can use them right away.
   const servers = boxSources(ref.board, boxId).filter((s): s is Mcp => s.kind === 'mcp')
   const { args, warn } = mcpArgs(agent, servers)
   const pre = warn ? `${warn}\n` : ''
   if (agent === 'claude-code') {
-    // The plugin's session hook loads the box (PRIMER_BOX wins over the folder link).
+    // The plugin's session hook loads the box (PRIMER_BOX wins over the folder link). Its copy in
+    // Claude Code is refreshed first if Primer changed since it was installed.
+    await refreshClaudePlugin()
     await inTerminal(folder, `${pre}PRIMER_BOX=${quote(boxId)} claude${args}`)
-  } else {
-    // Codex has no session hook, so it starts with a prompt that loads the box.
-    const prompt = `Load my Primer board "${title}" (call the primer get_board tool with board "${boxId}") and follow its AGENTS.md. Then tell me in a few lines where things stand and what's next.`
-    // After Codex exits, save the conversation into the box (Codex has no session hooks).
-    const importer = `sh ${quote(RUN)} ${quote(IMPORTER)} ${quote(boxId)} "$started"`
-    await inTerminal(folder, `${pre}started=$(($(date +%s) * 1000))\nPRIMER_BOX=${quote(boxId)} codex${args} ${quote(prompt)}\n${importer}`)
+    return { folder, linked }
   }
-  return { folder, linked }
+  // Codex not connected yet (never, or its config was reset): connect it now, so sessions started
+  // outside Primer load boards too.
+  const connected = !codexConnected()
+  if (connected) await connectAgent('codex')
+  // Codex has no session hook, so it starts with a short message that loads the box; how to do it
+  // goes in developer_instructions, so the person's first line reads as theirs. Primer's MCP server
+  // also comes on the command line, so this session has it even if the config can't be read.
+  const instructions = [
+    `This session was opened from Primer on the board "${title}" (id ${boxId}); you're in its folder.`,
+    `Start by calling the primer get_board tool with board "${boxId}", follow its AGENTS.md, and read what's on it.`,
+    `Then reply in one or two lines: that the board is loaded and what it holds (for example: "Loaded ${title}: 5 post-its, 2 sketches, 3 text files, GitHub."), plus the project's goal only if the board states one.`,
+    `Don't summarise or interpret the post-its and don't suggest next steps. Ask what they'd like to work on, and wait for the person to say what they want; don't change any files or the board until then.`,
+    `Once you're working on a request, keep the board's post-its current.`,
+  ].join(' ')
+  const config = [`mcp_servers.primer.command="sh"`, `mcp_servers.primer.args=${JSON.stringify([RUN, MCP])}`, `developer_instructions=${JSON.stringify(instructions)}`]
+  const primer = config.map((c) => ` -c ${quote(c)}`).join('')
+  const prompt = `Load the Primer board “${title}”.`
+  // After Codex exits, save the conversation into the box (Codex has no session hooks).
+  const importer = `sh ${quote(RUN)} ${quote(IMPORTER)} ${quote(boxId)} "$started"`
+  await inTerminal(folder, `${pre}started=$(($(date +%s) * 1000))\nPRIMER_BOX=${quote(boxId)} codex${primer}${args} ${quote(prompt)}\n${importer}`)
+  return { folder, linked, connected }
+}
+
+/**
+ * The first board: for a project folder the person picks (named after it; its AGENTS.md or
+ * CLAUDE.md is the board's), or a blank one in ~/Primer. Null if they cancelled.
+ */
+export async function startProject(pick: boolean, canvas?: string): Promise<{ box: string; title: string; imported: string | null } | null> {
+  let folder: string | null = null
+  if (pick) {
+    folder = await pickFolder('', 'Choose your project folder (like a repo)')
+    if (!folder) return null
+  }
+  const title = (folder && existingTitle(folder)) || (folder ? basename(folder) : 'My project')
+  const guide = folder ? ['AGENTS.md', 'CLAUDE.md'].find((n) => existsSync(join(folder, n))) : undefined
+  const { result } = mutate((s) => createBox(s, { title, board: canvas, folder: folder ?? undefined }).ref.box.id)
+  return { box: result, title, imported: guide ?? null }
+}
+
+// ---------- A folder dropped on the canvas ----------
+// Browsers give a dropped folder's name and what's in it, never its path. Primer looks for folders
+// with that name (Spotlight, then the usual project places) and keeps the one whose contents match.
+
+const PLACES = ['', 'Desktop', 'Documents', 'Downloads', 'Developer', 'code', 'Code', 'Projects', 'projects', 'src', 'dev', 'repos', 'Sites', 'GitHub', 'Documents/GitHub', 'Documents/Projects', 'Primer']
+
+/** Candidate folders named `name`. PRIMER_FIND_ROOTS (colon-separated) replaces the search in tests. */
+async function foldersNamed(name: string): Promise<string[]> {
+  const found = new Set<string>()
+  const look = (root: string, depth: number) => {
+    const direct = join(root, name)
+    if (isDir(direct)) found.add(direct)
+    if (depth > 0) for (const sub of dirsIn(root)) look(join(root, sub), depth - 1)
+  }
+  if (process.env.PRIMER_FIND_ROOTS) {
+    for (const root of process.env.PRIMER_FIND_ROOTS.split(':')) look(root, 2)
+    return [...found]
+  }
+  const home = homedir()
+  if (process.platform === 'darwin') {
+    const q = `kMDItemFSName == "${name.replace(/["\\*]/g, '\\$&')}"c && kMDItemContentType == "public.folder"`
+    const r = await new Promise<string>((done) => execFile('mdfind', ['-onlyin', home, q], { timeout: 4000 }, (_e, out) => done(out ?? '')))
+    for (const p of r.split('\n')) if (p && !p.includes('/.Trash/') && !p.includes('/Library/')) found.add(p)
+  }
+  for (const place of PLACES) look(join(home, place), place ? 1 : 0)
+  return [...found]
+}
+
+const isDir = (p: string) => {
+  try {
+    return statSync(p).isDirectory()
+  } catch {
+    return false
+  }
+}
+const dirsIn = (dir: string) => {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.') && d.name !== 'node_modules').map((d) => d.name)
+  } catch {
+    return []
+  }
+}
+
+/** The folder on this Mac that the browser dropped: same name, same contents. Null if unsure. */
+export async function findDroppedFolder(name: string, entries: string[]): Promise<string | null> {
+  const want = new Set(entries.filter((e) => e !== '.DS_Store'))
+  let best: { path: string; score: number } | null = null
+  let tie = false
+  for (const path of await foldersNamed(name)) {
+    let have: string[]
+    try {
+      have = readdirSync(path).filter((e) => e !== '.DS_Store')
+    } catch {
+      continue
+    }
+    const both = have.filter((e) => want.has(e)).length
+    const all = new Set([...have, ...want]).size
+    const score = all ? both / all : 1
+    if (best && Math.abs(score - best.score) < 1e-9) tie = true
+    else if (!best || score > best.score) {
+      best = { path, score }
+      tie = false
+    }
+  }
+  // An empty folder (or one with few files) can't be told apart from another with the same name.
+  if (!best || tie || best.score < 0.8) return null
+  return best.path
+}
+
+/**
+ * A folder dropped on the canvas becomes a board there (showing the board already in it, if any).
+ * When the folder can't be found for sure, the folder picker asks. Null if the person cancelled.
+ */
+export async function dropFolder(o: { name: string; entries: string[]; canvas?: string; x: number; y: number }): Promise<{ box: string; folder: string; existed: boolean } | null> {
+  const folder = (await findDroppedFolder(o.name, o.entries)) ?? (await pickFolder(o.name, `Where is “${o.name}”? Choose it to make it a board`))
+  if (!folder) return null
+  const state = readState()
+  const owner = allBoxes(state).find((b) => b.box.data.folder === resolve(folder))
+  if (owner) return { box: owner.box.id, folder: owner.box.data.folder, existed: true }
+  const title = existingTitle(folder) || basename(folder)
+  const { result } = mutate((s) => {
+    const ref = createBox(s, { title, board: o.canvas, folder }).ref
+    ref.box.position = { x: Math.round(o.x), y: Math.round(o.y) }
+    return ref.box.id
+  })
+  return { box: result, folder: resolve(folder), existed: false }
 }

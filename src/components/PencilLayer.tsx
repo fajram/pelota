@@ -49,7 +49,6 @@ export function PencilLayer({ onDone }: { onDone: (strokes: Pt[][]) => void }) {
           ))}
         </g>
       </svg>
-      <p className="pencil-hint">Draw anywhere · Esc or P when you're done</p>
     </div>
   )
 }

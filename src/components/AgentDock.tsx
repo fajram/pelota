@@ -1,7 +1,9 @@
+import { PlusIcon } from '@primer/octicons-react'
 import { useEffect, useRef, useState } from 'react'
 import { primerOf, useStore } from '../store'
 import { api, launchOnBox } from '../sync'
-import { agentColor, folderName, initials } from '../util'
+import { folderName } from '../util'
+import { AgentIcon } from './AgentIcon'
 
 type DockAgent = { id: 'claude-code' | 'codex'; name: string; installed: boolean }
 
@@ -45,8 +47,14 @@ export function AgentDock() {
     if (!box) return
     try {
       const r = await launchOnBox(agent.id, boxId)
+      // First-run hints: after one agent, suggest the other; after both, done.
+      const { coach, setCoach } = useStore.getState()
+      if (coach?.step === 'first') setCoach({ step: 'second', first: agent.name })
+      else if (coach?.step === 'second' && agent.name !== coach.first) setCoach(null)
       showToast(
-        r.linked
+        r.connected
+          ? `Connected ${agent.name} to Primer. Opening it on “${box.data.title || 'Untitled'}”`
+          : r.linked
           ? `Opening ${agent.name} in a new folder, ~/Primer/${folderName(r.folder)}`
           : `Opening ${agent.name} on “${box.data.title || 'Untitled'}”`,
       )
@@ -93,26 +101,25 @@ export function AgentDock() {
             key={a.id}
             className={`dock-agent${drag?.agent.id === a.id ? ' is-dragging' : ''}${a.installed ? '' : ' is-missing'}`}
             onPointerDown={onPointerDown(a)}
-            title={a.installed ? `Drag ${a.name} onto a board to open it there` : `${a.name} isn't installed`}
             aria-label={a.name}
           >
-            <span className="avatar" style={{ background: agentColor(a.name) }}>
-              {initials(a.name)}
-            </span>
+            <AgentIcon name={a.name} />
             <span className="dock-name">{a.name}</span>
+            <span className="tip" role="tooltip">
+              {a.installed ? `Drag onto a board to open ${a.name} there` : `${a.name} isn't installed`}
+            </span>
           </button>
         ))}
         <span className="dock-divider" aria-hidden />
-        <button className="dock-agent dock-connect" onClick={() => setConnectOpen(true)} title="Connect agents">
-          <span className="avatar dock-plus">+</span>
+        <button className="dock-agent dock-connect" onClick={() => setConnectOpen(true)} aria-label="Connect agents">
+          <span className="avatar dock-plus"><PlusIcon size={16} /></span>
           <span className="dock-name">Connect</span>
+          <span className="tip" role="tooltip">Connect agents</span>
         </button>
       </div>
       {drag && (
         <div className="agent-ghost" style={{ left: drag.x, top: drag.y }} aria-hidden>
-          <span className="avatar" style={{ background: agentColor(drag.agent.name) }}>
-            {initials(drag.agent.name)}
-          </span>
+          <AgentIcon name={drag.agent.name} />
           <span className="ghost-label">Open {drag.agent.name} here</span>
         </div>
       )}

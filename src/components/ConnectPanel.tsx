@@ -1,6 +1,7 @@
+import { XIcon } from '@primer/octicons-react'
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
-import { agentColor, initials } from '../util'
+import { AgentIcon } from './AgentIcon'
 
 const INSTALL: Record<string, string> = {
   'claude-code': 'curl -fsSL https://claude.ai/install.sh | bash',
@@ -20,32 +21,22 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   return data
 }
 
-/** Connect Claude Code and Codex in one click (and disconnect). */
-export function ConnectPanel() {
-  const open = useStore((s) => s.connectOpen)
-  const { setConnectOpen } = useStore.getState()
+/** Claude Code and Codex, each with Connect / Disconnect (or how to install it). */
+export function AgentList({ lede = true }: { lede?: boolean }) {
   const [agents, setAgents] = useState<Agent[] | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!open) return
     let live = true
     api<{ agents: Agent[] }>('/agents').then(
       (r) => live && setAgents(r.agents),
       (e: Error) => live && setError(e.message),
     )
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setConnectOpen(false)
-    window.addEventListener('keydown', onKey)
     return () => {
       live = false
-      setAgents(null)
-      setError('')
-      window.removeEventListener('keydown', onKey)
     }
-  }, [open, setConnectOpen])
-
-  if (!open) return null
+  }, [])
 
   const connect = async (id: string, off = false) => {
     setBusy(id)
@@ -59,46 +50,63 @@ export function ConnectPanel() {
     }
   }
 
+  return (
+    <>
+      {lede && <p className="connect-lede">Connected agents load your boards and keep them up to date, so either one picks up where the other stopped.</p>}
+      {!agents && !error && <p className="connect-lede">Looking for agents…</p>}
+      <ul className="agents">
+        {(agents ?? []).map((a) => (
+          <li key={a.id} className={`agent-row is-${a.status}`}>
+            <AgentIcon name={a.name} />
+            <span className="agent-text">
+              <strong>{a.name}</strong>
+              <small>{a.status === 'missing' ? <>Not installed: <code>{INSTALL[a.id]}</code></> : a.note}</small>
+            </span>
+            {a.status === 'connected' && (
+              <span className="connected-wrap">
+                <span className="connected">Connected</span>
+                <button className="link subtle" disabled={!!busy} onClick={() => connect(a.id, true)}>
+                  {busy === a.id ? 'Removing…' : 'Disconnect'}
+                </button>
+              </span>
+            )}
+            {a.status === 'ready' && (
+              <button className="button primary" disabled={!!busy} onClick={() => connect(a.id)}>
+                {busy === a.id ? 'Connecting…' : 'Connect'}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {error && <p className="connect-error">{error}</p>}
+    </>
+  )
+}
 
+/** Connect Claude Code and Codex in one click (and disconnect). */
+export function ConnectPanel() {
+  const open = useStore((s) => s.connectOpen)
+  const { setConnectOpen } = useStore.getState()
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setConnectOpen(false)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, setConnectOpen])
+
+  if (!open) return null
   return (
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && setConnectOpen(false)}>
       <div className="modal connect" role="dialog" aria-label="Connect agents">
         <div className="modal-bar">
           <h2>Connect agents</h2>
           <button className="icon-button" onClick={() => setConnectOpen(false)} aria-label="Close">
-            ×
+            <XIcon size={16} />
           </button>
         </div>
         <div className="modal-body">
-          <p className="connect-lede">Connected agents load your boards and keep them up to date, so either one picks up where the other stopped.</p>
-          {!agents && !error && <p className="connect-lede">Looking for agents…</p>}
-          <ul className="agents">
-            {(agents ?? []).map((a) => (
-              <li key={a.id} className={`agent-row is-${a.status}`}>
-                <span className="avatar" style={{ background: agentColor(a.name) }}>
-                  {initials(a.name)}
-                </span>
-                <span className="agent-text">
-                  <strong>{a.name}</strong>
-                  <small>{a.status === 'missing' ? <>Not installed: <code>{INSTALL[a.id]}</code></> : a.note}</small>
-                </span>
-                {a.status === 'connected' && (
-                  <span className="connected-wrap">
-                    <span className="connected">Connected</span>
-                    <button className="link subtle" disabled={!!busy} onClick={() => connect(a.id, true)}>
-                      {busy === a.id ? 'Removing…' : 'Disconnect'}
-                    </button>
-                  </span>
-                )}
-                {a.status === 'ready' && (
-                  <button className="button primary" disabled={!!busy} onClick={() => connect(a.id)}>
-                    {busy === a.id ? 'Connecting…' : 'Connect'}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-          {error && <p className="connect-error">{error}</p>}
+          <AgentList />
         </div>
       </div>
     </div>

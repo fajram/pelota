@@ -6,7 +6,7 @@
 // ~/.codex/AGENTS.md telling it to load the box at the start of a task and keep it current
 // (Codex has no session hooks, so this is how it gets the same behavior).
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -45,6 +45,9 @@ const tomlSection = `[mcp_servers.primer]\ncommand = "sh"\nargs = [${JSON.string
 const withoutSection = (toml: string) => toml.replace(/^\[mcp_servers\.primer\][\s\S]*?(?=^\[|(?![\s\S]))/m, '').trimEnd()
 const withoutGuide = (md: string) => md.replace(new RegExp(`\\n*${BEGIN}[\\s\\S]*?${END}\\n*`), '\n').trim()
 
+/** Codex is connected when both its MCP server entry and the guide are in place. */
+export const codexConnected = () => /^\[mcp_servers\.primer\]/m.test(read(codexConfig())) && read(codexAgentsMd()).includes(BEGIN)
+
 export async function agentStatuses(): Promise<AgentStatus[]> {
   // Claude Code: is the plugin installed and enabled?
   let claude: AgentStatus['status'] = 'missing'
@@ -60,9 +63,7 @@ export async function agentStatuses(): Promise<AgentStatus[]> {
   }
   // Codex: both the MCP server and the guide must be in place.
   let codex: AgentStatus['status'] = (await has('codex')) || existsSync(codexDir()) ? 'ready' : 'missing'
-  if (codex === 'ready' && /^\[mcp_servers\.primer\]/m.test(read(codexConfig())) && read(codexAgentsMd()).includes(BEGIN)) {
-    codex = 'connected'
-  }
+  if (codex === 'ready' && codexConnected()) codex = 'connected'
   return [
     { id: 'claude-code', name: 'Claude Code', status: claude, note: 'Loads the board in every session, keeps it current' },
     { id: 'codex', name: 'Codex', status: codex, note: 'Loads the board at the start of a task, keeps it current' },
@@ -86,6 +87,46 @@ export async function connectAgent(id: AgentId): Promise<void> {
   writeFileSync(codexConfig(), `${toml ? toml + '\n\n' : ''}${tomlSection}`)
   const md = withoutGuide(read(codexAgentsMd()))
   writeFileSync(codexAgentsMd(), `${md ? md + '\n\n' : ''}${CODEX_GUIDE}\n`)
+}
+
+/** Where Claude Code keeps its own copy of the plugin, if it's installed. */
+function pluginCopy(): string | null {
+  try {
+    const installed = JSON.parse(read(join(homedir(), '.claude', 'plugins', 'installed_plugins.json')))
+    const path = installed?.plugins?.['primer@primer']?.[0]?.installPath
+    return typeof path === 'string' && existsSync(path) ? path : null
+  } catch {
+    return null
+  }
+}
+
+/** Does every file of the plugin folder `src` have the same bytes in `copy`? */
+function sameFiles(src: string, copy: string): boolean {
+  for (const e of readdirSync(src, { withFileTypes: true })) {
+    if (e.name === '.DS_Store') continue
+    const a = join(src, e.name), b = join(copy, e.name)
+    if (e.isDirectory()) {
+      if (!existsSync(b) || !sameFiles(a, b)) return false
+    } else if (!existsSync(b) || !readFileSync(a).equals(readFileSync(b))) return false
+  }
+  return true
+}
+
+let refreshing: Promise<boolean> | null = null
+/**
+ * Claude Code runs the plugin from a copy it made at install time, and refreshes that copy only
+ * when the version changes. After Primer is updated or rebuilt, the copy can be stale (an old
+ * server can't read new boards), so reinstall it. New sessions get the fresh copy. True if refreshed.
+ */
+export function refreshClaudePlugin(): Promise<boolean> {
+  refreshing ??= (async () => {
+    const copy = pluginCopy()
+    if (!copy || sameFiles(join(ROOT, 'plugin'), copy)) return false
+    await run('claude', ['plugin', 'uninstall', 'primer@primer'])
+    for (const args of [['plugin', 'marketplace', 'add', ROOT], ['plugin', 'install', 'primer@primer']]) await run('claude', args)
+    return true
+  })().finally(() => (refreshing = null))
+  return refreshing
 }
 
 export async function disconnectAgent(id: AgentId): Promise<void> {

@@ -1,0 +1,93 @@
+// `primer`: the canvas without Vite. Serves the built app (dist/) and the local API on
+// 127.0.0.1, then opens the browser. If Primer is already running, it just opens it.
+//
+//   PRIMER_PORT=4417   PRIMER_NO_OPEN=1 (don't open a browser)
+import { execFile } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { extname, join, normalize, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { handler } from './api.ts'
+import { refreshClaudePlugin } from './connect.ts'
+import { ensureWatching } from './watch.ts'
+
+const DIST = fileURLToPath(new URL('../dist/', import.meta.url))
+const PORT = Number(process.env.PRIMER_PORT) || 4417
+const URL_ = `http://localhost:${PORT}`
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.json': 'application/json',
+  '.ico': 'image/x-icon',
+}
+
+const openBrowser = () => {
+  if (process.env.PRIMER_NO_OPEN) return
+  execFile(process.platform === 'darwin' ? 'open' : 'xdg-open', [URL_], () => {})
+}
+
+const server = createServer(async (req, res) => {
+  // Only this machine, by name too (a web page can't reach it through a DNS trick).
+  const host = (req.headers.host ?? '').replace(/:\d+$/, '')
+  if (host !== 'localhost' && host !== '127.0.0.1') {
+    res.statusCode = 403
+    return res.end()
+  }
+  const url = req.url ?? '/'
+  if (url === '/api' || url.startsWith('/api/') || url.startsWith('/api?')) {
+    req.url = url.slice(4) || '/'
+    return handler(req, res, () => {
+      res.statusCode = 404
+      res.end()
+    })
+  }
+  let path: string
+  try {
+    path = decodeURIComponent(new URL(url, URL_).pathname)
+  } catch {
+    res.statusCode = 400
+    return res.end()
+  }
+  const file = normalize(join(DIST, path === '/' ? 'index.html' : path))
+  if (!file.startsWith(DIST.endsWith(sep) ? DIST : DIST + sep)) {
+    res.statusCode = 403
+    return res.end()
+  }
+  for (const candidate of [file, join(DIST, 'index.html')]) {
+    try {
+      const body = await readFile(candidate)
+      res.setHeader('Content-Type', TYPES[extname(candidate)] ?? 'application/octet-stream')
+      if (candidate.includes(`${sep}assets${sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+      return res.end(body)
+    } catch {
+      // try the next
+    }
+  }
+  res.statusCode = 404
+  res.end('Primer isn’t built. Run: npm run build')
+})
+
+server.on('error', async (e: NodeJS.ErrnoException) => {
+  if (e.code !== 'EADDRINUSE') throw e
+  try {
+    await fetch(`${URL_}/api/version`)
+    console.log(`Primer is already running at ${URL_}`)
+    openBrowser()
+    process.exit(0)
+  } catch {
+    console.error(`Port ${PORT} is taken. Try PRIMER_PORT=4418 primer`)
+    process.exit(1)
+  }
+})
+
+server.listen(PORT, '127.0.0.1', () => {
+  ensureWatching()
+  void refreshClaudePlugin() // Claude Code's copy of the plugin, if Primer changed since
+  console.log(`Primer is running at ${URL_}\nKeep this window open while you use it. Press Ctrl+C to stop.`)
+  openBrowser()
+})

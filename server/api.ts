@@ -1,8 +1,9 @@
 // Local API for the web app, mounted into the Vite dev server at /api.
-// The app reads and writes the same file the MCP server uses (~/.primer/primer.json).
+// The app reads and writes the same boards the MCP server uses (each in its own folder).
 //
 //   GET  /api/state    → PrimerState
-//   GET  /api/version  → { version }   (polled, to pick up agents' changes)
+//   GET  /api/version  → { version }
+//   GET  /api/events   → server-sent events: { version } whenever anything changed (agents, folders, saves)
 //   POST /api/patch    → { boardId, upserts, removes } → { version }
 //   POST /api/boards   → { op: create | rename | delete, … } → { version }
 //   GET  /api/agents   → { agents: AgentStatus[] }   (which agents are here, connected or not)
@@ -10,18 +11,23 @@
 //   GET  /api/dock     → { agents: DockAgent[] }   (agents to drag onto boxes)
 //   POST /api/launch   → { agent, box } → { folder, linked }   (open a local agent on a box)
 //   POST /api/files    → { box, name, kind, text | base64, position?, size? } → { node }   (add a file)
+//   POST /api/open     → { id }   (open a file card in its own app)
 //   POST /api/files/text → { id, text }; POST /api/files/rename → { id, name }
 //   GET  /api/files/text?id= → { text };  GET /api/file/<id> → the file's bytes (images)
-//   POST /api/box      → { op: unlink-folder | choose-folder | reveal-folder, box, folder? }
+//   POST /api/box      → { op: choose-folder | reveal-folder, box }
+//   POST /api/drop-folder → { name, entries, canvas?, x, y } → { box, folder, existed } | null   (a folder dropped on the canvas)
+//   POST /api/start    → { pick, canvas? } → { box, title, imported } | null   (first board, from a project folder)
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import type { Connect, Plugin } from 'vite'
 import { z } from 'zod'
-import { agentStatuses, connectAgent, disconnectAgent } from './connect.ts'
-import { dataFile, mutate, readState } from './db.ts'
-import { chooseFolder, dockAgents, launch, revealFolder } from './launch.ts'
-import { putFile, readBytes, renameFile, writeText } from './files.ts'
-import { applyPatch, boardOp, findBox, PrimerError, unlinkFolder } from './ops.ts'
+import { agentStatuses, connectAgent, disconnectAgent, refreshClaudePlugin } from './connect.ts'
+import { dataFile, mutate, readState, readVersion } from './db.ts'
+import { chooseFolder, dockAgents, dropFolder, launch, openFile, revealFolder, startProject } from './launch.ts'
+import { pathOf, putFile, readBytes, renameFile, writeText } from './files.ts'
+import { extOf, IMAGE_MIME } from './folders.ts'
+import { applyPatch, boardOp, findBox, PrimerError } from './ops.ts'
+import { ensureWatching, onVersion } from './watch.ts'
 import type { StoredNode } from '../src/model.ts'
 
 const MAX_BODY_BYTES = 30_000_000 // images arrive as base64
@@ -41,19 +47,14 @@ const BoardOp = z.discriminatedUnion('op', [
 const NewFile = z.object({
   box: z.string(),
   name: z.string().min(1).max(200),
-  kind: z.enum(['text', 'image']),
+  kind: z.enum(['text', 'image', 'other']),
   text: z.string().optional(),
   base64: z.string().optional(),
   position: z.object({ x: z.number(), y: z.number() }).optional(),
   size: z.object({ w: z.number().min(40).max(4000), h: z.number().min(40).max(4000) }).optional(),
 })
-const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', heic: 'image/heic' }
 
-const BoxOp = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('unlink-folder'), box: z.string(), folder: z.string() }),
-  z.object({ op: z.literal('choose-folder'), box: z.string() }),
-  z.object({ op: z.literal('reveal-folder'), box: z.string(), folder: z.string() }),
-])
+const BoxOp = z.object({ op: z.enum(['choose-folder', 'reveal-folder']), box: z.string() })
 
 function send(res: ServerResponse, status: number, body: unknown) {
   res.statusCode = status
@@ -94,7 +95,7 @@ function readBody(req: IncomingMessage): Promise<unknown> {
   })
 }
 
-const handler: Connect.NextHandleFunction = async (req, res, next) => {
+export const handler: Connect.NextHandleFunction = async (req, res, next) => {
   const path = (req.url ?? '').split('?')[0]
   if (!fromThisApp(req)) return send(res, 403, { error: 'Forbidden' })
   try {
@@ -104,9 +105,8 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
     if (req.method === 'GET' && path.startsWith('/file/')) {
       const got = readBytes(readState(), decodeURIComponent(path.slice(6)))
       if (!got) return send(res, 404, { error: 'Missing.' })
-      const ext = got.node.data.name.split('.').pop()?.toLowerCase() ?? ''
       res.statusCode = 200
-      res.setHeader('Content-Type', got.node.data.kind === 'image' ? (MIME[ext] ?? 'application/octet-stream') : 'text/plain; charset=utf-8')
+      res.setHeader('Content-Type', got.node.data.kind === 'image' ? (IMAGE_MIME[extOf(got.node.data.name)] ?? 'application/octet-stream') : 'text/plain; charset=utf-8')
       res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'")
       res.setHeader('Cache-Control', 'no-cache')
       return res.end(got.bytes)
@@ -116,7 +116,22 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       const got = readBytes(readState(), id)
       return send(res, 200, { text: got ? got.bytes.toString('utf8') : '' })
     }
-    if (req.method === 'GET' && path === '/version') return send(res, 200, { version: readState().version })
+    if (req.method === 'GET' && path === '/events') {
+      ensureWatching()
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
+      res.write(`data: ${JSON.stringify({ version: readVersion() })}\n\n`)
+      const stop = onVersion((version) => res.write(`data: ${JSON.stringify({ version })}\n\n`))
+      const ping = setInterval(() => res.write(': ping\n\n'), 25_000)
+      req.on('close', () => {
+        stop()
+        clearInterval(ping)
+      })
+      return
+    }
+    if (req.method === 'GET' && path === '/version') {
+      ensureWatching()
+      return send(res, 200, { version: readVersion() })
+    }
     if (req.method === 'POST') {
       if (!req.headers['content-type']?.includes('application/json')) return send(res, 415, { error: 'Expected JSON.' })
       const body = await readBody(req)
@@ -131,7 +146,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       }
       if (path === '/files') {
         const f = NewFile.parse(body)
-        const bytes = f.kind === 'image' ? Buffer.from(f.base64 ?? '', 'base64') : (f.text ?? '')
+        const bytes = f.base64 !== undefined ? Buffer.from(f.base64, 'base64') : (f.text ?? '')
         const { result, version } = mutate((s) => {
           const r = putFile(s, f.box, { name: f.name, kind: f.kind }, bytes, { size: f.size })
           if (f.position && r.created) r.node.position = { x: Math.round(f.position.x), y: Math.round(f.position.y) }
@@ -147,6 +162,11 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         const { id, name } = z.object({ id: z.string(), name: z.string().min(1).max(200) }).parse(body)
         return send(res, 200, { node: mutate((s) => renameFile(s, id, name)).result })
       }
+      if (path === '/open') {
+        const { id } = z.object({ id: z.string() }).parse(body)
+        await openFile(pathOf(readState(), id))
+        return send(res, 200, {})
+      }
       if (path === '/agents/connect') {
         const { id, off } = z.object({ id: z.enum(['claude-code', 'codex']), off: z.boolean().optional() }).parse(body)
         await (off ? disconnectAgent(id) : connectAgent(id))
@@ -156,17 +176,23 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         const { agent, box } = z.object({ agent: z.enum(['claude-code', 'codex']), box: z.string() }).parse(body)
         return send(res, 200, await launch(agent, box))
       }
+      if (path === '/drop-folder') {
+        const o = z.object({ name: z.string().min(1).max(255), entries: z.array(z.string().max(255)).max(2000), canvas: z.string().optional(), x: z.number(), y: z.number() }).parse(body)
+        return send(res, 200, { dropped: await dropFolder(o) })
+      }
+      if (path === '/start') {
+        const { pick, canvas } = z.object({ pick: z.boolean(), canvas: z.string().optional() }).parse(body)
+        return send(res, 200, { started: await startProject(pick, canvas) })
+      }
       if (path === '/box') {
         const op = BoxOp.parse(body)
-        if (op.op === 'choose-folder') return send(res, 200, { folder: await chooseFolder(op.box) })
-        if (op.op === 'reveal-folder') {
-          // Only folders linked to the box, so this can't open arbitrary paths.
-          if (!findBox(readState(), op.box).box.data.folders.includes(op.folder)) return send(res, 400, { error: 'Not linked.' })
-          await revealFolder(op.folder)
-          return send(res, 200, {})
+        if (op.op === 'choose-folder') {
+          const r = await chooseFolder(op.box)
+          return send(res, 200, { folder: r?.folder ?? null, how: r?.how ?? null })
         }
-        const { version } = mutate((s) => unlinkFolder(s, op.box, op.folder))
-        return send(res, 200, { version })
+        // Only the box's own folder, so this can't open arbitrary paths.
+        await revealFolder(findBox(readState(), op.box).box.data.folder)
+        return send(res, 200, {})
       }
     }
   } catch (e) {
@@ -182,6 +208,8 @@ export function apiPlugin(): Plugin {
     name: 'primer-api',
     configureServer(server) {
       server.middlewares.use('/api', handler)
+      ensureWatching()
+      void refreshClaudePlugin() // Claude Code's copy of the plugin, if Primer changed since
     },
   }
 }
