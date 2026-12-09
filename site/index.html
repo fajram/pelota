@@ -10,11 +10,13 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..600&family=Shantell+Sans:wght@500&display=swap">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="site.css">
+<!-- ?embed shows only the hero (embedded on farhan-ajram.com), and isn't counted -->
+<script>if(new URLSearchParams(location.search).has('embed'))document.documentElement.classList.add('embed')</script>
 <!-- Privacy-friendly analytics by Plausible -->
 <script async src="https://plausible.io/js/pa-ZDX3jtd2O6Z6m7ac7ULhf.js"></script>
 <script>
   window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
-  plausible.init()
+  if(!document.documentElement.classList.contains('embed'))plausible.init()
 </script>
 <style>
 /* Hero: the product on a desktop, drawn at the app's real sizes (1600 × 1070; the windows fill 1494 × 964 of it, 53px in from every side) and scaled to fit (site.js sets --hz and plays it).
@@ -22,6 +24,10 @@
    Claude Code adds a post-it, Codex answers with another, and Finder shows each one land in pelota/notes. */
 .page main>.hero{margin:2.75rem 0 0;position:relative;left:50%;translate:-50% 0;width:min(1120px,calc(100vw - 2rem))}
 .page main>.hero+h2{padding-top:3.5rem}
+/* ?embed: only the hero, always light, on a transparent page */
+html.embed{color-scheme:light;background:none}html.embed body{background:none;margin:0;overflow:hidden}
+html.embed .page{max-width:none;padding:0}html.embed .top,html.embed .foot,html.embed main>:not(.hero){display:none}
+html.embed .page main>.hero{margin:12px;left:0;translate:none;width:calc(100vw - 24px)} /* room for the window shadows */
 .hz{aspect-ratio:1494/964;position:relative}
 .hs{position:absolute;left:calc(-53px * var(--hz,.65));top:calc(-53px * var(--hz,.65));width:1600px;height:1070px;transform-origin:0 0;scale:var(--hz,.65);
   --a-canvas:light-dark(rgb(249 250 251),rgb(16 16 17));--a-board:light-dark(#fff,rgb(23 23 25));--a-line:light-dark(rgb(0 0 0/.1),rgb(255 255 255/.1));
@@ -32,7 +38,7 @@
   --w-sh:0 0 0 .5px rgba(0,0,0,.12),0 6px 14px -6px rgba(0,0,0,.14),0 2px 4px -1px rgba(0,0,0,.06);
   --light:light-dark(#e1e1e4,#4a4a4f);
   font:450 13px/1.45 var(--sans);letter-spacing:.015em;color:var(--a-ink)}
-@media (prefers-color-scheme:dark){.hs{
+@media (prefers-color-scheme:dark){html:not(.embed) .hs{
   --a-sh:0 1px 2px rgb(0 0 0/.16),0 1px 3px rgb(0 0 0/.22),inset 0 0 0 1px rgb(53 52 66);
   --a-sh-lg:0 1px 3px rgb(0 0 0/.5),0 2px 6px rgb(0 0 0/.25),inset 0 0 0 1px rgb(53 52 66);
   --w-sh:0 0 0 1px rgb(255 255 255/.1),0 6px 14px -6px rgba(0,0,0,.14),0 2px 4px -1px rgba(0,0,0,.06)}}
