@@ -1,9 +1,10 @@
-// Copy buttons: data-copy holds the text.
+// Copy buttons: data-copy holds the text. Each copy is a Plausible "Copy" event, with the command and the page.
 {
   for (const b of document.querySelectorAll('.copy')) {
     const idle = b.textContent
     const label = b.ariaLabel
     b.addEventListener('click', async () => {
+      window.plausible?.('Copy', { props: { command: b.dataset.copy, page: location.pathname } })
       try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; b.ariaLabel = 'Copied' }
       catch { b.ariaLabel = 'Select it to copy' }
       setTimeout(() => { b.textContent = idle; b.ariaLabel = label }, 1600)
