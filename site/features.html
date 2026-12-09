@@ -17,11 +17,11 @@
   plausible.init()
 </script>
 <style>
-/* Features: a name, a line, then a picture of it happening (each loops; still when motion is reduced) */
+/* features */
 .page main>.feature{margin-top:3rem}
 .page main>h1.sr+.feature{margin-top:0}
 .feature figure{margin:1rem 0 0}
-/* No window or canvas behind them: the boards and panels sit on the page */
+/* scenes */
 .stage{position:relative}
 .board{position:absolute;background:var(--card);border-radius:10px;box-shadow:var(--shadow);border:1px solid light-dark(transparent,rgb(255 255 255/.08))}
 .board b{position:absolute;left:12px;top:9px;font-size:11px;font-weight:500;color:var(--ink)}
@@ -31,18 +31,18 @@
 .card strong{display:block;font-size:10px;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}.dot.cc{background:#d97757}.dot.cx{background:#5468ff}
 
-/* 1. Claude Code in Terminal, and the board it writes to */
+/* 1. claude code */
 .duo{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;height:232px}
 .term{font-family:var(--mono);letter-spacing:0;border-radius:10px;box-shadow:var(--shadow);border:1px solid light-dark(transparent,rgb(255 255 255/.08));background:#17171a;color:#d9d9de;padding:12px 14px;font-size:10.5px;line-height:1.65;overflow:hidden}
 .term p{font-size:inherit;line-height:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .term .dim{color:#8b8b93}.term .me{color:#fff}.term .ok{color:#7fd88f}.term .cc{color:#e8957a}.term .cx{color:#9aa5ff}
 .duo .board{inset:0}
-/* 1c. A session ends and its conversation lands on the board */
+/* 1c. conversation */
 .saved .conv{left:12px;top:128px;width:176px;height:84px}
-/* 1d. /pelota:tidy: done post-its go, the rest line up */
+/* 1d. tidy */
 .tidy .note{translate:var(--mx) var(--my);rotate:var(--mr,0deg)}
 .tidy .stale{filter:opacity(.55)}
-/* 2. A folder dragged in from Finder */
+/* 2. folder drop */
 .drop{height:190px}
 .finder{position:absolute;left:0;top:12px;width:168px;background:var(--card);border-radius:10px;box-shadow:var(--shadow);border:1px solid light-dark(transparent,rgb(255 255 255/.08));padding:8px 0;font-size:10.5px}
 .finder p{font-size:inherit;line-height:24px;padding:0 12px;display:flex;align-items:center;gap:7px;color:var(--ink-2)}
@@ -56,18 +56,18 @@ img.emo{height:16px;object-fit:contain}
 .drop .board .card{left:12px;top:34px;width:150px;height:84px}
 .drop .board .badge{position:absolute;right:12px;top:10px;font-size:9px;color:var(--ink-3)}
 .drop .board .note{left:174px;top:34px}
-/* 3. The board and its pelota/ folder, kept in step both ways */
+/* 3. folder sync */
 .sync{height:220px}
 .sync .finder{top:0;width:200px}
 .finder p.path{color:var(--ink);font-weight:500}
 .finder p.sub{padding-left:24px}
 .sync .board{right:0;top:0;width:300px;height:212px}
 .sync .card{width:110px;height:66px}
-/* A pencil sketch, drawn straight on the board like the app's (no card behind it) */
+/* sketch */
 .sketch{position:absolute;left:134px;top:122px;width:150px;height:80px;color:var(--ink);overflow:visible}
 .sketch path{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 .sketch text{font:500 9px var(--hand);fill:currentColor;text-anchor:middle}
-/* 4. Consolidate: the grid becomes piles */
+/* 4. consolidate */
 .piles{height:232px}
 .piles .board{inset:0}
 .piles .card{width:96px}
@@ -75,31 +75,31 @@ img.emo{height:16px;object-fit:contain}
 .cmd-chip{font-family:var(--mono);letter-spacing:0;position:absolute;right:12px;bottom:12px;padding:4px 9px;border-radius:6px;background:#17171a;color:#fff;font-size:10.5px;opacity:0}
 
 @media (prefers-reduced-motion:no-preference){
-  /* 1: Claude Code reads the board, works, and leaves a post-it */
+  /* 1 anim */
   .term p,.duo .new{animation:show 9s infinite both;animation-delay:var(--d,0s)}
   .duo .new{animation-name:pop}
   @keyframes show{0%{opacity:0}4%{opacity:1}88%{opacity:1}94%,100%{opacity:0}}
   @keyframes pop{0%{opacity:0;transform:translateY(8px) scale(.94)}5%{opacity:1;transform:none}86%{opacity:1}92%,100%{opacity:0}}
-  /* 1b: Codex reads Claude Code's post-it, disagrees, and rewrites it (the old one gives way to the new) */
+  /* 1b anim */
   .handoff .was{animation:s-was 9s infinite both}
   .handoff .now{animation:s-now 9s infinite both}
   @keyframes s-was{0%,62%{opacity:1;transform:none}66%,95%{opacity:0;transform:scale(.94)}100%{opacity:1;transform:none}}
   @keyframes s-now{0%,63%{opacity:0;transform:translateY(8px) scale(.94)}68%,90%{opacity:1;transform:none}95%,100%{opacity:0}}
-  /* 1c: the conversation card pops in after /exit */
+  /* 1c anim */
   .saved .conv{animation:s-conv 9s infinite both}
   @keyframes s-conv{0%,58%{opacity:0;transform:translateY(8px) scale(.94)}63%,90%{opacity:1;transform:none}95%,100%{opacity:0}}
-  /* 1d: done post-its fade out, the others slide into a grid, then it all resets */
+  /* 1d anim */
   .tidy .note{animation:s-line 9s infinite cubic-bezier(.5,0,.2,1)}
   .tidy .done{animation:s-done 9s infinite}
   @keyframes s-line{0%,54%{translate:var(--mx) var(--my);rotate:var(--mr,0deg)}64%,90%{translate:var(--gx) var(--gy);rotate:0deg}97%,100%{translate:var(--mx) var(--my);rotate:var(--mr,0deg)}}
   @keyframes s-done{0%,28%{opacity:1;transform:none}34%,94%{opacity:0;transform:scale(.9)}100%{opacity:1;transform:none}}
-  /* 2: the folder is dragged onto the canvas, and becomes a board */
+  /* 2 anim */
   .ghost{animation:drag 7s infinite}
   .cursor{animation:drag 7s infinite}
   .drop .board{animation:land 7s infinite}
   @keyframes drag{0%,12%{opacity:0;transform:none}16%{opacity:1;transform:none}44%{opacity:1;transform:translate(250px,26px)}48%,100%{opacity:0;transform:translate(250px,26px)}}
   @keyframes land{0%,44%{opacity:0;transform:scale(.96)}50%,88%{opacity:1;transform:none}95%,100%{opacity:0}}
-  /* 3: a post-it added on the board becomes a file; a file dropped in the folder becomes a card */
+  /* 3 anim */
   .sync .a{animation:s-pop 9s infinite both}
   .sync .b{animation:s-row 9s infinite both}
   .sync .c{animation:s-row2 9s infinite both}
@@ -108,7 +108,7 @@ img.emo{height:16px;object-fit:contain}
   @keyframes s-row{0%,20%{opacity:0;background:transparent}24%{opacity:1;background:var(--pick)}40%,88%{opacity:1;background:transparent}94%,100%{opacity:0}}
   @keyframes s-row2{0%,46%{opacity:0;background:transparent}50%{opacity:1;background:var(--pick)}66%,88%{opacity:1;background:transparent}94%,100%{opacity:0}}
   @keyframes s-pop2{0%,56%{opacity:0;transform:translateY(6px) scale(.94)}61%,88%{opacity:1;transform:none}94%,100%{opacity:0}}
-  /* 4: /pelota:consolidate piles the cards up, then they spread out again */
+  /* 4 anim */
   .piles .note,.piles .card{animation:pileup 8s infinite cubic-bezier(.5,0,.2,1)}
   .cmd-chip{animation:chip 8s infinite}
   @keyframes pileup{0%,26%{translate:var(--gx) var(--gy)}40%,80%{translate:var(--px) var(--py)}94%,100%{translate:var(--gx) var(--gy)}}
@@ -124,7 +124,7 @@ img.emo{height:16px;object-fit:contain}
 @media (max-width:560px){
   .duo{grid-template-columns:minmax(0,1fr);height:auto}
   .duo .stage{height:250px;border-left:0;border-top:1px solid var(--rule)}
-  /* Too narrow for these canvases: show them whole, smaller */
+  /* small screens */
   .drop,.piles,.sync{zoom:.62}
 }
 </style>
@@ -332,7 +332,7 @@ img.emo{height:16px;object-fit:contain}
     <p class="muted" style="margin-top:3rem">Ready to try it? <a href="/#how">Get started</a>, or read the <a href="/docs">docs</a>.</p>
   </main>
   <footer class="foot">
-    <span>Made with <span role="img" aria-label="love">❤️</span> by <a href="https://www.farhan-ajram.com/">farhan</a>.</span>
+    <span>Made with <svg class="heart" role="img" aria-label="love" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg> by <a href="https://www.farhan-ajram.com/">farhan</a>.</span>
     <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a></span>
   </footer>
 </div>

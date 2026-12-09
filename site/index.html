@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..600&family=Shantell+Sans:wght@500&display=swap">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="site.css">
-<!-- ?embed shows only the hero (embedded on farhan-ajram.com), and isn't counted -->
+<!-- embed -->
 <script>if(new URLSearchParams(location.search).has('embed'))document.documentElement.classList.add('embed')</script>
 <!-- Privacy-friendly analytics by Plausible -->
 <script async src="https://plausible.io/js/pa-ZDX3jtd2O6Z6m7ac7ULhf.js"></script>
@@ -19,15 +19,13 @@
   if(!document.documentElement.classList.contains('embed'))plausible.init()
 </script>
 <style>
-/* Hero: the product on a desktop, drawn at the app's real sizes (1600 × 1070; the windows fill 1494 × 964 of it, 53px in from every side) and scaled to fit (site.js sets --hz and plays it).
-   The Pelota window copies the app: cards 200 × 132, post-its 160, its toolbar icons, agent marks and colours.
-   Claude Code adds a post-it, Codex answers with another, and Finder shows each one land in pelota/notes. */
+/* hero */
 .page main>.hero{margin:2.75rem 0 0;position:relative;left:50%;translate:-50% 0;width:min(1120px,calc(100vw - 2rem))}
 .page main>.hero+h2{padding-top:3.5rem}
-/* ?embed: only the hero, always light, on a transparent page */
+/* embed */
 html.embed{color-scheme:light;background:none}html.embed body{background:none;margin:0;overflow:hidden}
 html.embed .page{max-width:none;padding:0}html.embed .top,html.embed .foot,html.embed main>:not(.hero){display:none}
-html.embed .page main>.hero{margin:12px;left:0;translate:none;width:calc(100vw - 24px)} /* room for the window shadows */
+html.embed .page main>.hero{margin:12px;left:0;translate:none;width:calc(100vw - 24px)} /* shadow room */
 .hz{aspect-ratio:1494/964;position:relative}
 .hs{position:absolute;left:calc(-53px * var(--hz,.65));top:calc(-53px * var(--hz,.65));width:1600px;height:1070px;transform-origin:0 0;scale:var(--hz,.65);
   --a-canvas:light-dark(rgb(249 250 251),rgb(16 16 17));--a-board:light-dark(#fff,rgb(23 23 25));--a-line:light-dark(rgb(0 0 0/.1),rgb(255 255 255/.1));
@@ -48,7 +46,7 @@ html.embed .page main>.hero{margin:12px;left:0;translate:none;width:calc(100vw -
 .hbar span{position:absolute;left:0;right:0;text-align:center;pointer-events:none}
 .hpanel svg path{fill:currentColor}
 
-/* The Pelota window */
+/* app window */
 .happ{left:53px;top:53px;width:1010px;height:830px;background:var(--a-canvas)}
 .happ .hbar{background:light-dark(#fff,#1d1d20);border-bottom:1px solid var(--a-line)}
 .happ .hbar b{font-weight:450;padding:4px 64px;border-radius:99px;background:light-dark(#f0f0f2,#2a2a2e);color:var(--a-ink2)}
@@ -69,7 +67,7 @@ html.embed .page main>.hero{margin:12px;left:0;translate:none;width:calc(100vw -
 .hzoom .zb{display:grid;place-items:center;width:32px;height:32px;color:var(--a-ink2)}.hzoom .zb svg{width:16px;height:16px}
 .hzoom .zv{padding:0 6px;font-size:12px;font-weight:500}
 
-/* The board and its cards, at the app's sizes */
+/* board */
 .hbd{position:absolute;left:48px;top:96px;width:776px;height:473px;border-radius:4px;background:var(--a-board);border:1px solid var(--a-line)}
 .hbd>header{display:flex;align-items:center;gap:8px;height:44px;padding:0 16px}
 .hbd>header b{flex:1;font-size:13px;font-weight:600}
@@ -94,9 +92,9 @@ html.embed .page main>.hero{margin:12px;left:0;translate:none;width:calc(100vw -
 .hsk{position:absolute;color:var(--a-ink)}
 .hsk path{fill:none!important;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 
-/* Other boards on the same canvas, peeking out from behind the terminals */
+/* other boards */
 .hbd.mini{left:848px;width:420px;height:260px}
-/* Terminal windows: the same size, one above the other */
+/* terminals */
 .ht{left:1017px;width:530px;height:380px;background:#1c1c1e;color:#e6e6e6;font:12px/1.65 var(--mono);letter-spacing:0}
 .ht .hbar{background:#2b2b2e;color:#9a9aa0;border-bottom:1px solid #111;--light:#4a4a4f;font-family:var(--sans);letter-spacing:.015em}
 .ht .tx{padding:12px 16px}
@@ -106,9 +104,9 @@ html.embed .page main>.hero{margin:12px;left:0;translate:none;width:calc(100vw -
 .hclaude{top:115px}.hcodex{top:523px}
 .caret{display:inline-block;width:7px;height:14px;background:currentColor;vertical-align:-2px}
 
-/* Finder: the board's pelota/ folder, the notes arriving as files */
+/* finder */
 .hfind{left:149px;top:695px;width:620px;font-size:13px;--f-bg:light-dark(#fff,#1e1e1e);
-  /* Finder's alternating rows, on the list itself: they run on into the empty space, and stay in step while rows slide in */
+  /* finder stripes */
   background:var(--f-bg) repeating-linear-gradient(transparent 0 26px,light-dark(#f4f5f5,#262628) 26px 52px) 0 62px/100% calc(100% - 62px) no-repeat;transition:height .3s}
 .hfind .cols{background:var(--f-bg)}
 .hfind .hbar{background:light-dark(#f6f6f7,#2a2a2d);border-bottom:1px solid light-dark(#e2e2e5,#111)}
@@ -125,7 +123,7 @@ html.embed .page main>.hero{margin:12px;left:0;translate:none;width:calc(100vw -
 .hs .fi{width:18px;height:18px;flex:none;object-fit:contain}.hbar .fi{vertical-align:-4px;margin-right:5px}
 .hfind .fr.in1 .nm{padding-left:18px}.hfind .fr.in2 .nm{padding-left:47px}
 
-/* The story: elements with data-s="n" appear once the scene has class sN (site.js steps through them) */
+/* steps */
 .hs [data-s]{transition:opacity .3s,transform .35s cubic-bezier(.2,.8,.2,1),height .35s cubic-bezier(.2,.8,.2,1),background-color 1.2s}
 .hs .hn[data-s]{transform-origin:50% 70%}
 .hs.s1 .fr[data-s]{background:transparent}
@@ -274,7 +272,7 @@ Tokens live in tokens.json. Every component has a story.</p></div>
   </main>
 
   <footer class="foot">
-    <span>Made with <span role="img" aria-label="love">❤️</span> by <a href="https://www.farhan-ajram.com/">farhan</a>.</span>
+    <span>Made with <svg class="heart" role="img" aria-label="love" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg> by <a href="https://www.farhan-ajram.com/">farhan</a>.</span>
     <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a></span>
   </footer>
 </div>

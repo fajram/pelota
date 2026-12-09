@@ -1,4 +1,4 @@
-// Copy buttons: data-copy holds the text. Each copy is a Plausible "Copy" event, with the command and the page.
+// copy buttons
 {
   for (const b of document.querySelectorAll('.copy')) {
     const idle = b.textContent
@@ -12,8 +12,7 @@
   }
 }
 
-// The hero is drawn at 1600 × 1070 (the app's real sizes), its windows 1494 wide: scale them to the width it gets,
-// then play its story: Claude Code leaves a post-it, Codex answers with another, Finder shows the files.
+// hero
 for (const z of document.querySelectorAll('.hz')) {
   const fit = () => z.style.setProperty('--hz', z.clientWidth / 1494)
   new ResizeObserver(fit).observe(z)
@@ -33,6 +32,6 @@ for (const z of document.querySelectorAll('.hz')) {
     }, steps[n])
   }
   play()
-  // Only play while it's on screen.
+  // play when visible
   new IntersectionObserver(([e]) => { clearTimeout(timer); if (e.isIntersecting) play(); else all() }).observe(z)
 }
