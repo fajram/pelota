@@ -11,10 +11,10 @@
   }
 }
 
-// The hero is drawn at 1600 × 1070 (the app's real sizes): scale it to the width it gets,
+// The hero is drawn at 1600 × 1070 (the app's real sizes), its windows 1494 wide: scale them to the width it gets,
 // then play its story: Claude Code leaves a post-it, Codex answers with another, Finder shows the files.
 for (const z of document.querySelectorAll('.hz')) {
-  const fit = () => z.style.setProperty('--hz', z.clientWidth / 1600)
+  const fit = () => z.style.setProperty('--hz', z.clientWidth / 1494)
   new ResizeObserver(fit).observe(z)
   fit()
   const scene = z.querySelector('.hs')

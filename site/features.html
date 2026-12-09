@@ -10,17 +10,22 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..600&family=Shantell+Sans:wght@500&display=swap">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="site.css">
+<!-- Privacy-friendly analytics by Plausible -->
+<script async src="https://plausible.io/js/pa-ZDX3jtd2O6Z6m7ac7ULhf.js"></script>
+<script>
+  window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+  plausible.init()
+</script>
 <style>
 /* Features: a name, a line, then a picture of it happening (each loops; still when motion is reduced) */
 .page main>.feature{margin-top:3rem}
 .page main>h1.sr+.feature{margin-top:0}
-.feature h3+p{color:var(--ink-2)}
 .feature figure{margin:1rem 0 0}
 /* No window or canvas behind them: the boards and panels sit on the page */
 .stage{position:relative}
 .board{position:absolute;background:var(--card);border-radius:10px;box-shadow:var(--shadow);border:1px solid light-dark(transparent,rgb(255 255 255/.08))}
 .board b{position:absolute;left:12px;top:9px;font-size:11px;font-weight:500;color:var(--ink)}
-.note{position:absolute;width:84px;height:84px;padding:7px;background:var(--note);color:var(--note-ink);border-radius:2px;box-shadow:0 1px 2px rgb(0 0 0/.08),0 3px 8px rgb(0 0 0/.08);font:500 11px/1.25 var(--hand);display:flex;flex-direction:column;justify-content:space-between}
+.note{position:absolute;width:84px;height:84px;padding:7px;background:var(--note);color:var(--note-ink);border-radius:2px;box-shadow:0 1px 2px rgb(0 0 0/.08),0 3px 8px rgb(0 0 0/.08);font:500 9.5px/1.25 var(--hand);display:flex;flex-direction:column;justify-content:space-between}
 .note small{display:flex;align-items:center;gap:4px;font:9px var(--sans);color:hsl(45 25% 30%)}
 .card{position:absolute;width:104px;height:66px;padding:7px 8px;background:var(--card);border-radius:6px;box-shadow:var(--shadow);font-size:9.5px;line-height:1.4;color:var(--ink-2);overflow:hidden}
 .card strong{display:block;font-size:10px;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -44,6 +49,7 @@
 .finder{--pick:light-dark(#e8eefc,#2a3350)}
 .finder p.picked{background:var(--pick);color:var(--ink)}
 .emo{flex:none;width:16px;text-align:center;font-size:12px;line-height:1;letter-spacing:0}
+img.emo{height:16px;object-fit:contain}
 .ghost{position:absolute;left:12px;top:69px;display:flex;align-items:center;gap:7px;padding:4px 9px;border-radius:6px;background:var(--card);box-shadow:var(--shadow);font-size:10.5px;color:var(--ink);opacity:0}
 .cursor{position:absolute;left:78px;top:82px;width:12px;height:18px;opacity:0}
 .drop .board{right:0;top:12px;width:290px;height:150px;opacity:0}
@@ -126,7 +132,7 @@
 <body>
 <div class="page">
   <header class="top">
-    <a class="mark" href="/" aria-label="Pelota, home"><span aria-hidden="true">Pel<span class="ball">&#x26BD;&#xFE0E;</span>ta</span><span class="tag">beta</span></a>
+    <a class="mark" href="/" aria-label="Pelota, home"><span aria-hidden="true">Pelota</span><span class="tag">beta</span></a>
     <nav aria-label="Site">
       <a href="/features" aria-current="page">Features</a>
       <a href="/docs">Docs</a>
@@ -224,12 +230,12 @@
       <figure aria-label="A folder is dragged from Finder onto the canvas and becomes a board">
           <div class="stage drop" aria-hidden="true">
             <div class="finder">
-              <p><span class="emo">📁</span>blog</p>
-              <p class="picked"><span class="emo">📁</span>checkout-web</p>
-              <p><span class="emo">📁</span>design-system</p>
-              <p><span class="emo">📁</span>mobile-app</p>
+              <p><img class="emo" src="/img/folder.png" alt="">blog</p>
+              <p class="picked"><img class="emo" src="/img/folder.png" alt="">checkout-web</p>
+              <p><img class="emo" src="/img/folder.png" alt="">design-system</p>
+              <p><img class="emo" src="/img/folder.png" alt="">mobile-app</p>
             </div>
-            <div class="ghost"><span class="emo">📁</span>checkout-web</div>
+            <div class="ghost"><img class="emo" src="/img/folder.png" alt="">checkout-web</div>
             <svg class="cursor" viewBox="0 0 12 18"><path d="M1 1v14l4-4 3 6 2-1-3-6h5z" fill="#111" stroke="#fff" stroke-width="1"/></svg>
             <div class="board">
               <b>checkout-web</b><span class="badge">~/code/checkout-web</span>
@@ -246,7 +252,7 @@
       <figure aria-label="A post-it added on the board appears as a file in the pelota folder, and a file added to the folder appears on the board">
         <div class="stage sync" aria-hidden="true">
           <div class="finder">
-            <p class="path"><span class="emo">📁</span>pelota</p>
+            <p class="path"><img class="emo" src="/img/folder.png" alt="">pelota</p>
             <p class="sub"><span class="emo">📄</span>notes/ship-apple-pay.md</p>
             <p class="sub"><span class="emo">📄</span>notes/use-pnpm.md</p>
             <p class="sub"><span class="emo">✏️</span>sketches/checkout-flow.svg</p>
@@ -326,8 +332,8 @@
     <p class="muted" style="margin-top:3rem">Ready to try it? <a href="/#how">Get started</a>, or read the <a href="/docs">docs</a>.</p>
   </main>
   <footer class="foot">
-    <span>Not affiliated with Anthropic or OpenAI.</span>
-    <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a> · <a href="mailto:fajram@gmail.com?subject=Pelota%20feedback">Feedback</a></span>
+    <span>Made with <span role="img" aria-label="love">❤️</span> by <a href="https://www.farhan-ajram.com/">farhan</a>.</span>
+    <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a></span>
   </footer>
 </div>
 <script src="site.js"></script>

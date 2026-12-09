@@ -10,11 +10,17 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..600&family=Shantell+Sans:wght@500&display=swap">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="site.css">
+<!-- Privacy-friendly analytics by Plausible -->
+<script async src="https://plausible.io/js/pa-ZDX3jtd2O6Z6m7ac7ULhf.js"></script>
+<script>
+  window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+  plausible.init()
+</script>
 </head>
 <body>
 <div class="page">
   <header class="top">
-    <a class="mark" href="/" aria-label="Pelota, home"><span aria-hidden="true">Pel<span class="ball">&#x26BD;&#xFE0E;</span>ta</span><span class="tag">beta</span></a>
+    <a class="mark" href="/" aria-label="Pelota, home"><span aria-hidden="true">Pelota</span><span class="tag">beta</span></a>
     <nav aria-label="Site">
       <a href="/features">Features</a>
       <a href="/docs" aria-current="page">Docs</a>
@@ -22,8 +28,7 @@
   </header>
 
   <main>
-    <h1>Docs</h1>
-    <p>Install, what a board holds, and every command.</p>
+    <h1 class="sr">Docs</h1>
 
     <h2 id="install">Install</h2>
     <div class="code"><code><span class="ln">$</span>npx pelota</code><button class="copy" data-copy="npx pelota" aria-label="Copy npx pelota">Copy</button></div>
@@ -70,6 +75,7 @@
       <dt>Does it change my repo?</dt><dd>Only your AGENTS.md (or CLAUDE.md), when the board's instructions are edited, and a pelota/ folder with the board's cards.</dd>
       <dt>Which agents work with it?</dt><dd>Claude Code and Codex, on your Mac. Cloud agents can't reach it yet.</dd>
       <dt>Windows or Linux?</dt><dd>The canvas runs anywhere Node does, but opening agents from it is macOS-only for now.</dd>
+      <dt>Is it made by Anthropic or OpenAI?</dt><dd>No. Pelota is an independent project, not affiliated with Anthropic or OpenAI.</dd>
       <dt>An agent has a red dot</dt><dd>Setting it up failed. Hover it to see why, then drag it onto a board to try again.</dd>
     </dl>
 
@@ -82,8 +88,8 @@
   </main>
 
   <footer class="foot">
-    <span>Not affiliated with Anthropic or OpenAI.</span>
-    <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a> · <a href="mailto:fajram@gmail.com?subject=Pelota%20feedback">Feedback</a></span>
+    <span>Made with <span role="img" aria-label="love">❤️</span> by <a href="https://www.farhan-ajram.com/">farhan</a>.</span>
+    <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a></span>
   </footer>
 </div>
 <script src="site.js"></script>

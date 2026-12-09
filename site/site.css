@@ -1,12 +1,10 @@
-@font-face{font-family:'Du Nord';src:url(/fonts/DuNord-Regular-Trial.ttf) format('truetype');font-weight:100 450;font-display:swap}
-@font-face{font-family:'Du Nord';src:url(/fonts/DuNord-DemiBold-Trial.ttf) format('truetype');font-weight:451 900;font-display:swap}
-@font-face{font-family:'ABC Stefan';src:url(/fonts/ABCStefanTrial-Simple.otf) format('opentype');font-weight:100 900;font-display:swap}
+@font-face{font-family:'Du Nord';src:url(/fonts/DuNord-Regular.woff2) format('woff2');font-weight:100 450;font-display:swap}
+@font-face{font-family:'Du Nord';src:url(/fonts/DuNord-DemiBold.woff2) format('woff2');font-weight:451 900;font-display:swap}
 /* VOICE   plain and exact, short sentences, like a README written by the person who made it
    IDEA    one narrow column of monospace text; the sample board is the only picture
    COLOUR  white ground, ink at a few opacities, hairlines; post-it yellow is the one warm field
    TYPE    Du Nord 14/22 (Regular, DemiBold for anything bolder); Geist Mono only for code and the terminal;
-           ABC Stefan for the wordmark and post-its. Trial fonts: local only (gitignored), so the live site
-           falls back to system sans and Shantell Sans until licensed files replace them
+           Du Nord DemiBold for the wordmark; Shantell Sans for post-its and sketches
    LAYOUT  a header (wordmark left, links right), the column, a footer; nothing else */
 :root{color-scheme:light dark;
   --bg:light-dark(#fff,#111113);--ink:light-dark(rgb(0 0 0/.88),#ededee);--text:light-dark(#3a3a3a,#cfcfd2);
@@ -15,7 +13,7 @@
   --frame:light-dark(#f6f6f7,#18181b);--card:light-dark(#fff,#222225);--dot:light-dark(#e4e4e1,#2c2c30);
   --note:#fff3bc;--note-ink:#2a2513;--focus:light-dark(hsl(214,84%,50%),hsl(214,90%,66%));
   --mono:'Geist Mono',ui-monospace,'SF Mono',Menlo,monospace;
-  --sans:'Du Nord',system-ui,-apple-system,sans-serif;--hand:'ABC Stefan','Shantell Sans',cursive;
+  --sans:'Du Nord',system-ui,-apple-system,sans-serif;--hand:'Shantell Sans',cursive;
   --shadow:0 0 0 1px rgb(0 0 0/.04),0 1px 2px rgb(0 0 0/.08),0 2px 6px rgb(0 0 0/.04)}
 *{box-sizing:border-box;min-width:0}
 html{background:var(--bg);scroll-behavior:smooth;scroll-padding-top:2rem}
@@ -25,6 +23,7 @@ b,strong{font-weight:500;color:var(--ink)}
 code{font-family:var(--mono);font-size:13px;letter-spacing:0;color:var(--ink);overflow-wrap:anywhere}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:3px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+h1.sr+h2{padding-top:0}
 
 a{color:inherit;text-decoration:underline;text-decoration-color:var(--link);text-underline-offset:3px;transition:text-decoration-color .2s,color .2s}
 a:hover{text-decoration-color:currentColor}
@@ -33,10 +32,9 @@ a:hover{text-decoration-color:currentColor}
 .page{max-width:36rem;margin:0 auto;padding:2.5rem 1.5rem 4rem}
 
 /* Header: wordmark and beta tag, then the links */
-.top{display:flex;align-items:center;justify-content:space-between;gap:.75rem 1rem;flex-wrap:wrap;margin-bottom:4.5rem}
-.mark{display:flex;align-items:baseline;gap:.5rem;text-decoration:none;color:var(--ink)}
-.mark span:first-child{font:500 22px/1 var(--hand);letter-spacing:0}
-.mark .ball{font-variant-emoji:text}
+.top{display:flex;align-items:baseline;justify-content:space-between;gap:.75rem 1rem;flex-wrap:wrap;margin-bottom:4.5rem}
+.mark{display:flex;align-items:baseline;gap:.3125rem;text-decoration:none;color:var(--ink)}
+.mark span:first-child{font:600 24px/1 var(--sans);letter-spacing:.2px}
 .mark .tag{font-size:11px;line-height:1;color:var(--ink-3)}
 .top nav{display:flex;flex-wrap:wrap;gap:.35rem 1.25rem}
 .top nav a{white-space:nowrap}
@@ -46,7 +44,6 @@ a:hover{text-decoration-color:currentColor}
 /* Spacing between blocks */
 .page main>*+*{margin-top:1rem}
 h1{font-size:16px;color:var(--ink);font-weight:500}
-h1+p{color:var(--ink-2)}
 h2{color:var(--ink);font-weight:500;padding-top:2.5rem}
 h3{color:var(--ink);font-weight:500}
 .muted{color:var(--ink-2)}

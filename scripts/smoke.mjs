@@ -294,7 +294,7 @@ try {
   const dockNames = await page.locator('.dock-agent').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
   check(dockNames.join(',') === 'Claude Code,Codex', 'the agents are Claude Code and Codex')
   check(await page.locator('.dock').evaluate((d) => { const t = document.querySelector('.toolbar').getBoundingClientRect(), r = d.getBoundingClientRect(); return r.left >= t.right && Math.abs(r.top - t.top) < 4 }), 'they sit to the right of the toolbar')
-  check(await page.locator('.brand').evaluate((e) => { const r = e.getBoundingClientRect(), b = document.querySelector('.board-bar').getBoundingClientRect(); return e.querySelector('.brand-name')?.getAttribute('aria-label') === 'Pelota' && e.querySelector('.brand-ball')?.textContent === '\u26BD\uFE0E' && e.querySelector('.brand-tag')?.textContent === 'beta' && r.left < 40 && r.right < b.left && Math.abs((r.top + r.bottom) / 2 - (b.top + b.bottom) / 2) < 2 }), 'the Pelota wordmark (its O a soccer ball) and "beta" sit top left, level with the top bar')
+  check(await page.locator('.brand').evaluate((e) => { const r = e.getBoundingClientRect(), b = document.querySelector('.board-bar').getBoundingClientRect(); return e.querySelector('.brand-name')?.textContent === 'Pelota' && e.querySelector('.brand-tag')?.textContent === 'beta' && r.left < 40 && r.right < b.left && Math.abs((r.top + r.bottom) / 2 - (b.top + b.bottom) / 2) < 2 }), 'the Pelota wordmark and "beta" sit top left, level with the top bar')
   check((await page.locator('.dock-name').count()) === 0, 'as icons only, without names')
   const dragTo = async (agent, title) => {
     const a = await page.locator('.dock-agent', { hasText: agent }).first().boundingBox()
@@ -781,6 +781,13 @@ try {
   await dropFolderAt('landing', ['README.md', 'src', 'pelota'], spot.x, spot.y)
   check(await until(() => page.locator('.toast', { hasText: 'already a board' }).count().then((c) => c === 1)), 'dropping it again says it is already a board')
   check(disk().boards.flatMap((b) => b.nodes).filter((n) => n.type === 'primer' && n.data.folder === LANDING).length === 1, 'and makes no second board')
+  // Deleting a board takes every card with it, AGENTS.md too (which can't be deleted on its own)
+  const landingCards = () => page.evaluate((id) => window.primerStore.getState().nodes.filter((n) => n.parentId === id).map((n) => n.type + (n.data.guide ? ':guide' : '')), landing.id)
+  check((await landingCards()).includes('file:guide'), 'the dropped board has an AGENTS.md card')
+  await box('landing').locator('.primer-title').click()
+  await page.keyboard.press('Backspace')
+  check(await until(() => landingCards().then((c) => c.length === 0)), 'deleting a board removes all its cards, AGENTS.md included')
+  check(await until(() => !disk().boards.flatMap((b) => b.nodes).some((n) => n.id === landing.id || n.parentId === landing.id)) && existsSync(join(LANDING, 'pelota', 'notes', 'hello.md')), "and the board's folder keeps its files")
 
   // 21. Choosing a folder that already has a board shows that board's cards (the old folder keeps its own)
   const SHARED = join(HOME, 'code', 'shared')

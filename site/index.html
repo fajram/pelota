@@ -10,26 +10,32 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..600&family=Shantell+Sans:wght@500&display=swap">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="site.css">
+<!-- Privacy-friendly analytics by Plausible -->
+<script async src="https://plausible.io/js/pa-ZDX3jtd2O6Z6m7ac7ULhf.js"></script>
+<script>
+  window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+  plausible.init()
+</script>
 <style>
-/* Hero: the product on a desktop, drawn at the app's real sizes (1600 × 1070, 53px clear on every side) and scaled to fit (site.js sets --hz and plays it).
+/* Hero: the product on a desktop, drawn at the app's real sizes (1600 × 1070; the windows fill 1494 × 964 of it, 53px in from every side) and scaled to fit (site.js sets --hz and plays it).
    The Pelota window copies the app: cards 200 × 132, post-its 160, its toolbar icons, agent marks and colours.
    Claude Code adds a post-it, Codex answers with another, and Finder shows each one land in pelota/notes. */
 .page main>.hero{margin:2.75rem 0 0;position:relative;left:50%;translate:-50% 0;width:min(1120px,calc(100vw - 2rem))}
 .page main>.hero+h2{padding-top:3.5rem}
-.hz{aspect-ratio:1600/1070;border-radius:12px;background:var(--frame);overflow:hidden;position:relative}
-.hs{position:absolute;left:0;top:0;width:1600px;height:1070px;transform-origin:0 0;scale:var(--hz,.65);
+.hz{aspect-ratio:1494/964;position:relative}
+.hs{position:absolute;left:calc(-53px * var(--hz,.65));top:calc(-53px * var(--hz,.65));width:1600px;height:1070px;transform-origin:0 0;scale:var(--hz,.65);
   --a-canvas:light-dark(rgb(249 250 251),rgb(16 16 17));--a-board:light-dark(#fff,rgb(23 23 25));--a-line:light-dark(rgb(0 0 0/.1),rgb(255 255 255/.1));
   --a-card:light-dark(rgb(252 252 252),rgb(32 32 37));--a-ink:light-dark(rgb(28 28 28),rgb(241 238 238));--a-ink2:light-dark(rgb(110 116 119),rgb(189 192 194));
   --a-ink3:light-dark(rgb(136 141 145),rgb(122 129 133));--a-note:light-dark(#fff3bc,rgb(238 223 160));--a-you:light-dark(#333,rgb(241 238 238));
   --a-sh:0 1px 2px rgb(0 0 0/.25),0 1px 3px rgb(0 0 0/.09);
   --a-sh-lg:0 0 2px rgb(0 0 0/.12),0 2px 3px rgb(0 0 0/.16),0 2px 6px rgb(0 0 0/.07),inset 0 0 0 1px #fff;
-  --w-sh:0 0 0 .5px rgb(0 0 0/.2),0 22px 60px rgb(0 0 0/.16),0 6px 16px rgb(0 0 0/.08);
-  --light:light-dark(#cfcfd3,#4a4a4f);
+  --w-sh:0 0 0 .5px rgba(0,0,0,.12),0 6px 14px -6px rgba(0,0,0,.14),0 2px 4px -1px rgba(0,0,0,.06);
+  --light:light-dark(#e1e1e4,#4a4a4f);
   font:450 13px/1.45 var(--sans);letter-spacing:.015em;color:var(--a-ink)}
 @media (prefers-color-scheme:dark){.hs{
   --a-sh:0 1px 2px rgb(0 0 0/.16),0 1px 3px rgb(0 0 0/.22),inset 0 0 0 1px rgb(53 52 66);
   --a-sh-lg:0 1px 3px rgb(0 0 0/.5),0 2px 6px rgb(0 0 0/.25),inset 0 0 0 1px rgb(53 52 66);
-  --w-sh:0 0 0 1px rgb(255 255 255/.1),0 22px 60px rgb(0 0 0/.5),0 6px 16px rgb(0 0 0/.3)}}
+  --w-sh:0 0 0 1px rgb(255 255 255/.1),0 6px 14px -6px rgba(0,0,0,.14),0 2px 4px -1px rgba(0,0,0,.06)}}
 .hw{position:absolute;border-radius:12px;overflow:hidden;box-shadow:var(--w-sh)}
 .hbar{position:relative;display:flex;align-items:center;gap:8px;height:34px;padding:0 14px;font-size:12px;color:var(--a-ink3)}
 .hbar i{width:12px;height:12px;border-radius:50%;background:var(--light)}
@@ -41,9 +47,8 @@
 .happ .hbar{background:light-dark(#fff,#1d1d20);border-bottom:1px solid var(--a-line)}
 .happ .hbar b{font-weight:450;padding:4px 64px;border-radius:99px;background:light-dark(#f0f0f2,#2a2a2e);color:var(--a-ink2)}
 .hcv{position:relative;height:796px}
-.hmark{position:absolute;left:20px;top:14px;height:48px;display:flex;align-items:center;gap:8px;font:500 22px/1 var(--hand);letter-spacing:-.4px}
-.hmark .ball{font-variant-emoji:text}
-.hmark small{font:450 11.5px/1 var(--sans);letter-spacing:0;color:var(--a-ink3);margin-top:6px}
+.hmark{position:absolute;left:20px;top:14px;height:48px;display:flex;flex-wrap:wrap;align-items:baseline;align-content:center;gap:6px;font:600 24px/1 var(--sans);letter-spacing:.2px}
+.hmark small{font:450 11.5px/1 var(--sans);letter-spacing:0;color:var(--a-ink3)}
 .htop{position:absolute;left:50%;top:14px;translate:-50% 0;display:flex;gap:8px}
 .hpanel{display:flex;align-items:center;height:48px;padding:4px;border-radius:11px;background:var(--a-card);box-shadow:var(--a-sh-lg)}
 .hpanel .bn{display:flex;align-items:center;height:40px;padding:0 14px;font-weight:600}
@@ -73,9 +78,9 @@
 .hpv{flex:1;margin:0;font-size:11.5px;line-height:1.45;color:var(--a-ink2);white-space:pre-line;overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
 .hfc footer,.hn footer{display:flex;align-items:center;gap:5px;font-size:10.5px;font-weight:500;white-space:nowrap;color:var(--a-ink3)}
 .hfc footer i,.hn footer i{width:10px;height:10px;border-radius:50%;flex:none;background:var(--a-you)}
-.hn{position:absolute;width:160px;height:160px;display:flex;flex-direction:column;padding:14px 14px 10px;border-radius:2px;background:var(--a-note);color:#1d1b16;box-shadow:var(--a-sh);font:500 17px/1.3 var(--hand);letter-spacing:0}
+.hn{position:absolute;width:160px;height:160px;display:flex;flex-direction:column;padding:14px 14px 10px;border-radius:2px;background:var(--a-note);color:#1d1b16;box-shadow:var(--a-sh);font:500 14px/1.3 var(--hand);letter-spacing:0}
 .hn p{flex:1;margin:0;font:inherit;line-height:inherit}
-.hn .glyph{font-variant-emoji:text}
+.hn .emo{font-family:'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif}
 .hn footer{margin-top:6px;font-family:var(--sans);color:rgb(29 27 22/.6)}
 .hn footer i{background:#333}
 .hs .cc i{background:rgb(217 119 87)}.hs .cx i{background:#5468ff}
@@ -96,7 +101,10 @@
 .caret{display:inline-block;width:7px;height:14px;background:currentColor;vertical-align:-2px}
 
 /* Finder: the board's pelota/ folder, the notes arriving as files */
-.hfind{left:149px;top:689px;width:620px;height:328px;background:light-dark(#fff,#1e1e1e);font-size:13px}
+.hfind{left:149px;top:695px;width:620px;font-size:13px;--f-bg:light-dark(#fff,#1e1e1e);
+  /* Finder's alternating rows, on the list itself: they run on into the empty space, and stay in step while rows slide in */
+  background:var(--f-bg) repeating-linear-gradient(transparent 0 26px,light-dark(#f4f5f5,#262628) 26px 52px) 0 62px/100% calc(100% - 62px) no-repeat;transition:height .3s}
+.hfind .cols{background:var(--f-bg)}
 .hfind .hbar{background:light-dark(#f6f6f7,#2a2a2d);border-bottom:1px solid light-dark(#e2e2e5,#111)}
 .hfind .hbar span{font-weight:600;color:var(--a-ink);font-size:13px}
 .hfind .cols,.hfind .fr{display:flex;align-items:center;padding:0 16px}
@@ -105,8 +113,10 @@
 .hfind .cols span:last-child,.hfind .fr .dt{width:160px;flex:none}
 .hfind .fr{height:26px;overflow:hidden;color:var(--a-ink)}
 .hfind .fr .dt{color:var(--a-ink3);font-size:12px}
-.hfind .fr .tw{width:10px;color:var(--a-ink3);font-size:9px;flex:none}
+.hfind .fr .tw{width:10px;display:flex;justify-content:center;color:var(--a-ink3);flex:none}
+.hfind .cv{width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:-45deg}.hfind .cv.open{rotate:45deg;margin-top:-3px}
 .hfind .fr .em{font-size:14px;letter-spacing:0}
+.hs .fi{width:18px;height:18px;flex:none;object-fit:contain}.hbar .fi{vertical-align:-4px;margin-right:5px}
 .hfind .fr.in1 .nm{padding-left:18px}.hfind .fr.in2 .nm{padding-left:47px}
 
 /* The story: elements with data-s="n" appear once the scene has class sN (site.js steps through them) */
@@ -125,7 +135,7 @@
 <body>
 <div class="page">
   <header class="top">
-    <a class="mark" href="/" aria-label="Pelota, home"><span aria-hidden="true">Pel<span class="ball">&#x26BD;&#xFE0E;</span>ta</span><span class="tag">beta</span></a>
+    <a class="mark" href="/" aria-label="Pelota, home"><span aria-hidden="true">Pelota</span><span class="tag">beta</span></a>
     <nav aria-label="Site">
       <a href="/features">Features</a>
       <a href="/docs">Docs</a>
@@ -134,7 +144,7 @@
 
   <main>
     <h1>Good ideas need a rally</h1>
-    <p>One agent tends to agree with itself. Pelota gives Claude Code and Codex one shared board for each project, with its AGENTS.md, post-its, files and sketches. They pass the work back and forth, question each other's calls, and pick up where the other stopped.</p>
+    <p>One agent tends to agree with itself, and forgets everything when the session ends. Pelota keeps your project's context on one shared board for Claude Code and Codex: its AGENTS.md, post-its, files and sketches, as plain files in your project's folder. They pass the work back and forth, question each other's calls, and pick up where the other stopped.</p>
     <p class="muted">Free, for macOS. Still experimental.</p>
 
     <figure class="hero" aria-label="Pelota on a Mac: a project board with its AGENTS.md, post-its, a conversation, a sketch and a link. In Terminal, Claude Code adds the Apple Pay button and leaves a post-it; Codex picks up from it and leaves another. Finder shows each post-it arrive as a file in the project's pelota folder.">
@@ -143,7 +153,7 @@
         <div class="hw happ">
           <div class="hbar"><i></i><i></i><i></i><span><b>localhost:4417</b></span></div>
           <div class="hcv">
-            <div class="hmark"><span>Pel<span class="ball">&#x26BD;&#xFE0E;</span>ta</span><small>beta</small></div>
+            <div class="hmark"><span>Pelota</span><small>beta</small></div>
             <div class="htop">
               <div class="hpanel"><span class="bn">Canvas #1</span><span class="sw"><svg viewBox="0 0 12 12"><path d="M6 8.825c-.2 0-.4-.1-.5-.2l-3.3-3.3c-.3-.3-.3-.8 0-1.1.3-.3.8-.3 1.1 0l2.7 2.7 2.7-2.7c.3-.3.8-.3 1.1 0 .3.3.3.8 0 1.1l-3.2 3.2c-.2.2-.4.3-.6.3Z"/></svg></span></div>
               <div class="hpanel"><span class="tb"><svg viewBox="0 0 16 16"><path d="M1.75 0h12.5C15.216 0 16 .784 16 1.75v12.5A1.75 1.75 0 0 1 14.25 16H1.75A1.75 1.75 0 0 1 0 14.25V1.75C0 .784.784 0 1.75 0ZM1.5 1.75v12.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25H1.75a.25.25 0 0 0-.25.25ZM11.75 3a.75.75 0 0 1 .75.75v7.5a.75.75 0 0 1-1.5 0v-7.5a.75.75 0 0 1 .75-.75Zm-8.25.75a.75.75 0 0 1 1.5 0v5.5a.75.75 0 0 1-1.5 0ZM8 3a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 3Z"/></svg></span><span class="tb"><svg viewBox="0 0 16 16"><path d="M0 3.75C0 2.784.784 2 1.75 2h12.5c.966 0 1.75.784 1.75 1.75v8.5A1.75 1.75 0 0 1 14.25 14H1.75A1.75 1.75 0 0 1 0 12.25Zm1.75-.25a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25v-8.5a.25.25 0 0 0-.25-.25ZM3.5 6.25a.75.75 0 0 1 .75-.75h7a.75.75 0 0 1 0 1.5h-7a.75.75 0 0 1-.75-.75Zm.75 2.25h4a.75.75 0 0 1 0 1.5h-4a.75.75 0 0 1 0-1.5Z"/></svg></span><span class="tb"><svg viewBox="0 0 16 16"><path d="M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z"/></svg></span><span class="tb"><svg viewBox="0 0 16 16"><path d="M16 13.25A1.75 1.75 0 0 1 14.25 15H1.75A1.75 1.75 0 0 1 0 13.25V2.75C0 1.784.784 1 1.75 1h12.5c.966 0 1.75.784 1.75 1.75ZM1.75 2.5a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h.94l.03-.03 6.077-6.078a1.75 1.75 0 0 1 2.412-.06L14.5 10.31V2.75a.25.25 0 0 0-.25-.25Zm12.5 11a.25.25 0 0 0 .25-.25v-.917l-4.298-3.889a.25.25 0 0 0-.344.009L4.81 13.5ZM7 6a2 2 0 1 1-3.999.001A2 2 0 0 1 7 6ZM5.5 6a.5.5 0 1 0-1 0 .5.5 0 0 0 1 0Z"/></svg></span><span class="tb"><svg viewBox="0 0 16 16"><path d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.253.253 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"/></svg></span><span class="tb"><svg viewBox="0 0 16 16"><path d="M4 8H2.5a1 1 0 0 0-1 1v5.25a.75.75 0 0 1-1.5 0V9a2.5 2.5 0 0 1 2.5-2.5H4V5.133a1.75 1.75 0 0 1 1.533-1.737l2.831-.353.76-.913c.332-.4.825-.63 1.344-.63h.782c.966 0 1.75.784 1.75 1.75V4h2.25a.75.75 0 0 1 0 1.5H13v4h2.25a.75.75 0 0 1 0 1.5H13v.75a1.75 1.75 0 0 1-1.75 1.75h-.782c-.519 0-1.012-.23-1.344-.63l-.761-.912-2.83-.354A1.75 1.75 0 0 1 4 9.867Zm6.276-4.91-.95 1.14a.753.753 0 0 1-.483.265l-3.124.39a.25.25 0 0 0-.219.248v4.734c0 .126.094.233.219.249l3.124.39a.752.752 0 0 1 .483.264l.95 1.14a.25.25 0 0 0 .192.09h.782a.25.25 0 0 0 .25-.25v-8.5a.25.25 0 0 0-.25-.25h-.782a.25.25 0 0 0-.192.09Z"/></svg></span></div>
@@ -154,7 +164,7 @@
               <header><b>Checkout</b><span class="dots"><i></i><i></i></span><span class="badge">~/code/checkout</span></header>
               <div class="hfc" style="left:24px;top:64px"><header><span class="hfi">📖</span><span class="hfn">AGENTS.md</span></header><p class="hpv">checkout
 Next.js checkout. Use pnpm. Never log card data. Run the tests before every push.</p></div>
-              <div class="hn" style="left:240px;top:64px"><p>Ship Apple Pay by Friday <span class="glyph">⚡&#xFE0E;</span></p><footer><i></i>You<em>2h ago</em></footer></div>
+              <div class="hn" style="left:240px;top:64px"><p>Ship Apple Pay by Friday <span class="emo">⚡&#xFE0F;</span></p><footer><i></i>You<em>2h ago</em></footer></div>
               <div class="hn cc" style="left:416px;top:64px" data-s="6"><p>Apple Pay is in, 12 tests pass ✅</p><footer><i></i>Claude<em>just now</em></footer></div>
               <div class="hn cx" style="left:592px;top:64px" data-s="12"><p>Send receipts from the webhook 📬</p><footer><i></i>Codex<em>just now</em></footer></div>
               <div class="hfc cc" style="left:24px;top:240px"><header><span class="hfi">💬</span><span class="hfn">Conversation — Dec 8, 6:20 PM</span></header><p class="hpv">You: Plan the Apple Pay checkout
@@ -187,16 +197,16 @@ Tokens live in tokens.json. Every component has a story.</p></div>
         </div>
 
         <div class="hw hfind">
-          <div class="hbar"><i></i><i></i><i></i><span>📁 checkout</span></div>
+          <div class="hbar"><i></i><i></i><i></i><span><img class="fi" src="/img/folder.png" alt="">checkout</span></div>
           <div class="cols"><span>Name</span><span>Date Modified</span></div>
-          <div class="fr"><span class="nm"><span class="tw">▼</span><span class="em">📁</span>pelota</span><span class="dt">Today at 09:42</span></div>
-          <div class="fr in1"><span class="nm"><span class="tw">▶</span><span class="em">📁</span>conversations</span><span class="dt">Yesterday at 18:20</span></div>
-          <div class="fr in1"><span class="nm"><span class="tw">▶</span><span class="em">📁</span>links</span><span class="dt">Today at 08:02</span></div>
-          <div class="fr in1"><span class="nm"><span class="tw">▼</span><span class="em">📁</span>notes</span><span class="dt">Today at 09:42</span></div>
+          <div class="fr"><span class="nm"><span class="tw"><i class="cv open"></i></span><img class="em fi" src="/img/folder.png" alt="">pelota</span><span class="dt">Today at 09:42</span></div>
+          <div class="fr in1"><span class="nm"><span class="tw"><i class="cv"></i></span><img class="em fi" src="/img/folder.png" alt="">conversations</span><span class="dt">Yesterday at 18:20</span></div>
+          <div class="fr in1"><span class="nm"><span class="tw"><i class="cv"></i></span><img class="em fi" src="/img/folder.png" alt="">links</span><span class="dt">Today at 08:02</span></div>
+          <div class="fr in1"><span class="nm"><span class="tw"><i class="cv open"></i></span><img class="em fi" src="/img/folder.png" alt="">notes</span><span class="dt">Today at 09:42</span></div>
           <div class="fr in2" data-s="6"><span class="nm"><span class="em">📄</span>apple-pay-is-in-12-tests.md</span><span class="dt">Today at 09:41</span></div>
           <div class="fr in2" data-s="12"><span class="nm"><span class="em">📄</span>send-receipts-from-the-webhook.md</span><span class="dt">Today at 09:42</span></div>
           <div class="fr in2"><span class="nm"><span class="em">📄</span>ship-apple-pay-by-friday.md</span><span class="dt">Today at 07:30</span></div>
-          <div class="fr in1"><span class="nm"><span class="tw">▶</span><span class="em">📁</span>sketches</span><span class="dt">Today at 08:15</span></div>
+          <div class="fr in1"><span class="nm"><span class="tw"><i class="cv"></i></span><img class="em fi" src="/img/folder.png" alt="">sketches</span><span class="dt">Today at 08:15</span></div>
           <div class="fr in1"><span class="nm"><span class="tw"></span><span class="em">📄</span>launch-plan.md</span><span class="dt">Today at 08:40</span></div>
           <div class="fr"><span class="nm"><span class="tw"></span><span class="em">📄</span>AGENTS.md</span><span class="dt">Today at 07:12</span></div>
         </div>
@@ -258,8 +268,8 @@ Tokens live in tokens.json. Every component has a story.</p></div>
   </main>
 
   <footer class="foot">
-    <span>Not affiliated with Anthropic or OpenAI.</span>
-    <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a> · <a href="mailto:fajram@gmail.com?subject=Pelota%20feedback">Feedback</a></span>
+    <span>Made with <span role="img" aria-label="love">❤️</span> by <a href="https://www.farhan-ajram.com/">farhan</a>.</span>
+    <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a></span>
   </footer>
 </div>
 <script src="site.js"></script>

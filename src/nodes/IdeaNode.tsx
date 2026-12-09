@@ -8,7 +8,7 @@ import { AgentIcon } from '../components/AgentIcon'
 import { daysUnchanged, isStale } from '../model'
 
 /** Text shrinks as it grows, so a note always fits its square (like FigJam stickies). */
-const fontSize = (text: string) => (text.length <= 40 ? 17 : text.length <= 90 ? 14.5 : text.length <= 170 ? 12.5 : 11.5)
+const fontSize = (text: string) => (text.length <= 40 ? 14 : text.length <= 90 ? 12.5 : text.length <= 170 ? 11 : 10.5)
 
 /** A post-it lying mostly on top of another (a pile) is overlapping it by more than half each way. */
 const PILE = 80

@@ -31,3 +31,6 @@ shots/
 *Trial*.ttf
 *Trial*.otf
 *Trial*.woff*
+
+# Original font files (the site and app use their own copies in site/fonts and public/fonts)
+/fonts/
