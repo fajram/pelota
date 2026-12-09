@@ -18,6 +18,7 @@
 </script>
 <style>
 .rel{display:grid;gap:.75rem;padding-top:2.5rem}
+.rel:first-child{padding-top:0}
 .rel .when{color:var(--ink-3)}
 .rel .when b{color:var(--ink);font-weight:500;margin-right:.75rem}
 .rel h3{margin-top:.75rem}
@@ -36,14 +37,13 @@
   </header>
 
   <main>
-    <h1>Changelog</h1>
-    <p>What's new in each release.</p>
+    <h1 class="sr">Changelog</h1>
     <div id="log"><p class="status">Loading the changelog…</p></div>
   </main>
 
   <footer class="foot">
     <span>Made with <svg class="heart" role="img" aria-label="love" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg> by <a href="https://www.farhan-ajram.com/">farhan</a>.</span>
-    <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a></span>
+    <span><a href="/changelog">Changelog</a></span>
   </footer>
 </div>
 <script>
