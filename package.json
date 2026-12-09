@@ -45,7 +45,8 @@
     "bin",
     "dist",
     "plugin",
-    ".claude-plugin"
+    ".claude-plugin",
+    "!dist/fonts/*Trial*"
   ],
   "engines": {
     "node": ">=22"

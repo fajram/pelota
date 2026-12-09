@@ -65,7 +65,11 @@ export default function App() {
     <ReactFlowProvider>
       <Board />
       <div className="brand">
-        Pelota<span className="brand-tag">beta</span>
+        {/* The O is the font's own soccer ball: U+FE0E asks for its text glyph, not the color emoji. */}
+        <span className="brand-name" role="img" aria-label="Pelota">
+          Pel<span className="brand-ball">{'\u26BD\uFE0E'}</span>ta
+        </span>
+        <span className="brand-tag">beta</span>
       </div>
       <div className="topbar">
         <BoardBar />

@@ -42,7 +42,7 @@ export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).
 
 /** A saved conversation's title: when it happened. */
 export const conversationTitle = (at?: string) =>
-  at ? `Conversation · ${new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'Conversation'
+  at ? `Conversation — ${new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'Conversation'
 
 const KEPT_KEY = 'primer-kept-in-home'
 export const keptInHome = (): string[] => {

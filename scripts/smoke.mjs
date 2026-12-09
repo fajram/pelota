@@ -132,6 +132,13 @@ try {
     await until(() => diskNodes().some((n) => n.data.text === 'Launch checklist before Friday' && n.parentId === 'site')),
     "the person's idea is saved to disk, inside its box",
   )
+  const mine = page.locator('.idea', { hasText: 'Launch checklist before Friday' })
+  check(
+    await until(() => mine.locator('.idea-by').textContent().then((t) => t === 'You', () => false)) &&
+      (await mine.locator('footer .agent-dot.is-you').evaluate((e) => getComputedStyle(e).backgroundColor)) === 'rgb(51, 51, 51)',
+    'and it\'s signed "You", with a black dot',
+  )
+  check((await page.locator('.file-card.is-agents-md footer').count()) === 0, 'AGENTS.md has no signature: it belongs to the project')
 
   // 2. The agent sees it
   const tools = (await agent.listTools()).tools.map((t) => t.name)
@@ -287,7 +294,7 @@ try {
   const dockNames = await page.locator('.dock-agent').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
   check(dockNames.join(',') === 'Claude Code,Codex', 'the agents are Claude Code and Codex')
   check(await page.locator('.dock').evaluate((d) => { const t = document.querySelector('.toolbar').getBoundingClientRect(), r = d.getBoundingClientRect(); return r.left >= t.right && Math.abs(r.top - t.top) < 4 }), 'they sit to the right of the toolbar')
-  check(await page.locator('.brand').evaluate((e) => { const r = e.getBoundingClientRect(), b = document.querySelector('.board-bar').getBoundingClientRect(); return e.textContent === 'Pelotabeta' && r.left < 40 && r.right < b.left && Math.abs((r.top + r.bottom) / 2 - (b.top + b.bottom) / 2) < 2 }), 'the Pelota wordmark and "beta" sit top left, level with the top bar')
+  check(await page.locator('.brand').evaluate((e) => { const r = e.getBoundingClientRect(), b = document.querySelector('.board-bar').getBoundingClientRect(); return e.querySelector('.brand-name')?.getAttribute('aria-label') === 'Pelota' && e.querySelector('.brand-ball')?.textContent === '\u26BD\uFE0E' && e.querySelector('.brand-tag')?.textContent === 'beta' && r.left < 40 && r.right < b.left && Math.abs((r.top + r.bottom) / 2 - (b.top + b.bottom) / 2) < 2 }), 'the Pelota wordmark (its O a soccer ball) and "beta" sit top left, level with the top bar')
   check((await page.locator('.dock-name').count()) === 0, 'as icons only, without names')
   const dragTo = async (agent, title) => {
     const a = await page.locator('.dock-agent', { hasText: agent }).first().boundingBox()
@@ -314,6 +321,22 @@ try {
   const uninstalledBefore = uninstalls()
   check(await dragTo('Claude Code', 'Mobile app'), 'the box lights up while an agent is dragged over it')
   check(await until(() => uninstalls() === uninstalledBefore + 1 && readFileSync(CLAUDE_LOG, 'utf8').trimEnd().endsWith('plugin install pelota@pelota')), "opening Claude Code refreshes its stale copy of the plugin first")
+  // Pelota's folder moved (the repo was renamed): Claude Code's marketplace still points at the old one.
+  rmSync(STALE, { recursive: true, force: true })
+  cpSync('plugin', STALE, { recursive: true }) // the copy is current: only the path is wrong
+  const knownSaved = existsSync(KNOWN) ? readFileSync(KNOWN, 'utf8') : null
+  writeFileSync(KNOWN, JSON.stringify({ pelota: { source: { source: 'directory', path: join(HOME, 'old', 'primer') }, installLocation: join(HOME, 'old', 'primer') } }))
+  const logBefore = readFileSync(CLAUDE_LOG, 'utf8').length
+  await dragTo('Claude Code', 'Mobile app')
+  const since = () => readFileSync(CLAUDE_LOG, 'utf8').slice(logBefore)
+  check(await until(() => /plugin marketplace remove pelota[\s\S]*plugin marketplace add [\s\S]*plugin install pelota@pelota/.test(since())) && since().includes(`plugin marketplace add ${process.cwd()}`), "when Pelota's folder moved, opening Claude Code points its plugin at the new folder")
+  writeFileSync(KNOWN, JSON.stringify({ pelota: { source: { source: 'directory', path: process.cwd() } } }))
+  const logNow = readFileSync(CLAUDE_LOG, 'utf8').length
+  await dragTo('Claude Code', 'Mobile app')
+  await page.waitForTimeout(800)
+  check(!readFileSync(CLAUDE_LOG, 'utf8').slice(logNow).includes('plugin uninstall'), 'and leaves it alone when the folder and copy are right')
+  if (knownSaved === null) rmSync(KNOWN, { force: true })
+  else writeFileSync(KNOWN, knownSaved)
   const WS = join(FAKE_HOME, 'Pelota', 'Mobile app')
   check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`terminal ${WS} :: PELOTA_BOX='app' claude`)), "dropping Claude Code on a box opens Claude in the box's folder, with the box")
   check(await until(() => box('Mobile app').locator('.folder-badge').textContent().then((t) => t === '~/Pelota/Mobile app')), 'a box in ~/Pelota shows that folder')
@@ -539,11 +562,19 @@ try {
     await until(() =>
       page.locator('.source', { hasText: 'GitHub' }).evaluate((c) => {
         const h = c.querySelector('header'), d = c.querySelector('.source-detail')
-        return !!h?.querySelector('.file-icon svg') && h.textContent === 'GitHub' && d?.textContent === 'api.githubcopilot.com/mcp$GITHUB_TOKEN' && d.getBoundingClientRect().top - h.getBoundingClientRect().bottom === 6
+        return h?.querySelector('.file-icon')?.textContent.trim() === '🔌' && h.querySelector('.file-name')?.textContent === 'GitHub' && d?.textContent === 'api.githubcopilot.com/mcp$GITHUB_TOKEN' && d.getBoundingClientRect().top - h.getBoundingClientRect().bottom === 6
       }).catch(() => false),
     ),
-    'an MCP card is laid out like a file card: icon and name, then its address and token below',
+    'an MCP card is laid out like a file card: its emoji (🔌) and name, then its address and token below',
   )
+  const ghCard = page.locator('.source', { hasText: 'GitHub' })
+  await ghCard.hover()
+  check(
+    await until(() => ghCard.locator('.tip').evaluate((t) => getComputedStyle(t).opacity === '1' && t.textContent.startsWith('https://api.githubcopilot.com/mcp') && t.getBoundingClientRect().top > t.parentElement.getBoundingClientRect().bottom).catch(() => false)) &&
+      (await ghCard.getAttribute('title')) === null,
+    "hovering a source card shows its address in Pelota's own tooltip, below the card",
+  )
+  await page.mouse.move(5, 500)
   check((await call('get_board', { board: 'app' })).text.includes('## MCP servers for this project'), 'agents see the MCP servers in the box')
   await dragTo('Claude Code', 'Mobile app')
   check(

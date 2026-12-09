@@ -40,6 +40,8 @@ export function AgentIcon({ name, tiny }: { name: string; tiny?: boolean }) {
   const key = name.toLowerCase()
   const size = tiny ? ' tiny' : ''
   const known = key === 'claude code' || key === 'codex'
+  // The person: a plain black dot (cards with no agent's signature were made or last edited by them).
+  if (key === 'you' && tiny) return <span className="avatar tiny agent-dot is-you" title="You" role="img" aria-label="You" />
   if (known && tiny) {
     return <span className="avatar tiny agent-dot" style={{ background: agentColor(name) }} title={name} role="img" aria-label={name} />
   }

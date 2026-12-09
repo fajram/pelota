@@ -104,7 +104,7 @@ export function codexTurns(file: string): { cwd?: string; turns: Turn[] } {
 
 /** Turns → a Markdown file. Consecutive tool lines fold into one. */
 export function toMarkdown(agent: string, started: Date, turns: Turn[]): string {
-  const out = [`# ${agent} · ${started.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`, '']
+  const out = [`# ${agent} — ${started.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`, '']
   let tools: string[] = []
   const flushTools = () => {
     if (tools.length) out.push(`> ${agent} used ${tools.length === 1 ? 'a tool' : `${tools.length} tools`}: ${tools.join(' · ')}`, '')

@@ -1,4 +1,3 @@
-import { LinkIcon, PlugIcon as OctPlug } from '@primer/octicons-react'
 import type { NodeProps } from '@xyflow/react'
 import { useRef } from 'react'
 import { useStore } from '../store'
@@ -87,10 +86,15 @@ export function SourceNode({ id, data, selected }: NodeProps<SourceNodeType>) {
   }
 
   return (
-    <div className={classes} onDoubleClick={() => setEditing(id)} title={data.url}>
+    <div className={classes} onDoubleClick={() => setEditing(id)}>
+      {data.url && (
+        <span className="tip" role="tooltip">
+          {data.url}
+        </span>
+      )}
       <header>
         <span className="file-icon" aria-hidden>
-          {data.kind === 'mcp' ? <OctPlug size={16} /> : <LinkIcon size={16} />}
+          {data.kind === 'mcp' ? '🔌' : '🔗'}
         </span>
         <span className="file-name">{title}</span>
       </header>

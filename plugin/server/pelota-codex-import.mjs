@@ -1323,7 +1323,7 @@ function codexTurns(file) {
 }
 /** Turns → a Markdown file. Consecutive tool lines fold into one. */
 function toMarkdown(agent, started, turns) {
-	const out = [`# ${agent} · ${started.toLocaleString([], {
+	const out = [`# ${agent} — ${started.toLocaleString([], {
 		dateStyle: "medium",
 		timeStyle: "short"
 	})}`, ""];

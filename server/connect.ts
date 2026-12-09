@@ -6,7 +6,7 @@
 // ~/.codex/AGENTS.md telling it to load the box at the start of a task and keep it current
 // (Codex has no session hooks, so this is how it gets the same behavior).
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -215,6 +215,26 @@ export async function agentsFromPrimer(): Promise<void> {
   if (/^\[mcp_servers\.primer\]/m.test(read(codexConfig())) || read(codexAgentsMd()).includes('<!-- primer:begin -->')) await connectAgent('codex').catch(() => {})
 }
 
+/** Where Claude Code thinks Pelota's marketplace (this folder) is, if it knows it. */
+const marketplacePath = (): string | undefined => {
+  try {
+    const m = JSON.parse(read(join(homedir(), '.claude', 'plugins', 'known_marketplaces.json')))?.pelota
+    return m?.source?.path ?? m?.installLocation
+  } catch {
+    return undefined
+  }
+}
+const samePath = (a: string, b: string) => {
+  const real = (p: string) => {
+    try {
+      return realpathSync(p)
+    } catch {
+      return p
+    }
+  }
+  return real(a) === real(b)
+}
+
 let refreshing: Promise<boolean> | null = null
 /**
  * Claude Code runs the plugin from a copy it made at install time, and refreshes that copy only
@@ -224,8 +244,13 @@ let refreshing: Promise<boolean> | null = null
 export function refreshClaudePlugin(): Promise<boolean> {
   refreshing ??= (async () => {
     const copy = pluginCopy()
-    if (!copy || sameFiles(join(ROOT, 'plugin'), copy)) return false
+    if (!copy) return false
+    // Pelota's folder moved (renamed, cloned elsewhere): Claude Code still looks in the old one.
+    const known = marketplacePath()
+    const moved = !!known && !samePath(known, ROOT)
+    if (!moved && sameFiles(join(ROOT, 'plugin'), copy)) return false
     await run('claude', ['plugin', 'uninstall', 'pelota@pelota'])
+    if (moved) await run('claude', ['plugin', 'marketplace', 'remove', 'pelota'])
     for (const args of [['plugin', 'marketplace', 'add', ROOT], ['plugin', 'install', 'pelota@pelota']]) await run('claude', args)
     // If the reinstall failed, the plugin is gone: say so on the dock (the next launch retries).
     if (!pluginCopy()) problems.set('claude-code', "Pelota's plugin couldn't be updated in Claude Code. Drag it onto a board to try again.")

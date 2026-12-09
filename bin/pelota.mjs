@@ -5547,6 +5547,25 @@ async function agentsFromPrimer() {
 	else await retirePrimerPlugin();
 	if (/^\[mcp_servers\.primer\]/m.test(read(codexConfig())) || read(codexAgentsMd()).includes("<!-- primer:begin -->")) await connectAgent("codex").catch(() => {});
 }
+/** Where Claude Code thinks Pelota's marketplace (this folder) is, if it knows it. */
+const marketplacePath = () => {
+	try {
+		const m = JSON.parse(read(join(homedir(), ".claude", "plugins", "known_marketplaces.json")))?.pelota;
+		return m?.source?.path ?? m?.installLocation;
+	} catch {
+		return;
+	}
+};
+const samePath = (a, b) => {
+	const real = (p) => {
+		try {
+			return realpathSync(p);
+		} catch {
+			return p;
+		}
+	};
+	return real(a) === real(b);
+};
 let refreshing = null;
 /**
 * Claude Code runs the plugin from a copy it made at install time, and refreshes that copy only
@@ -5556,11 +5575,20 @@ let refreshing = null;
 function refreshClaudePlugin() {
 	refreshing ??= (async () => {
 		const copy = pluginCopy();
-		if (!copy || sameFiles(join(ROOT$3, "plugin"), copy)) return false;
+		if (!copy) return false;
+		const known = marketplacePath();
+		const moved = !!known && !samePath(known, ROOT$3);
+		if (!moved && sameFiles(join(ROOT$3, "plugin"), copy)) return false;
 		await run$1("claude", [
 			"plugin",
 			"uninstall",
 			"pelota@pelota"
+		]);
+		if (moved) await run$1("claude", [
+			"plugin",
+			"marketplace",
+			"remove",
+			"pelota"
 		]);
 		for (const args of [[
 			"plugin",
@@ -7753,7 +7781,7 @@ function codexTurns(file) {
 }
 /** Turns → a Markdown file. Consecutive tool lines fold into one. */
 function toMarkdown(agent, started, turns) {
-	const out = [`# ${agent} · ${started.toLocaleString([], {
+	const out = [`# ${agent} — ${started.toLocaleString([], {
 		dateStyle: "medium",
 		timeStyle: "short"
 	})}`, ""];

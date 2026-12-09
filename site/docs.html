@@ -12,17 +12,12 @@
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="8.75" y="8.75" width="10.5" height="10.5" rx="2"/><path d="M15.25 8.75V6.75a2 2 0 00-2-2h-6.5a2 2 0 00-2 2v6.5a2 2 0 002 2h2"/></symbol>
-</svg>
 <div class="page">
   <header class="top">
-    <a class="mark" href="/" aria-label="Pelota, home"><span>Pelota</span><span class="tag">beta</span></a>
+    <a class="mark" href="/" aria-label="Pelota, home"><span aria-hidden="true">Pel<span class="ball">&#x26BD;&#xFE0E;</span>ta</span><span class="tag">beta</span></a>
     <nav aria-label="Site">
-      <a href="/#features">Features</a>
-      <a href="/#how">How it works</a>
+      <a href="/features">Features</a>
       <a href="/docs" aria-current="page">Docs</a>
-      <a href="/changelog">Changelog</a>
     </nav>
   </header>
 
@@ -31,7 +26,7 @@
     <p>Install, what a board holds, and every command.</p>
 
     <h2 id="install">Install</h2>
-    <div class="code"><code><span class="ln">$</span>npx pelota</code><button class="copy" data-copy="npx pelota" aria-label="Copy npx pelota"><svg aria-hidden="true"><use href="#copy"/></svg></button></div>
+    <div class="code"><code><span class="ln">$</span>npx pelota</code><button class="copy" data-copy="npx pelota" aria-label="Copy npx pelota">Copy</button></div>
     <p>Drop your project folder on the canvas, then drag Claude Code or Codex onto the board. The first drag connects it.</p>
     <p>Pelota then starts when you log in, so it's always running and you can close Terminal. Open it any time at <code>localhost:4417</code>.</p>
     <p class="muted">Needs macOS, Node.js 22 or later, and Claude Code, Codex or both.</p>
@@ -49,13 +44,13 @@
 
     <h2 id="commands">Terminal</h2>
     <dl>
-      <dt><code>npx pelota</code><button class="copy" data-copy="npx pelota" aria-label="Copy npx pelota"><svg aria-hidden="true"><use href="#copy"/></svg></button></dt>
+      <dt><code>npx pelota</code><button class="copy" data-copy="npx pelota" aria-label="Copy npx pelota">Copy</button></dt>
       <dd>Start Pelota and open the canvas. If it's already running, this just opens it. A newer version updates the copy that starts at login.</dd>
-      <dt><code>npx pelota --uninstall</code><button class="copy" data-copy="npx pelota --uninstall" aria-label="Copy npx pelota --uninstall"><svg aria-hidden="true"><use href="#copy"/></svg></button></dt>
+      <dt><code>npx pelota --uninstall</code><button class="copy" data-copy="npx pelota --uninstall" aria-label="Copy npx pelota --uninstall">Copy</button></dt>
       <dd>Stop starting Pelota when you log in. It stays off until you turn it back on.</dd>
-      <dt><code>npx pelota --install</code><button class="copy" data-copy="npx pelota --install" aria-label="Copy npx pelota --install"><svg aria-hidden="true"><use href="#copy"/></svg></button></dt>
+      <dt><code>npx pelota --install</code><button class="copy" data-copy="npx pelota --install" aria-label="Copy npx pelota --install">Copy</button></dt>
       <dd>Start Pelota when you log in again.</dd>
-      <dt><code>claude plugin uninstall pelota@pelota</code><button class="copy" data-copy="claude plugin uninstall pelota@pelota" aria-label="Copy claude plugin uninstall pelota@pelota"><svg aria-hidden="true"><use href="#copy"/></svg></button></dt>
+      <dt><code>claude plugin uninstall pelota@pelota</code><button class="copy" data-copy="claude plugin uninstall pelota@pelota" aria-label="Copy claude plugin uninstall pelota@pelota">Copy</button></dt>
       <dd>Remove Pelota's plugin from Claude Code.</dd>
     </dl>
 
@@ -88,7 +83,7 @@
 
   <footer class="foot">
     <span>Not affiliated with Anthropic or OpenAI.</span>
-    <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a></span>
+    <span><a href="/docs">Docs</a> · <a href="/changelog">Changelog</a> · <a href="mailto:fajram@gmail.com?subject=Pelota%20feedback">Feedback</a></span>
   </footer>
 </div>
 <script src="site.js"></script>

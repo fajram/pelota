@@ -1,22 +1,28 @@
+@font-face{font-family:'Du Nord';src:url(/fonts/DuNord-Regular-Trial.ttf) format('truetype');font-weight:100 450;font-display:swap}
+@font-face{font-family:'Du Nord';src:url(/fonts/DuNord-DemiBold-Trial.ttf) format('truetype');font-weight:451 900;font-display:swap}
+@font-face{font-family:'ABC Stefan';src:url(/fonts/ABCStefanTrial-Simple.otf) format('opentype');font-weight:100 900;font-display:swap}
 /* VOICE   plain and exact, short sentences, like a README written by the person who made it
    IDEA    one narrow column of monospace text; the sample board is the only picture
    COLOUR  white ground, ink at a few opacities, hairlines; post-it yellow is the one warm field
-   TYPE    Geist Mono 13/22 for everything; Shantell Sans only for the wordmark and post-its
+   TYPE    Du Nord 14/22 (Regular, DemiBold for anything bolder); Geist Mono only for code and the terminal;
+           ABC Stefan for the wordmark and post-its. Trial fonts: local only (gitignored), so the live site
+           falls back to system sans and Shantell Sans until licensed files replace them
    LAYOUT  a header (wordmark left, links right), the column, a footer; nothing else */
 :root{color-scheme:light dark;
   --bg:light-dark(#fff,#111113);--ink:light-dark(rgb(0 0 0/.88),#ededee);--text:light-dark(#3a3a3a,#cfcfd2);
   --ink-2:light-dark(#737373,rgb(255 255 255/.55));--ink-3:light-dark(#a3a3a3,rgb(255 255 255/.38));
   --rule:light-dark(rgb(0 0 0/.08),rgb(255 255 255/.08));--link:light-dark(rgb(0 0 0/.2),rgb(255 255 255/.25));
-  --frame:light-dark(#f4f4f2,#19191b);--card:light-dark(#fff,#222225);--dot:light-dark(#e4e4e1,#2c2c30);
+  --frame:light-dark(#f6f6f7,#18181b);--card:light-dark(#fff,#222225);--dot:light-dark(#e4e4e1,#2c2c30);
   --note:#fff3bc;--note-ink:#2a2513;--focus:light-dark(hsl(214,84%,50%),hsl(214,90%,66%));
   --mono:'Geist Mono',ui-monospace,'SF Mono',Menlo,monospace;
+  --sans:'Du Nord',system-ui,-apple-system,sans-serif;--hand:'ABC Stefan','Shantell Sans',cursive;
   --shadow:0 0 0 1px rgb(0 0 0/.04),0 1px 2px rgb(0 0 0/.08),0 2px 6px rgb(0 0 0/.04)}
 *{box-sizing:border-box;min-width:0}
 html{background:var(--bg);scroll-behavior:smooth;scroll-padding-top:2rem}
-body{margin:0;background:var(--bg);color:var(--text);font:13px/22px var(--mono);-webkit-font-smoothing:antialiased;overflow-x:clip}
-h1,h2,h3,p{margin:0;font-size:13px;line-height:22px;font-weight:400;text-wrap:pretty}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/22px var(--sans);letter-spacing:.015em;-webkit-font-smoothing:antialiased;overflow-x:clip}
+h1,h2,h3,p{margin:0;font-size:14px;line-height:22px;font-weight:400;text-wrap:pretty}
 b,strong{font-weight:500;color:var(--ink)}
-code{font:inherit;color:var(--ink);overflow-wrap:anywhere}
+code{font-family:var(--mono);font-size:13px;letter-spacing:0;color:var(--ink);overflow-wrap:anywhere}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:3px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
@@ -29,7 +35,8 @@ a:hover{text-decoration-color:currentColor}
 /* Header: wordmark and beta tag, then the links */
 .top{display:flex;align-items:center;justify-content:space-between;gap:.75rem 1rem;flex-wrap:wrap;margin-bottom:4.5rem}
 .mark{display:flex;align-items:baseline;gap:.5rem;text-decoration:none;color:var(--ink)}
-.mark span:first-child{font:500 22px/1 'Shantell Sans',cursive;letter-spacing:-.4px}
+.mark span:first-child{font:500 22px/1 var(--hand);letter-spacing:0}
+.mark .ball{font-variant-emoji:text}
 .mark .tag{font-size:11px;line-height:1;color:var(--ink-3)}
 .top nav{display:flex;flex-wrap:wrap;gap:.35rem 1.25rem}
 .top nav a{white-space:nowrap}
@@ -38,19 +45,18 @@ a:hover{text-decoration-color:currentColor}
 
 /* Spacing between blocks */
 .page main>*+*{margin-top:1rem}
-h1{font-size:15px;color:var(--ink);font-weight:500}
+h1{font-size:16px;color:var(--ink);font-weight:500}
 h1+p{color:var(--ink-2)}
 h2{color:var(--ink);font-weight:500;padding-top:2.5rem}
 h3{color:var(--ink);font-weight:500}
 .muted{color:var(--ink-2)}
 
-/* A command with a copy button */
-.code{position:relative;display:flex;align-items:center;border-radius:8px;background:var(--frame);padding:.375rem .375rem .375rem 1rem}
+/* A command with a Copy button (the word, not an icon) */
+.code{position:relative;display:flex;align-items:center;border-radius:5px;background:var(--frame);padding:.375rem .375rem .375rem 1rem}
 .code code{flex:1;white-space:pre-wrap}
 .code .ln{color:var(--ink-3);margin-right:.75rem;user-select:none}
-.copy{display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:none;color:var(--ink-3);cursor:pointer;transition:color .15s}
+.copy{flex:none;padding:.25rem .5rem;border:0;border-radius:0;background:none;font:inherit;font-size:12px;letter-spacing:inherit;color:var(--ink-3);cursor:pointer;transition:color .15s}
 .copy:hover{color:var(--ink)}
-.copy svg{width:15px;height:15px}
 
 /* Numbered steps and plain lists */
 ol,ul,dl{margin:0;padding:0;list-style:none}
@@ -66,8 +72,7 @@ li .code{margin-top:.5rem}
 dl{display:grid}
 dd+dt{margin-top:.75rem}
 dt{color:var(--ink);display:flex;align-items:center;gap:.25rem;min-height:22px}
-dt .copy{width:22px;height:22px}
-dt .copy svg{width:13px;height:13px}
+dt .copy{padding:0 .25rem;font-size:11px}
 dd{margin:0;color:var(--ink-2)}
 
 .foot{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-top:5rem;padding-top:1rem;border-top:1px solid var(--rule);color:var(--ink-3);font-size:12px}

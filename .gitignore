@@ -26,3 +26,8 @@ shots/
 
 # Secrets
 .env
+
+# Trial fonts: licensed for testing only, never commit or deploy
+*Trial*.ttf
+*Trial*.otf
+*Trial*.woff*

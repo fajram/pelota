@@ -62,11 +62,12 @@ export function IdeaNode({ id, data, selected }: NodeProps<IdeaNodeType>) {
       ) : (
         <p>{data.text}</p>
       )}
-      {data.by && !editing && (
-        <footer title={data.at ? new Date(data.at).toLocaleString() : undefined}>
-          <AgentIcon name={data.by} tiny />
-          <span className="idea-by">{shortAgent(data.by)}</span>
-          {data.at && <span className="idea-at">{ago(data.at)}</span>}
+      {!editing && (data.by || data.text.trim()) && (
+        // Signed by the agent that wrote it, or "You": an edit by the person clears an agent's signature.
+        <footer title={(data.at ?? data.edited) ? new Date((data.at ?? data.edited)!).toLocaleString() : undefined}>
+          <AgentIcon name={data.by ?? 'You'} tiny />
+          <span className="idea-by">{shortAgent(data.by ?? 'You')}</span>
+          {(data.at ?? data.edited) && <span className="idea-at">{ago((data.at ?? data.edited)!)}</span>}
         </footer>
       )}
     </div>

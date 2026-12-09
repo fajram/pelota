@@ -1,4 +1,4 @@
-import { CommentIcon, FileIcon, ImageIcon as OctImage, PencilIcon as OctPencil, PlugIcon as OctPlug } from '@primer/octicons-react'
+import { FileIcon, ImageIcon as OctImage, PencilIcon as OctPencil, PlugIcon as OctPlug } from '@primer/octicons-react'
 import { NodeResizer, type NodeProps } from '@xyflow/react'
 import { openFile } from '../sync'
 import { useStore } from '../store'
@@ -46,7 +46,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
       <div className={classes} onDoubleClick={openIt} title={`${data.name}: double-click to open`}>
         <header>
           <span className="file-icon" aria-hidden>
-            <OtherFileIcon />
+            📎
           </span>
           <span className="file-name">{data.name}</span>
         </header>
@@ -63,7 +63,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
     <div className={classes} onDoubleClick={open}>
       <header>
         <span className="file-icon" aria-hidden>
-          {data.kind === 'conversation' ? <ChatIcon /> : <DocIcon />}
+          {data.kind === 'conversation' ? '💬' : agentsMd ? '📖' : '📄'}
         </span>
         <span className="file-name">{data.kind === 'conversation' ? conversationTitle(data.at) : data.name}</span>
       </header>
@@ -74,10 +74,11 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
             : 'Empty'
           : plain(data.kind === 'conversation' ? preview.replace(/^#.*\n+/, '') : preview)}
       </p>
-      {data.by && (
+      {(data.by || !data.guide) && (
+        // An agent's file is signed by it; anything else on the board was put there by the person.
         <footer title={data.at ? new Date(data.at).toLocaleString() : undefined}>
-          <AgentIcon name={data.by} tiny />
-          <span className="idea-by">{shortAgent(data.by)}</span>
+          <AgentIcon name={data.by ?? 'You'} tiny />
+          <span className="idea-by">{shortAgent(data.by ?? 'You')}</span>
           {data.at && <span className="idea-at">{ago(data.at)}</span>}
         </footer>
       )}
@@ -91,8 +92,6 @@ const sizeOf = (bytes?: number) =>
 
 // Icons: Octicons (GitHub, MIT), drawn on a 16 px grid.
 export const DocIcon = () => <FileIcon size={16} />
-export const ChatIcon = () => <CommentIcon size={16} />
 export const ImageIcon = () => <OctImage size={16} />
 export const PencilIcon = () => <OctPencil size={16} />
 export const PlugIcon = () => <OctPlug size={16} />
-export const OtherFileIcon = () => <FileIcon size={16} />

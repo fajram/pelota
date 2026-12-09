@@ -1,3 +1,9 @@
+/* Trial font, local only: gitignored and left out of the npm package; DM Sans takes over without it. */
+/* Two weights: Regular for text (up to 500, so buttons and signatures too), DemiBold for titles (600 and up). */
+/* Handwriting (post-its, wordmark): one weight, so every weight uses it. */
+@font-face { font-family: 'ABC Stefan'; src: url(/fonts/ABCStefanTrial-Simple.otf) format('opentype'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Du Nord'; src: url(/fonts/DuNord-Regular-Trial.ttf) format('truetype'); font-weight: 100 550; font-display: swap; }
+@font-face { font-family: 'Du Nord'; src: url(/fonts/DuNord-DemiBold-Trial.ttf) format('truetype'); font-weight: 551 900; font-display: swap; }
 :root {
   color-scheme: light dark;
   /* tldraw's tokens (packages/editor/editor.css, light theme) */
@@ -27,11 +33,12 @@
   --shadow-lg: 0px 0px 2px hsl(0, 0%, 0%, 12%), 0px 2px 3px hsl(0, 0%, 0%, 16%), 0px 2px 6px hsl(0, 0%, 0%, 0.07), inset 0px 0px 0px 1px hsl(0, 0%, 100%);
   --shadow-menu: 0px 1px 2px hsl(0, 0%, 0%, 28%), 0px 2px 6px hsl(0, 0%, 0%, 14%), inset 0px 0px 0px 1px hsl(0, 0%, 100%);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --font-ui: 'DM Sans Variable', 'Inter Variable', system-ui, -apple-system, sans-serif;
-  --font-draw: 'Shantell Sans', 'Inter Variable', system-ui, sans-serif;
-  --font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-ui: 'Du Nord', 'DM Sans Variable', 'Inter Variable', system-ui, -apple-system, sans-serif;
+  --font-draw: 'ABC Stefan', 'Shantell Sans', 'Inter Variable', system-ui, sans-serif;
+  --font-mono: var(--font-ui); /* no mono: paths, AGENTS.md and the editor use Du Nord too */
 
   font-family: var(--font-ui);
+  letter-spacing: 0.015em; /* a touch of air for Du Nord; mono and handwriting reset it */
   font-size: 13px;
   font-weight: 450;
   line-height: 1.45;
@@ -63,7 +70,9 @@
 
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; letter-spacing: inherit; color: inherit; }
+/* Handwriting keeps its own spacing. */
+.idea { letter-spacing: 0; }
 button { cursor: pointer; }
 .placeholder { color: var(--ink-3); }
 
@@ -241,6 +250,7 @@ form.source .button { justify-self: end; }
   z-index: 15;
 }
 /* "beta": sits on the wordmark's baseline (the flex row centres it, so nudge it down to the letters' foot) */
+.brand-ball { font-variant-emoji: text; }
 .brand-tag { font: 450 11.5px/1 var(--font-mono); letter-spacing: 0; color: var(--ink-3); margin-top: 6px; }
 @media (max-width: 760px) { .brand { display: none; } } /* too narrow: it would run into the top bar */
 .topbar {
@@ -398,7 +408,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
   resize: none;
   background: none;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 15px; /* same as the open file's title */
   line-height: 1.6;
   border-radius: 0 0 20px 20px;
 }
@@ -632,7 +642,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .file-card:hover { box-shadow: var(--shadow-lg); }
 .file-card.is-selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow); }
 :is(.file-card, .source) header { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-2); }
-.file-icon { display: grid; place-items: center; flex: none; }
+.file-icon { display: grid; place-items: center; flex: none; width: 18px; font-size: 15px; line-height: 1; letter-spacing: 0; } /* an emoji per kind of card */
 .file-name {
   font-size: 12.5px;
   font-weight: 600;
@@ -641,7 +651,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.file-card.is-agents-md .file-name { font-family: var(--font-mono); font-size: 12px; }
+.file-card.is-agents-md .file-name { font-family: var(--font-mono); }
 .file-card.is-agents-md { background: var(--card-2); }
 .file-preview {
   flex: 1;
@@ -760,6 +770,12 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 :is(.board-switch, .zoom button) { position: relative; }
 .dock-agent.show-tip .tip { opacity: 1; transform: translate(-50%, 0); }
 .dock-agent.is-dragging .tip { display: none; }
+/* A link's full address, below its card, like the chrome's tooltips (the hovered card is lifted so it isn't covered). */
+.source { position: relative; }
+.source > .tip { display: block; top: calc(100% + 8px); max-width: 360px; overflow: hidden; text-overflow: ellipsis; transform: translate(-50%, -2px); }
+.source:hover > .tip { opacity: 1; transform: translate(-50%, 0); transition-delay: 250ms; }
+.react-flow__node:has(> .source:hover) { z-index: 999999 !important; }
+.react-flow__node.dragging .source > .tip { display: none; }
 @media (prefers-color-scheme: dark) { .tip { background: #000; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.4); } }
 .toolbar button:hover, .zoom button:hover, .board-switch:hover { background: var(--hover); }
 .toolbar button.is-on, .toolbar button.is-on:hover { background: var(--accent); color: #fff; }
@@ -822,7 +838,10 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .avatar.agent-mark.is-claude-code { color: #d97757; }
 .avatar.agent-mark.is-claude-code svg { width: calc(88% - 2px); height: calc(88% - 2px); }
 /* On a board, Claude Code and Codex sign with a plain dot in their color. */
-.avatar.agent-dot.tiny, :is(.idea, .file-card) footer .avatar.agent-dot.tiny { width: 10px; height: 10px; margin-inline: 0 2px; } /* flush left, with the text above */
+.avatar.agent-dot.tiny, :is(.idea, .file-card) footer .avatar.agent-dot.tiny { width: 10px; height: 10px; margin-inline: 0; } /* flush left, with the text above; the footer gap alone sets the space to the name */
+.agent-dot.is-you { background: #333; }
+/* Dark file cards: #333 would vanish, so the light ink; post-its stay yellow, so #333 there. */
+@media (prefers-color-scheme: dark) { .file-card .agent-dot.is-you { background: var(--ink); } }
 .box-agents { align-items: center; gap: 4px; }
 .box-agents .avatar.agent-dot.tiny { width: 12px; height: 12px; margin-inline: 0; }
 .box-agents .avatar.agent-dot.tiny + .avatar.tiny, .box-agents .avatar.tiny + .avatar.agent-dot.tiny { margin-left: 0; box-shadow: none; }
