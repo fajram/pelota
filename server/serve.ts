@@ -1,7 +1,7 @@
 // `pelota`: the canvas without Vite. Serves the built app (dist/) and the local API on
 // 127.0.0.1, then opens the browser. If Pelota is already running, it just opens it.
 //
-//   Pelota starts at login by default: the first run turns it on (server/login.ts).
+//   The first run asks whether to start at login (Enter: yes), or turns it on with no Terminal (server/login.ts).
 //   pelota --uninstall   stop starting it at login (remembered: it won't turn itself back on)
 //   pelota --install     start it at login again
 //   PELOTA_PORT=4417   PELOTA_NO_OPEN=1 (don't open a browser)
@@ -105,7 +105,7 @@ server.on('error', async (e: NodeJS.ErrnoException) => {
   }
 })
 
-// Start at login is on by default (turned on the first time, unless the person turned it off). When
+// Start at login: asked the first time (on by default with no Terminal to ask in). When
 // it's on, its copy serves and this one just opens the canvas, so closing Terminal doesn't stop Pelota.
 await retirePrimerLoginItem()
 const autoOn = await autoStartAtLogin()

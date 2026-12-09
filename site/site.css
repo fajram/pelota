@@ -64,6 +64,10 @@ dl{display:grid}
 dd+dt{margin-top:.75rem}
 dt{color:var(--ink);display:flex;align-items:center;gap:.25rem;min-height:22px}
 dt .copy{padding:0 .25rem;font-size:11px}
+/* kinds (octicons, as in the app) */
+.kinds dt{gap:.5rem}
+.kinds dd{padding-left:calc(16px + .5rem)}
+.kinds .ic{width:16px;height:16px;flex:none;fill:var(--ink-2)}
 dd{margin:0;color:var(--ink-2)}
 
 .foot{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-top:5rem;padding-top:1rem;border-top:1px solid var(--rule);color:var(--ink-3);font-size:12px}

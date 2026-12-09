@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { appendFileSync, chmodSync, closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
 
 // node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
@@ -7431,17 +7432,35 @@ function stableCopy() {
 		updated: true
 	};
 }
+/** Ask in the Terminal whether to start at login; Enter means yes. Null when there's no Terminal to ask in. */
+async function askInTerminal() {
+	if (!process.stdin.isTTY || !process.stdout.isTTY) return null;
+	const rl = createInterface({
+		input: process.stdin,
+		output: process.stdout
+	});
+	rl.on("SIGINT", () => process.exit(130));
+	const answer = await new Promise((done) => rl.question("Start Pelota when you log in, so it keeps running after you close this window? [Y/n] ", done));
+	rl.close();
+	return !/^\s*n/i.test(answer);
+}
 /**
-* Turn starting at login on by itself, the first time: only if nobody has chosen yet, and on
-* macOS. Says nothing if it can't (npx pelota --install still turns it on).
+* The first time, with nobody's choice recorded yet, on macOS: ask in the Terminal, or with no
+* Terminal turn it on (the canvas then says so once). A "no" is remembered. Says nothing if it
+* can't (npx pelota --install still turns it on).
 */
 async function autoStartAtLogin() {
 	if (process.platform !== "darwin" && !process.env.PELOTA_LAUNCH_LOG) return false;
 	if (readSettings().startAtLogin !== void 0 || startsAtLogin()) return false;
+	const yes = await askInTerminal();
+	if (yes === false) {
+		saveSettings({ startAtLogin: false });
+		return false;
+	}
 	try {
 		await setStartsAtLogin(true);
 		saveSettings({
-			autoOn: true,
+			autoOn: yes === null,
 			announced: false
 		});
 		return true;

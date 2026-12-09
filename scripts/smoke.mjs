@@ -937,6 +937,28 @@ try {
   await page.waitForSelector('.react-flow__node')
   check(await until(() => page.locator('.toast', { hasText: 'Pelota now starts when you log in, so it’s always running. To turn that off: npx pelota --uninstall' }).count().then((c) => c === 1)), 'the canvas says Pelota now starts at login, and how to turn it off')
   check((await page.locator('.board-menu .board-login').count()) === 0, 'with no button for it in the canvas menu')
+  // Run in a Terminal, the first run asks instead (Enter means yes), and remembers a no.
+  const asked = async (answer) => {
+    const H = mkdtempSync(join(tmpdir(), 'pelota-ask-'))
+    const agents = join(H, 'LaunchAgents')
+    const env = { ...loginEnv, PELOTA_HOME: H, PELOTA_WORKSPACES: join(H, 'ws'), PELOTA_LAUNCH_AGENTS: agents, PELOTA_LAUNCH_LOG: join(H, 'launches.txt'), PELOTA_PORT: '4595' }
+    // `script` gives Pelota a terminal, as Terminal.app would; the shell types the answer (script needs a real pipe)
+    const p = spawn('/bin/sh', ['-c', `(printf '%s\\n' '${answer}'; sleep 60) | script -q /dev/null node bin/pelota.mjs`], { env, stdio: ['ignore', 'pipe', 'ignore'], detached: true })
+    let out = ''
+    p.stdout.on('data', (d) => (out += d))
+    await until(() => fetch('http://127.0.0.1:4595/api/version').then((r) => r.ok, () => false), 15000)
+    const settings = JSON.parse(readFileSync(join(H, 'settings.json'), 'utf8'))
+    const plist = existsSync(join(agents, 'dev.pelota.server.plist'))
+    const auto = (await fetch('http://127.0.0.1:4595/api/login-item').then((r) => r.json())).auto
+    process.kill(-p.pid)
+    await until(() => fetch('http://127.0.0.1:4595/api/version').then(() => false, () => true))
+    rmSync(H, { recursive: true, force: true })
+    return { out, settings, plist, auto }
+  }
+  const no = await asked('n')
+  check(no.out.includes('Start Pelota when you log in') && !no.plist && no.settings.startAtLogin === false, 'run in a Terminal, the first run asks whether to start at login, and a "no" is remembered')
+  const yes = await asked('')
+  check(yes.plist && yes.settings.startAtLogin === true && !yes.auto, 'Enter means yes, and the canvas doesn\'t announce what the person chose')
 
   // Pelota was called Primer: its data, and what it set up in the agents, move over once.
   const MIG = realpathSync(mkdtempSync(join(tmpdir(), 'pelota-migrate-')))

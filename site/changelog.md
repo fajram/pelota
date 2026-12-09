@@ -1,6 +1,8 @@
 # Changelog
 
-New releases go at the top. The site's changelog page shows this file as it is.
+## 0.1.1 · December 9, 2026
+
+- The first run asks before starting Pelota when you log in. Press Enter for yes; a no is remembered, and `npx pelota --install` turns it on later.
 
 ## 0.1.0 · December 7, 2026
 

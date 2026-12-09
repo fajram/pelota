@@ -17,10 +17,11 @@ Keep it that way: minimal copy, the canvas explains itself.
 **Serving.** `npm run dev` mounts the API into Vite. `bin/pelota.mjs` (bundled
 from `server/serve.ts` by `npm run build`) serves `dist/` and the same API on
 127.0.0.1:4417 for `npm start` / `npx pelota`; it rejects other Host names.
-**Start at login is on by default** (`server/login.ts`): the first run of
-`pelota` adds a macOS launch agent, `dev.pelota.server`, that runs it at login
-through `run.sh` with the PATH it had, no browser, restarted on a crash, and the
-canvas says so once. There's no button: `pelota --uninstall` turns it off
+**Start at login is asked for** (`server/login.ts`): the first run of
+`pelota` in a Terminal asks "Start Pelota when you log in…? [Y/n]" (Enter: yes;
+a no is remembered). Yes adds a macOS launch agent, `dev.pelota.server`, that runs it at login
+through `run.sh` with the PATH it had, no browser, restarted on a crash. With no
+Terminal to ask in, it's turned on and the canvas says so once. There's no button: `pelota --uninstall` turns it off
 (remembered in `~/.pelota/settings.json`, never turned back on by itself) and
 `--install` on. While it's on, running `pelota` by hand hands off to the login
 item's copy (`handOffToLoginItem`), so closing Terminal doesn't stop Pelota.

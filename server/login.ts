@@ -5,8 +5,8 @@
 // plugin/server/run.sh, which finds Node wherever it lives (nvm, Homebrew, …), and gets the PATH
 // Pelota had when it was turned on, so it finds `claude` and `codex` as the person's shell does.
 //
-// It's on by default: the first time `pelota` runs, it turns itself on (autoStartAtLogin) and the
-// canvas says so once. Run with npx, Pelota lives in npm's cache, which npm may clear, so it first
+// The first time `pelota` runs in a Terminal, it asks (Enter means yes). With no Terminal to ask in,
+// it turns itself on and the canvas says so once (autoStartAtLogin). Run with npx, Pelota lives in npm's cache, which npm may clear, so it first
 // copies itself to ~/.pelota/app (stableCopy) and the login item runs that copy; running
 // `npx pelota` again with a newer version updates it and restarts the login item. Turning it off with --uninstall is remembered in
 // ~/.pelota/settings.json, and Pelota never turns it back on by itself.
@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { PrimerError } from './errors.ts'
 import { pelotaHome } from './home.ts'
@@ -111,16 +112,32 @@ export function stableCopy(): { root: string; updated: boolean } {
   return (copied = { root: dest, updated: true })
 }
 
+/** Ask in the Terminal whether to start at login; Enter means yes. Null when there's no Terminal to ask in. */
+async function askInTerminal(): Promise<boolean | null> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return null
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  rl.on('SIGINT', () => process.exit(130))
+  const answer = await new Promise<string>((done) => rl.question('Start Pelota when you log in, so it keeps running after you close this window? [Y/n] ', done))
+  rl.close()
+  return !/^\s*n/i.test(answer)
+}
+
 /**
- * Turn starting at login on by itself, the first time: only if nobody has chosen yet, and on
- * macOS. Says nothing if it can't (npx pelota --install still turns it on).
+ * The first time, with nobody's choice recorded yet, on macOS: ask in the Terminal, or with no
+ * Terminal turn it on (the canvas then says so once). A "no" is remembered. Says nothing if it
+ * can't (npx pelota --install still turns it on).
  */
 export async function autoStartAtLogin(): Promise<boolean> {
   if (process.platform !== 'darwin' && !process.env.PELOTA_LAUNCH_LOG) return false
   if (readSettings().startAtLogin !== undefined || startsAtLogin()) return false
+  const yes = await askInTerminal()
+  if (yes === false) {
+    saveSettings({ startAtLogin: false })
+    return false
+  }
   try {
     await setStartsAtLogin(true)
-    saveSettings({ autoOn: true, announced: false })
+    saveSettings({ autoOn: yes === null, announced: false })
     return true
   } catch {
     return false

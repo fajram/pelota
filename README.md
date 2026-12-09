@@ -14,8 +14,8 @@ npm run dev                  # while working on Pelota itself: http://localhost:
 ```
 
 Once published to npm, `npx pelota` does the same as `npm start`. The first run
-also makes Pelota start when you log in (and restart if it crashes), so it's
-always running and you can close Terminal; the canvas says so once.
+asks whether to start Pelota when you log in (and restart it if it crashes), so
+it's always running and you can close Terminal. Enter means yes.
 `npx pelota --uninstall` turns that off for good, `--install` back on. A fresh install
 opens on an empty canvas: drop a project folder on it (or double-click for a
 board), then drag Claude Code or Codex onto the board.
