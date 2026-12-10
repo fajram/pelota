@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 · December 10, 2026
+
+- The app's text is now set in Familjen Grotesk, an open-source font, in place of a trial font that 0.1.1 shipped by mistake.
+
 ## 0.1.1 · December 9, 2026
 
 - The first run asks before starting Pelota when you log in. Press Enter for yes; a no is remembered, and `npx pelota --install` turns it on later.
