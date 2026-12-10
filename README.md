@@ -1,4 +1,4 @@
-# Pelota
+# ⚽️ Pelota
 
 Shared memory for Claude Code and Codex, on your Mac.
 
