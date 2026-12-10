@@ -1,20 +1,21 @@
-// Claude Code Stop hook: if this turn changed files but not the board's post-its, send Claude
-// back once to update them. Changes come from git (any tool or command); without git, from
-// Edit/Write calls and shell commands that look like writes.
+// Stop hook (Claude Code and Codex): if this turn changed files but not the board's post-its,
+// send the agent back once to update them. Changes come from git, or a snapshot of the folder's
+// files outside git; for a folder too big to snapshot, from Claude Code's Edit/Write calls and
+// shell commands that look like writes.
 import { readFileSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import { childrenOf, type StoredNode } from '../src/model.ts'
 import { boxForSession } from './conversations.ts'
 import { readState } from './db.ts'
 import type { PrimerState } from '../src/model.ts'
-import { fingerprint, fingerprintDiff, loadSession, saveSession, toolUses, type Use } from './session.ts'
+import { fingerprint, fingerprintDiff, fromCodex, loadSession, notesPrint, saveSession, toolUses, type Use } from './session.ts'
 
 type Input = { transcript_path?: string; cwd?: string; session_id?: string; stop_hook_active?: boolean }
 
 /** Tools that change post-its, under any name Pelota's MCP server has. */
 const BOARD_TOOL = /^mcp__.*pelota.*__(add_note|update_note|remove_note)$/
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
-/** Without git: commands that likely write (`> f`, `sed -i`, `tee`, `mv`, `git commit`, `npm i`…). */
+/** No fingerprint (a huge folder): commands that likely write (`> f`, `sed -i`, `tee`, `mv`, `git commit`, `npm i`…). */
 const SHELL_WRITE = /(^|[^0-9&<>])>>?\s*[^\s&|>]|\bsed\s+-i\b|\btee\b|\bwriteFileSync\b|\.write_text\(|open\([^)]*['"][wa]['"]|\b(mv|cp|rm|mkdir|touch)\s|\bgit\s+(commit|merge|rebase|apply|checkout\s+--)\b|\bnpm\s+(install|i)\b/
 const SCRATCH = /^\/(private\/)?(tmp|var\/folders)\//
 
@@ -33,12 +34,14 @@ function main() {
   if (!input.transcript_path) return
   const id = input.session_id ?? input.transcript_path
   const before = loadSession(id)
-  const uses = toolUses(input.transcript_path)
+  // Codex runs its tools through code, so its transcript can't say what changed: git does.
+  const codex = fromCodex(input.transcript_path)
+  const uses = codex ? [] : toolUses(input.transcript_path)
   // This turn: the tool calls after the last one looked at.
   const seen = uses.findIndex((u) => u.id === before.seen)
   const turn = uses.slice(seen + 1)
   // Only turns where Claude could have written (the person's own edits aren't its to note).
-  const wrote = turn.some((u) => EDIT_TOOLS.has(u.name) || u.name === 'Bash')
+  const wrote = codex || turn.some((u) => EDIT_TOOLS.has(u.name) || u.name === 'Bash')
   if (!wrote && !before.folder) return
 
   let state: PrimerState | undefined
@@ -50,10 +53,12 @@ function main() {
     folder = ref.box.data.folder
   }
   const fp = folder ? fingerprint(folder) : null
+  const notesNow = folder ? notesPrint(folder) : undefined
   // The next turn is compared with now.
-  saveSession(id, { box, folder, seen: uses.at(-1)?.id ?? before.seen, fp: fp ?? undefined })
+  saveSession(id, { box, folder, seen: uses.at(-1)?.id ?? before.seen, fp: fp ?? undefined, notes: notesNow })
+  const updated = turn.some((u) => BOARD_TOOL.test(u.name)) || (before.notes !== undefined && before.notes !== notesNow)
   // Already sent back once, nothing written, or the board was updated: let it stop.
-  if (input.stop_hook_active || !wrote || turn.some((u) => BOARD_TOOL.test(u.name))) return
+  if (input.stop_hook_active || !wrote || updated) return
 
   const what = new Set(turn.map((u) => edited(u, folder)).filter(Boolean))
   let committed = false

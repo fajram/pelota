@@ -564,7 +564,10 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 }
 
 /* ---------- Board bar extras ---------- */
-.offline { margin-left: 8px; font-size: 12px; color: #e5484d; }
+/* Pelota's server isn't reachable: said under the top bar, and the agents can't be opened. */
+.offline { position: fixed; top: 72px; left: 50%; translate: -50% 0; margin: 0; z-index: 15; font-size: 12px; color: #e5484d; white-space: nowrap; pointer-events: none; }
+.dock.is-offline { pointer-events: none; }
+.dock.is-offline .dock-agent { filter: grayscale(1); opacity: 0.35; }
 .loading { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; color: var(--ink-3); }
 
 .button.primary { border-color: var(--accent); background: var(--accent); color: white; min-width: 92px; }

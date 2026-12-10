@@ -61,7 +61,7 @@ no content (see Storage). It has:
 6. **Conversations**: `pelota/conversations/*.md` (gitignored by a
    `pelota/.gitignore` Pelota writes). Claude Code's plugin runs
    `pelota-session-end.mjs` on SessionEnd (transcript → Markdown, no thinking;
-   one file per session, updated on resume). Codex has no hooks, so the
+   one file per session, updated on resume). For Codex, the
    Pelota server watches `~/.codex/sessions` (`watchCodex` in `server/watch.ts`)
    and saves each session to the board whose folder it runs in, as it goes; a
    closed Terminal window can't stop that. The Terminal script Pelota writes
@@ -132,7 +132,9 @@ signed its post-its.
 board connects it the first time (a missing one says how to install it). The agents sit to the
 right of the toolbar (`AgentDock`) (`server/connect.ts`: the
 Claude Code plugin via its CLI; for Codex, `[mcp_servers.pelota]` in its TOML
-plus a marked block in `~/.codex/AGENTS.md`, since Codex has no session hooks). Tests use a fake
+plus a marked block in `~/.codex/AGENTS.md` for Codex versions without hooks, and Pelota's
+SessionStart and Stop hooks in `~/.codex/hooks.json`, keeping the person's own; Codex runs them
+once the person trusts them, and asks at startup). Tests use a fake
 `HOME` and a fake `claude` on `PATH`, never your real apps.
 
 It's meant to be used by other people, so it's a product. Individuals first.
@@ -183,7 +185,10 @@ It's meant to be used by other people, so it's a product. Individuals first.
   ~9,000 characters, Claude Code's inline limit: AGENTS.md is left out when
   CLAUDE.md is it or imports it, and given as a path when too big), a `Stop`
   hook (`server/stop.ts`) that sends Claude back once to update the post-its
-  when a turn changed files and didn't touch them. What changed comes from git:
+  when a turn changed files and didn't touch them (a board tool call, or any
+  change to `pelota/notes/`). Codex runs the same two scripts from
+  `~/.codex/hooks.json` (`fromCodex`: its transcript is a rollout file, and its
+  tools run through code, so for Codex only git says what changed). What changed comes from git:
   the SessionStart hook fingerprints the folder's working tree (`server/session.ts`,
   one file per session in `~/.pelota/sessions/`, gone after a week) and each stop
   compares with the last; outside git, Edit/Write calls and shell commands that
@@ -218,8 +223,8 @@ server/connect.ts     detect and connect agents (one click)
 server/launch.ts      open an agent on a box (dock drag-and-drop)
 server/db.ts          the index, the lock, readState / mutate
 server/ops.ts         operations (findBox by id or title, applyPatch, …)   server/place.ts  where new cards go
-server/mcp.ts         MCP server        server/hook.ts   Claude Code SessionStart hook
-server/stop.ts        Claude Code Stop hook: update the board before finishing
+server/mcp.ts         MCP server        server/hook.ts   SessionStart hook (Claude Code and Codex)
+server/stop.ts        Stop hook (Claude Code and Codex): update the board before finishing
 server/session.ts     what the hooks remember per session (git fingerprint, last tool call)
 server/api.ts         local API (Vite plugin)
 plugin/               the Claude Code plugin (manifest, .mcp.json, hooks, commands, bundled server)

@@ -1,11 +1,27 @@
 import react from '@vitejs/plugin-react'
+import { readdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { defineConfig } from 'vite'
 import { apiPlugin } from './server/api.ts'
 
+/** Mermaid's ELK layout is 1.5 MB and rarely asked for: draw those diagrams with its dagre layout. */
+function mermaidWithoutElk() {
+  return {
+    name: 'mermaid-without-elk',
+    enforce: 'pre' as const,
+    resolveId(source: string, importer: string | undefined) {
+      if (!importer?.includes('/node_modules/mermaid/') || !/^\.\/elk-\w+\.mjs$/.test(source)) return null
+      const dir = dirname(importer)
+      const dagre = readdirSync(dir).find((f) => /^dagre-\w+\.mjs$/.test(f))
+      return dagre ? join(dir, dagre) : null
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), apiPlugin()],
+  plugins: [mermaidWithoutElk(), react(), apiPlugin()],
   // Pre-bundle the icon set with React from the start, so a dev server never loads two copies of React.
-  optimizeDeps: { include: ['@primer/octicons-react'] },
+  optimizeDeps: { include: ['@primer/octicons-react'], rolldownOptions: { plugins: [mermaidWithoutElk()] } },
   resolve: { dedupe: ['react', 'react-dom'] },
 })

@@ -5350,6 +5350,7 @@ const has$1 = async (bin) => (await run$1("sh", ["-c", `command -v ${bin}`])).ok
 const codexDir = () => join(homedir(), ".codex");
 const codexConfig = () => join(codexDir(), "config.toml");
 const codexAgentsMd = () => join(codexDir(), "AGENTS.md");
+const codexHooks = () => join(codexDir(), "hooks.json");
 /** Claude Code's /pelota:<command>s, which Codex gets as skills ($pelota-<command>). */
 const COMMANDS = ["tidy", "consolidate"];
 const codexSkillDir = (command) => join(codexDir(), "skills", `pelota-${command}`);
@@ -5384,7 +5385,7 @@ const CODEX_GUIDE = `${BEGIN}
 ## Pelota (project context shared with Claude Code)
 
 When the \`pelota\` MCP tools are available:
-- At the start of a task, call \`get_board\` with \`folder\` set to the current working directory (or the board named in the request) and follow the board's AGENTS.md. Its post-its are the project's current state.
+- At the start of a task, unless the board is already in your context, call \`get_board\` with \`folder\` set to the current working directory (or the board named in the request) and follow the board's AGENTS.md. Its post-its are the project's current state.
 - Keep the board current as you work: \`add_note\` for each decision or next step (one short point each), \`update_note\` for ones that changed, \`remove_note\` for ones that are done. Do this before you finish.
 - If no board is linked to this folder and the work belongs to a project, offer to link one (\`link_folder\`).
 - When the person asks to tidy, save or organize the board, use the \`pelota-tidy\` skill; to pile it up or consolidate it, \`pelota-consolidate\`.
@@ -5402,8 +5403,55 @@ function codexSkillText(command) {
 const tomlSection = `[mcp_servers.pelota]\ncommand = "sh"\nargs = [${JSON.stringify(RUN$1)}, ${JSON.stringify(MCP$1)}]\n`;
 const withoutSection = (toml) => toml.replace(/^\[mcp_servers\.(?:pelota|primer)\][\s\S]*?(?=^\[|(?![\s\S]))/gm, "").trimEnd();
 const withoutGuide = (md) => md.replace(/\n*<!-- (?:pelota|primer):begin -->[\s\S]*?<!-- (?:pelota|primer):end -->\n*/g, "\n").trim();
-/** Codex is connected when its MCP server entry, the guide and the current skills are in place. */
-const codexConnected = () => /^\[mcp_servers\.pelota\]/m.test(read(codexConfig())) && read(codexAgentsMd()).includes(BEGIN) && COMMANDS.every((c) => read(codexSkill(c)) === codexSkillText(c));
+const hookCommand = (script) => `sh ${JSON.stringify(RUN$1)} ${JSON.stringify(join(ROOT$3, "plugin/server", script))}`;
+const CODEX_HOOKS = {
+	SessionStart: { hooks: [{
+		type: "command",
+		command: hookCommand("pelota-hook.mjs"),
+		timeout: 10
+	}] },
+	Stop: { hooks: [{
+		type: "command",
+		command: hookCommand("pelota-stop.mjs"),
+		timeout: 10
+	}] }
+};
+const isPelotaHook = (g) => g.hooks?.some((h) => /pelota-(hook|stop)\.mjs/.test(h.command ?? ""));
+/** ~/.codex/hooks.json, or a plain error if it isn't valid JSON (it's the person's file: not overwritten). */
+function readCodexHooks() {
+	const text = read(codexHooks());
+	try {
+		return text.trim() ? JSON.parse(text) : {};
+	} catch {
+		const message = `Couldn't connect Codex: ${tilde(codexHooks())} isn't valid JSON. Fix or remove it, then drag Codex onto a board again.`;
+		problems.set("codex", message);
+		throw new Error(message);
+	}
+}
+/** The hooks file without Pelota's hooks; with them too when `add`. Everyone else's hooks are kept. */
+function codexHooksText(add) {
+	const file = readCodexHooks();
+	const hooks = {};
+	for (const [event, groups] of Object.entries(file.hooks ?? {})) {
+		const kept = (groups ?? []).filter((g) => !isPelotaHook(g));
+		if (kept.length) hooks[event] = kept;
+	}
+	if (add) for (const [event, group] of Object.entries(CODEX_HOOKS)) hooks[event] = [...hooks[event] ?? [], group];
+	return `${JSON.stringify({
+		...file,
+		hooks
+	}, null, 2)}\n`;
+}
+const hasCodexHooks = () => {
+	try {
+		const hooks = JSON.parse(read(codexHooks()) || "{}").hooks ?? {};
+		return Object.entries(CODEX_HOOKS).every(([event, g]) => hooks[event]?.some((h) => JSON.stringify(h) === JSON.stringify(g)));
+	} catch {
+		return false;
+	}
+};
+/** Codex is connected when its MCP server entry, the guide, the hooks and the current skills are in place. */
+const codexConnected = () => /^\[mcp_servers\.pelota\]/m.test(read(codexConfig())) && read(codexAgentsMd()).includes(BEGIN) && hasCodexHooks() && COMMANDS.every((c) => read(codexSkill(c)) === codexSkillText(c));
 async function agentStatuses() {
 	let claude = "missing";
 	if (await has$1("claude")) {
@@ -5474,6 +5522,7 @@ async function connectAgent(id) {
 	writeCodexFile(codexConfig(), `${toml ? toml + "\n\n" : ""}${tomlSection}`);
 	const md = withoutGuide(read(codexAgentsMd()));
 	writeCodexFile(codexAgentsMd(), `${md ? md + "\n\n" : ""}${CODEX_GUIDE}\n`);
+	writeCodexFile(codexHooks(), codexHooksText(true));
 	for (const c of COMMANDS) {
 		try {
 			mkdirSync(codexSkillDir(c), { recursive: true });
@@ -5619,6 +5668,7 @@ async function disconnectAgent(id) {
 	}
 	if (existsSync(codexConfig())) writeFileSync(codexConfig(), withoutSection(read(codexConfig())) + "\n");
 	if (existsSync(codexAgentsMd())) writeFileSync(codexAgentsMd(), withoutGuide(read(codexAgentsMd())) + "\n");
+	if (existsSync(codexHooks())) writeFileSync(codexHooks(), codexHooksText(false));
 	for (const dir of [...COMMANDS.map(codexSkillDir), ...primerSkills()]) rmSync(dir, {
 		recursive: true,
 		force: true
@@ -7334,7 +7384,7 @@ async function launch(agent, boxId) {
 	if (connected) await connectAgent("codex");
 	const instructions = [
 		`This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
-		`Start by calling the pelota get_board tool with board "${boxId}", follow its AGENTS.md, and read what's on it.`,
+		`Start by reading the board: it's in your context if Pelota's session hook ran; if not, call the pelota get_board tool with board "${boxId}". Follow its AGENTS.md.`,
 		`Then reply in one or two lines: that the board is loaded and what it holds (for example: "Loaded ${title}: 5 post-its, 2 sketches, 3 text files, GitHub."), plus the project's goal only if the board states one.`,
 		`Don't summarise or interpret the post-its and don't suggest next steps. Ask what they'd like to work on, and wait for the person to say what they want; don't change any files or the board until then.`,
 		`Once you're working on a request, keep the board's post-its current.`

@@ -1,5 +1,6 @@
-// What the Claude Code hooks remember per session, one file each in ~/.pelota/sessions/: the
-// board's folder, the last tool call looked at, and the git working tree's fingerprint.
+// What the session hooks (Claude Code and Codex) remember per session, one file each in
+// ~/.pelota/sessions/: the board's folder, the last tool call looked at, the git working tree's
+// fingerprint and the post-its'.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,7 +12,7 @@ export type Use = { id: string; name: string; input: Record<string, unknown> }
 /** A git working tree at one moment: the commit, and each changed file's status, size and time. */
 export type Fingerprint = { head: string; files: Record<string, string> }
 
-export type Session = { box?: string; folder?: string; seen?: string; fp?: Fingerprint }
+export type Session = { box?: string; folder?: string; seen?: string; fp?: Fingerprint; notes?: string }
 
 const WEEK = 7 * 24 * 3600 * 1000
 const dir = () => join(pelotaHome(), 'sessions')
@@ -55,7 +56,10 @@ export function toolUses(file: string): Use[] {
   return uses
 }
 
-/** The folder's git working tree without pelota/, or null outside git. Read-only (no index refresh). */
+/**
+ * The folder's files as they are now, without pelota/: git's working tree (read-only, no index
+ * refresh), or outside git a snapshot of the files. Null if the folder is too big to snapshot.
+ */
 export function fingerprint(folder: string): Fingerprint | null {
   const git = (args: string[]) =>
     execFileSync('git', ['--no-optional-locks', '-C', folder, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 })
@@ -63,7 +67,7 @@ export function fingerprint(folder: string): Fingerprint | null {
   try {
     root = git(['rev-parse', '--show-toplevel']).trim()
   } catch {
-    return null
+    return snapshot(folder)
   }
   let head = ''
   try {
@@ -91,8 +95,60 @@ export function fingerprint(folder: string): Fingerprint | null {
   return { head, files }
 }
 
+const SNAPSHOT_MAX = 5000
+
+/** Every file's size and time, leaving out pelota/, node_modules and hidden folders; null past SNAPSHOT_MAX files. */
+function snapshot(folder: string): Fingerprint | null {
+  const files: Record<string, string> = {}
+  let count = 0
+  const walk = (dir: string, rel: string): boolean => {
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return true // unreadable: skip it
+    }
+    for (const e of entries) {
+      const path = rel ? `${rel}/${e.name}` : e.name
+      if (e.isDirectory()) {
+        if (e.name.startsWith('.') || e.name === 'node_modules' || (!rel && e.name === 'pelota')) continue
+        if (!walk(join(dir, e.name), path)) return false
+      } else if (e.isFile()) {
+        if (++count > SNAPSHOT_MAX) return false
+        try {
+          const st = statSync(join(dir, e.name))
+          files[path] = `${st.size}:${Math.round(st.mtimeMs)}`
+        } catch {
+          // gone meanwhile
+        }
+      }
+    }
+    return true
+  }
+  return walk(folder, '') ? { head: '', files } : null
+}
+
 /** What changed between two fingerprints: the files, and whether commits were made. */
 export function fingerprintDiff(a: Fingerprint, b: Fingerprint): { files: string[]; committed: boolean } {
   const files = [...new Set([...Object.keys(a.files), ...Object.keys(b.files)])].filter((p) => a.files[p] !== b.files[p])
   return { files, committed: a.head !== b.head }
 }
+
+/** The board's post-its as files (name, size, time): any change means the board was updated. */
+export function notesPrint(folder: string): string {
+  const dir = join(folder, 'pelota', 'notes')
+  try {
+    return readdirSync(dir)
+      .sort()
+      .map((f) => {
+        const st = statSync(join(dir, f))
+        return `${f}:${st.size}:${Math.round(st.mtimeMs)}`
+      })
+      .join('\n')
+  } catch {
+    return '' // no post-its yet
+  }
+}
+
+/** A Codex hook: its transcript is a Codex rollout file. */
+export const fromCodex = (transcript: string | undefined) => !!transcript && /\/rollout-[^/]+\.jsonl$/.test(transcript)

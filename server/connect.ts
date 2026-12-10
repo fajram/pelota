@@ -27,6 +27,7 @@ const has = async (bin: string) => (await run('sh', ['-c', `command -v ${bin}`])
 const codexDir = () => join(homedir(), '.codex')
 const codexConfig = () => join(codexDir(), 'config.toml')
 const codexAgentsMd = () => join(codexDir(), 'AGENTS.md')
+const codexHooks = () => join(codexDir(), 'hooks.json')
 /** Claude Code's /pelota:<command>s, which Codex gets as skills ($pelota-<command>). */
 const COMMANDS = ['tidy', 'consolidate']
 const codexSkillDir = (command: string) => join(codexDir(), 'skills', `pelota-${command}`)
@@ -65,7 +66,7 @@ const CODEX_GUIDE = `${BEGIN}
 ## Pelota (project context shared with Claude Code)
 
 When the \`pelota\` MCP tools are available:
-- At the start of a task, call \`get_board\` with \`folder\` set to the current working directory (or the board named in the request) and follow the board's AGENTS.md. Its post-its are the project's current state.
+- At the start of a task, unless the board is already in your context, call \`get_board\` with \`folder\` set to the current working directory (or the board named in the request) and follow the board's AGENTS.md. Its post-its are the project's current state.
 - Keep the board current as you work: \`add_note\` for each decision or next step (one short point each), \`update_note\` for ones that changed, \`remove_note\` for ones that are done. Do this before you finish.
 - If no board is linked to this folder and the work belongs to a project, offer to link one (\`link_folder\`).
 - When the person asks to tidy, save or organize the board, use the \`pelota-tidy\` skill; to pile it up or consolidate it, \`pelota-consolidate\`.
@@ -87,9 +88,56 @@ const tomlSection = `[mcp_servers.pelota]\ncommand = "sh"\nargs = [${JSON.string
 const withoutSection = (toml: string) => toml.replace(/^\[mcp_servers\.(?:pelota|primer)\][\s\S]*?(?=^\[|(?![\s\S]))/gm, '').trimEnd()
 const withoutGuide = (md: string) => md.replace(/\n*<!-- (?:pelota|primer):begin -->[\s\S]*?<!-- (?:pelota|primer):end -->\n*/g, '\n').trim()
 
-/** Codex is connected when its MCP server entry, the guide and the current skills are in place. */
+// Codex's hooks (hooks.json): load the board when a session starts, and send Codex back to update
+// it before stopping. Codex runs a hook only once the person has trusted it, and asks at startup.
+type HookGroup = { matcher?: string; hooks: { type: string; command: string; timeout?: number }[] }
+type HooksFile = { hooks?: Record<string, HookGroup[]> }
+const hookCommand = (script: string) => `sh ${JSON.stringify(RUN)} ${JSON.stringify(join(ROOT, 'plugin/server', script))}`
+const CODEX_HOOKS: Record<string, HookGroup> = {
+  SessionStart: { hooks: [{ type: 'command', command: hookCommand('pelota-hook.mjs'), timeout: 10 }] },
+  Stop: { hooks: [{ type: 'command', command: hookCommand('pelota-stop.mjs'), timeout: 10 }] },
+}
+const isPelotaHook = (g: HookGroup) => g.hooks?.some((h) => /pelota-(hook|stop)\.mjs/.test(h.command ?? ''))
+
+/** ~/.codex/hooks.json, or a plain error if it isn't valid JSON (it's the person's file: not overwritten). */
+function readCodexHooks(): HooksFile {
+  const text = read(codexHooks())
+  try {
+    return text.trim() ? (JSON.parse(text) as HooksFile) : {}
+  } catch {
+    const message = `Couldn't connect Codex: ${tilde(codexHooks())} isn't valid JSON. Fix or remove it, then drag Codex onto a board again.`
+    problems.set('codex', message)
+    throw new Error(message)
+  }
+}
+
+/** The hooks file without Pelota's hooks; with them too when `add`. Everyone else's hooks are kept. */
+function codexHooksText(add: boolean): string {
+  const file = readCodexHooks()
+  const hooks: Record<string, HookGroup[]> = {}
+  for (const [event, groups] of Object.entries(file.hooks ?? {})) {
+    const kept = (groups ?? []).filter((g) => !isPelotaHook(g))
+    if (kept.length) hooks[event] = kept
+  }
+  if (add) for (const [event, group] of Object.entries(CODEX_HOOKS)) hooks[event] = [...(hooks[event] ?? []), group]
+  return `${JSON.stringify({ ...file, hooks }, null, 2)}\n`
+}
+
+const hasCodexHooks = () => {
+  try {
+    const hooks = (JSON.parse(read(codexHooks()) || '{}') as HooksFile).hooks ?? {}
+    return Object.entries(CODEX_HOOKS).every(([event, g]) => hooks[event]?.some((h) => JSON.stringify(h) === JSON.stringify(g)))
+  } catch {
+    return false
+  }
+}
+
+/** Codex is connected when its MCP server entry, the guide, the hooks and the current skills are in place. */
 export const codexConnected = () =>
-  /^\[mcp_servers\.pelota\]/m.test(read(codexConfig())) && read(codexAgentsMd()).includes(BEGIN) && COMMANDS.every((c) => read(codexSkill(c)) === codexSkillText(c))
+  /^\[mcp_servers\.pelota\]/m.test(read(codexConfig())) &&
+  read(codexAgentsMd()).includes(BEGIN) &&
+  hasCodexHooks() &&
+  COMMANDS.every((c) => read(codexSkill(c)) === codexSkillText(c))
 
 export async function agentStatuses(): Promise<AgentStatus[]> {
   // Claude Code: is the plugin installed and enabled?
@@ -144,6 +192,7 @@ export async function connectAgent(id: AgentId): Promise<void> {
   writeCodexFile(codexConfig(), `${toml ? toml + '\n\n' : ''}${tomlSection}`)
   const md = withoutGuide(read(codexAgentsMd()))
   writeCodexFile(codexAgentsMd(), `${md ? md + '\n\n' : ''}${CODEX_GUIDE}\n`)
+  writeCodexFile(codexHooks(), codexHooksText(true))
   for (const c of COMMANDS) {
     try {
       mkdirSync(codexSkillDir(c), { recursive: true })
@@ -268,6 +317,7 @@ export async function disconnectAgent(id: AgentId): Promise<void> {
   }
   if (existsSync(codexConfig())) writeFileSync(codexConfig(), withoutSection(read(codexConfig())) + '\n')
   if (existsSync(codexAgentsMd())) writeFileSync(codexAgentsMd(), withoutGuide(read(codexAgentsMd())) + '\n')
+  if (existsSync(codexHooks())) writeFileSync(codexHooks(), codexHooksText(false))
   for (const dir of [...COMMANDS.map(codexSkillDir), ...primerSkills()]) rmSync(dir, { recursive: true, force: true })
 }
 

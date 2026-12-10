@@ -57,6 +57,7 @@ const IDEA_H = DEFAULT_SIZE.idea.h
 
 export default function App() {
   const loaded = useStore((s) => s.loaded)
+  const offline = useStore((s) => s.offline)
   const [error, setError] = useState('')
   useEffect(() => {
     startSync().catch((e: unknown) => setError(e instanceof Error ? e.message : 'error'))
@@ -74,6 +75,7 @@ export default function App() {
         <Toolbar />
         <AgentDock />
       </div>
+      {offline && <p className="offline">Not saving: Pelota isn't running</p>}
       <ZoomControl />
       <FileViewer />
       <Toast />

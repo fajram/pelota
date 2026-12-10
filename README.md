@@ -72,7 +72,8 @@ claude plugin uninstall pelota@pelota
 ```
 
 For Codex, delete `[mcp_servers.pelota]` from `~/.codex/config.toml`, the Pelota
-block in `~/.codex/AGENTS.md`, and `~/.codex/skills/pelota-*`.
+block in `~/.codex/AGENTS.md`, Pelota's two hooks in `~/.codex/hooks.json`, and
+`~/.codex/skills/pelota-*`.
 
 ## Working on Pelota
 

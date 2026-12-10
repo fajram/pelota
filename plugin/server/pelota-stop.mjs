@@ -1388,7 +1388,10 @@ function toolUses(file) {
 	}
 	return uses;
 }
-/** The folder's git working tree without pelota/, or null outside git. Read-only (no index refresh). */
+/**
+* The folder's files as they are now, without pelota/: git's working tree (read-only, no index
+* refresh), or outside git a snapshot of the files. Null if the folder is too big to snapshot.
+*/
 function fingerprint(folder) {
 	const git = (args) => execFileSync("git", [
 		"--no-optional-locks",
@@ -1408,7 +1411,7 @@ function fingerprint(folder) {
 	try {
 		root = git(["rev-parse", "--show-toplevel"]).trim();
 	} catch {
-		return null;
+		return snapshot(folder);
 	}
 	let head = "";
 	try {
@@ -1442,6 +1445,38 @@ function fingerprint(folder) {
 		files
 	};
 }
+const SNAPSHOT_MAX = 5e3;
+/** Every file's size and time, leaving out pelota/, node_modules and hidden folders; null past SNAPSHOT_MAX files. */
+function snapshot(folder) {
+	const files = {};
+	let count = 0;
+	const walk = (dir, rel) => {
+		let entries;
+		try {
+			entries = readdirSync(dir, { withFileTypes: true });
+		} catch {
+			return true;
+		}
+		for (const e of entries) {
+			const path = rel ? `${rel}/${e.name}` : e.name;
+			if (e.isDirectory()) {
+				if (e.name.startsWith(".") || e.name === "node_modules" || !rel && e.name === "pelota") continue;
+				if (!walk(join(dir, e.name), path)) return false;
+			} else if (e.isFile()) {
+				if (++count > SNAPSHOT_MAX) return false;
+				try {
+					const st = statSync(join(dir, e.name));
+					files[path] = `${st.size}:${Math.round(st.mtimeMs)}`;
+				} catch {}
+			}
+		}
+		return true;
+	};
+	return walk(folder, "") ? {
+		head: "",
+		files
+	} : null;
+}
 /** What changed between two fingerprints: the files, and whether commits were made. */
 function fingerprintDiff(a, b) {
 	return {
@@ -1449,6 +1484,20 @@ function fingerprintDiff(a, b) {
 		committed: a.head !== b.head
 	};
 }
+/** The board's post-its as files (name, size, time): any change means the board was updated. */
+function notesPrint(folder) {
+	const dir = join(folder, "pelota", "notes");
+	try {
+		return readdirSync(dir).sort().map((f) => {
+			const st = statSync(join(dir, f));
+			return `${f}:${st.size}:${Math.round(st.mtimeMs)}`;
+		}).join("\n");
+	} catch {
+		return "";
+	}
+}
+/** A Codex hook: its transcript is a Codex rollout file. */
+const fromCodex = (transcript) => !!transcript && /\/rollout-[^/]+\.jsonl$/.test(transcript);
 
 // server/stop.ts
 /** Tools that change post-its, under any name Pelota's MCP server has. */
@@ -1459,7 +1508,7 @@ const EDIT_TOOLS = /* @__PURE__ */ new Set([
 	"MultiEdit",
 	"NotebookEdit"
 ]);
-/** Without git: commands that likely write (`> f`, `sed -i`, `tee`, `mv`, `git commit`, `npm i`…). */
+/** No fingerprint (a huge folder): commands that likely write (`> f`, `sed -i`, `tee`, `mv`, `git commit`, `npm i`…). */
 const SHELL_WRITE = /(^|[^0-9&<>])>>?\s*[^\s&|>]|\bsed\s+-i\b|\btee\b|\bwriteFileSync\b|\.write_text\(|open\([^)]*['"][wa]['"]|\b(mv|cp|rm|mkdir|touch)\s|\bgit\s+(commit|merge|rebase|apply|checkout\s+--)\b|\bnpm\s+(install|i)\b/;
 const SCRATCH = /^\/(private\/)?(tmp|var\/folders)\//;
 /** The file an Edit/Write call changed, unless it's the board's own or a scratch file. */
@@ -1476,10 +1525,11 @@ function main() {
 	if (!input.transcript_path) return;
 	const id = input.session_id ?? input.transcript_path;
 	const before = loadSession(id);
-	const uses = toolUses(input.transcript_path);
+	const codex = fromCodex(input.transcript_path);
+	const uses = codex ? [] : toolUses(input.transcript_path);
 	const seen = uses.findIndex((u) => u.id === before.seen);
 	const turn = uses.slice(seen + 1);
-	const wrote = turn.some((u) => EDIT_TOOLS.has(u.name) || u.name === "Bash");
+	const wrote = codex || turn.some((u) => EDIT_TOOLS.has(u.name) || u.name === "Bash");
 	if (!wrote && !before.folder) return;
 	let state;
 	let { box, folder } = before;
@@ -1490,13 +1540,16 @@ function main() {
 		folder = ref.box.data.folder;
 	}
 	const fp = folder ? fingerprint(folder) : null;
+	const notesNow = folder ? notesPrint(folder) : void 0;
 	saveSession(id, {
 		box,
 		folder,
 		seen: uses.at(-1)?.id ?? before.seen,
-		fp: fp ?? void 0
+		fp: fp ?? void 0,
+		notes: notesNow
 	});
-	if (input.stop_hook_active || !wrote || turn.some((u) => BOARD_TOOL.test(u.name))) return;
+	const updated = turn.some((u) => BOARD_TOOL.test(u.name)) || before.notes !== void 0 && before.notes !== notesNow;
+	if (input.stop_hook_active || !wrote || updated) return;
 	const what = new Set(turn.map((u) => edited(u, folder)).filter(Boolean));
 	let committed = false;
 	if (fp && before.fp) {

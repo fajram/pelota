@@ -70,6 +70,7 @@ const CLAUDE_LOG = join(HOME, 'claude-calls.txt')
 mkdirSync(join(FAKE_HOME, '.codex'), { recursive: true })
 writeFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "other"\n')
 writeFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), '# My rules\n\nUse British spelling.\n')
+writeFileSync(join(FAKE_HOME, '.codex', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } }))
 mkdirSync(BIN)
 writeFileSync(join(BIN, 'codex'), '#!/bin/sh\nexit 0\n')
 chmodSync(join(BIN, 'codex'), 0o755)
@@ -348,7 +349,11 @@ try {
   check(skill.startsWith('---\nname: pelota-tidy\n') && skill.includes('arrange_board') && skill.includes('tidy_board') && !skill.includes('$ARGUMENTS') && guide.includes('pelota-tidy'), 'Codex gets the same tidy as Claude Code, as a skill ($pelota-tidy)')
   const skill2 = readFileSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-consolidate', 'SKILL.md'), 'utf8')
   check(skill2.startsWith('---\nname: pelota-consolidate\n') && skill2.includes('pile_board') && guide.includes('pelota-consolidate'), 'and the same consolidate ($pelota-consolidate)')
+  const codexHooks = () => JSON.parse(readFileSync(join(FAKE_HOME, '.codex', 'hooks.json'), 'utf8')).hooks
+  const hookCmds = (event) => (codexHooks()[event] ?? []).flatMap((g) => g.hooks.map((h) => h.command))
+  check(hookCmds('SessionStart').some((c) => c.includes('pelota-hook.mjs')) && hookCmds('Stop').some((c) => c.includes('pelota-stop.mjs')) && hookCmds('Stop').includes('say done'), "Codex gets Pelota's SessionStart and Stop hooks, keeping its other hooks")
   check(statusOf(await agentsApi({ id: 'codex', off: true }), 'codex') === 'ready', 'Disconnect works')
+  check(JSON.stringify(codexHooks()) === JSON.stringify({ Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] }), "and takes only Pelota's hooks out of Codex's hooks.json")
   check(!existsSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-tidy')) && !existsSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-consolidate')), 'and removes the skills')
   const toml2 = readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8')
   const guide2 = readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8')
@@ -1116,16 +1121,66 @@ try {
   git('commit', '-qam', 'two')
   check(stopRun('g1', turns, inGit)?.reason.includes('made commits'), 'commits count')
   check(!existsSync(join(HOME, 'stop-asked.json')), 'no shared file: each session keeps its own')
+  // Codex runs the same hooks, with a rollout file as its transcript (its tools run through code)
+  mkdirSync(join(HOME, 'codex-sessions'), { recursive: true })
+  const rollout = join(HOME, 'codex-sessions', 'rollout-2026-12-10T10-00-00-c1.jsonl')
+  writeFileSync(rollout, '{}\n')
+  const codexIn = { cwd: GIT, session_id: 'c1', transcript_path: rollout, model: 'gpt' }
+  const started = spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ ...codexIn, hook_event_name: 'SessionStart', source: 'startup' }), encoding: 'utf8' }).stdout
+  check(JSON.parse(started).hookSpecificOutput.additionalContext.includes('Pelota board "Git app"'), "Codex's SessionStart hook loads the board")
+  const codexStop = (extra = {}) => {
+    const out = spawnSync('node', ['server/stop.ts'], { env, input: JSON.stringify({ ...codexIn, hook_event_name: 'Stop', turn_id: 't', stop_hook_active: false, ...extra }), encoding: 'utf8' }).stdout
+    return out ? JSON.parse(out) : null
+  }
+  writeFileSync(join(GIT, 'a.txt'), 'three\n')
+  check(codexStop()?.reason.includes('changed a.txt'), 'a Codex turn that changed files without updating the board is sent back')
+  writeFileSync(join(GIT, 'a.txt'), 'four\n')
+  check(codexStop({ stop_hook_active: true }) === null, 'once: not again when Codex was already sent back')
+  writeFileSync(join(GIT, 'a.txt'), 'five\n')
+  writeFileSync(join(GIT, 'pelota', 'notes', 'from-codex.md'), 'a.txt now says five\n')
+  check(codexStop() === null, 'and a turn that changed files and the post-its may stop')
+  // Outside git (a ~/Pelota workspace, say), a snapshot of the folder's files says what changed
+  const PLAIN = join(HOME, 'code', 'plain-notes')
+  mkdirSync(PLAIN, { recursive: true })
+  writeFileSync(join(PLAIN, 'ideas.md'), 'one\n')
+  await call('create_board', { title: 'Plain notes', folder: PLAIN })
+  const plainIn = { ...codexIn, cwd: PLAIN, session_id: 'c2' }
+  spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ ...plainIn, hook_event_name: 'SessionStart', source: 'startup' }), encoding: 'utf8' })
+  const plainStop = () => {
+    const out = spawnSync('node', ['server/stop.ts'], { env, input: JSON.stringify({ ...plainIn, hook_event_name: 'Stop', turn_id: 't', stop_hook_active: false }), encoding: 'utf8' }).stdout
+    return out ? JSON.parse(out) : null
+  }
+  writeFileSync(join(PLAIN, 'hello.txt'), 'hello\n')
+  check(plainStop()?.reason.includes('changed hello.txt'), 'outside git, a Codex turn that added a file is sent back too')
+  check(plainStop() === null, 'and a turn after it that changed nothing may stop')
 
   // 17. A Mermaid diagram in a board file is drawn on its card; a broken one shows as text
   const shown = (await page.locator('.primer-title').first().textContent()).trim()
   await call('write_file', { board: shown, name: 'Login flow.md', content: '# Login flow\n\n```mermaid\nflowchart LR\n  Open --> SignIn[Sign in with Apple] --> Home\n```\n' })
   const flow = page.locator('.file-card', { hasText: 'Login flow.md' })
   check(await until(() => flow.locator('.diagram svg').count().then((c) => c === 1), 15000) && (await flow.locator('.diagram').textContent()).includes('Sign in with Apple'), "an agent's Mermaid diagram is drawn on its card")
+  await call('write_file', { board: shown, name: 'Elk.mmd', content: '---\nconfig:\n  layout: elk\n---\nflowchart LR\n  Cart --> Pay' })
+  const elk = page.locator('.file-card', { hasText: 'Elk.mmd' })
+  check(await until(() => elk.locator('.diagram svg').count().then((c) => c === 1), 15000) && (await elk.locator('.diagram').textContent()).includes('Pay'), 'a diagram asking for the ELK layout (not bundled) is still drawn')
   await call('write_file', { board: shown, name: 'Broken.mmd', content: 'flowchart LR\n  A -->' })
   const broken = page.locator('.file-card', { hasText: 'Broken.mmd' })
   check(await until(() => broken.locator('.file-preview').textContent().then((t) => t.includes('flowchart')), 15000) && (await broken.locator('.diagram svg').count()) === 0 && (await page.locator('body > [id^="dpelota-diagram"]').count()) === 0, 'a diagram that does not parse shows its text, leaving nothing behind')
 
+  // 18. When saving fails, the message sits centered under the top bar and the agents are grayed out
+  await page.route('**/api/patch', (r) => r.abort('connectionrefused'))
+  const ob = await box(shown).boundingBox()
+  await page.mouse.move(ob.x + ob.width - 120, ob.y + 70)
+  await page.keyboard.press('n')
+  await page.waitForSelector('.idea textarea:focus')
+  await page.keyboard.type('Saved later')
+  await page.keyboard.press('Enter')
+  await clickEmpty()
+  const offMsg = page.locator('.offline')
+  check(await until(() => offMsg.isVisible(), 8000), "when saving fails, the canvas says Pelota isn't running")
+  const [ofr, tbr] = await Promise.all([offMsg.boundingBox(), page.locator('.topbar').boundingBox()])
+  check(ofr && Math.abs(ofr.x + ofr.width / 2 - (tbr.x + tbr.width / 2)) < 2 && ofr.y > tbr.y + tbr.height && ofr.y < tbr.y + tbr.height + 24 && (await page.locator('.board-bar .offline').count()) === 0, 'centered right below the top bar, not inside it')
+  check((await page.locator('.dock.is-offline').count()) === 1 && (await page.locator('.dock').evaluate((d) => getComputedStyle(d).pointerEvents)) === 'none', 'and the agents stay in the dock, grayed out')
+  await page.unroute('**/api/patch')
   check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`)
 } finally {
   await b.close()

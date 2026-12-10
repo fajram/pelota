@@ -171,12 +171,12 @@ export async function launch(agent: AgentId, boxId: string): Promise<{ folder: s
   // outside Pelota load boards too.
   const connected = !codexConnected()
   if (connected) await connectAgent('codex')
-  // Codex has no session hook, so it starts with a short message that loads the box; how to do it
-  // goes in developer_instructions, so the person's first line reads as theirs. Pelota's MCP server
-  // also comes on the command line, so this session has it even if the config can't be read.
+  // Codex starts with a short message that loads the box (its session hook loads it too, once
+  // trusted); how goes in developer_instructions, so the person's first line reads as theirs.
+  // Pelota's MCP server also comes on the command line, in case the config can't be read.
   const instructions = [
     `This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
-    `Start by calling the pelota get_board tool with board "${boxId}", follow its AGENTS.md, and read what's on it.`,
+    `Start by reading the board: it's in your context if Pelota's session hook ran; if not, call the pelota get_board tool with board "${boxId}". Follow its AGENTS.md.`,
     `Then reply in one or two lines: that the board is loaded and what it holds (for example: "Loaded ${title}: 5 post-its, 2 sketches, 3 text files, GitHub."), plus the project's goal only if the board states one.`,
     `Don't summarise or interpret the post-its and don't suggest next steps. Ask what they'd like to work on, and wait for the person to say what they want; don't change any files or the board until then.`,
     `Once you're working on a request, keep the board's post-its current.`,

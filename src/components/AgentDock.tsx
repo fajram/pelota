@@ -27,6 +27,7 @@ function boxAtPoint(x: number, y: number): string | null {
  * none selected, it shows the same tooltip as hovering.
  */
 export function AgentDock() {
+  const offline = useStore((s) => s.offline)
   const [agents, setAgents] = useState<DockAgent[]>([])
   const [drag, setDrag] = useState<{ agent: DockAgent; x: number; y: number } | null>(null)
   const moved = useRef(false)
@@ -58,7 +59,7 @@ export function AgentDock() {
       const r = await launchOnBox(agent.id, boxId)
       showToast(
         r.connected
-          ? `Connected ${agent.name} to Pelota. Opening it on “${box.data.title || 'Untitled'}”`
+          ? `Connected ${agent.name} to Pelota${agent.id === 'codex' ? '. It asks once to trust Pelota’s hooks, which load the board and keep it current' : ''}. Opening it on “${box.data.title || 'Untitled'}”`
           : r.linked
           ? `Opening ${agent.name} in a new folder, ~/Pelota/${folderName(r.folder)}`
           : `Opening ${agent.name} on “${box.data.title || 'Untitled'}”`,
@@ -103,7 +104,7 @@ export function AgentDock() {
 
   return (
     <>
-      <div className="dock" role="toolbar" aria-label="Agents">
+      <div className={`dock${offline ? ' is-offline' : ''}`} role="toolbar" aria-label="Agents" aria-disabled={offline || undefined}>
         {agents.map((a) => (
           <button
             key={a.id}

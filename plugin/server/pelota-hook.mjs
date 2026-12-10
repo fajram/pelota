@@ -1471,7 +1471,10 @@ function toolUses(file) {
 	}
 	return uses;
 }
-/** The folder's git working tree without pelota/, or null outside git. Read-only (no index refresh). */
+/**
+* The folder's files as they are now, without pelota/: git's working tree (read-only, no index
+* refresh), or outside git a snapshot of the files. Null if the folder is too big to snapshot.
+*/
 function fingerprint(folder) {
 	const git = (args) => execFileSync("git", [
 		"--no-optional-locks",
@@ -1491,7 +1494,7 @@ function fingerprint(folder) {
 	try {
 		root = git(["rev-parse", "--show-toplevel"]).trim();
 	} catch {
-		return null;
+		return snapshot(folder);
 	}
 	let head = "";
 	try {
@@ -1525,16 +1528,66 @@ function fingerprint(folder) {
 		files
 	};
 }
+const SNAPSHOT_MAX = 5e3;
+/** Every file's size and time, leaving out pelota/, node_modules and hidden folders; null past SNAPSHOT_MAX files. */
+function snapshot(folder) {
+	const files = {};
+	let count = 0;
+	const walk = (dir, rel) => {
+		let entries;
+		try {
+			entries = readdirSync(dir, { withFileTypes: true });
+		} catch {
+			return true;
+		}
+		for (const e of entries) {
+			const path = rel ? `${rel}/${e.name}` : e.name;
+			if (e.isDirectory()) {
+				if (e.name.startsWith(".") || e.name === "node_modules" || !rel && e.name === "pelota") continue;
+				if (!walk(join(dir, e.name), path)) return false;
+			} else if (e.isFile()) {
+				if (++count > SNAPSHOT_MAX) return false;
+				try {
+					const st = statSync(join(dir, e.name));
+					files[path] = `${st.size}:${Math.round(st.mtimeMs)}`;
+				} catch {}
+			}
+		}
+		return true;
+	};
+	return walk(folder, "") ? {
+		head: "",
+		files
+	} : null;
+}
+/** The board's post-its as files (name, size, time): any change means the board was updated. */
+function notesPrint(folder) {
+	const dir = join(folder, "pelota", "notes");
+	try {
+		return readdirSync(dir).sort().map((f) => {
+			const st = statSync(join(dir, f));
+			return `${f}:${st.size}:${Math.round(st.mtimeMs)}`;
+		}).join("\n");
+	} catch {
+		return "";
+	}
+}
+/** A Codex hook: its transcript is a Codex rollout file. */
+const fromCodex = (transcript) => !!transcript && /\/rollout-[^/]+\.jsonl$/.test(transcript);
 
 // server/hook.ts
 const BUDGET = 9e3;
-/** Claude Code loads the guide itself: the session is in the board's folder and the guide is CLAUDE.md, or CLAUDE.md has `@AGENTS.md`. */
-function claudeLoadsGuide({ board, box }, cwd) {
+/**
+* The agent loads the guide itself: the session is in the board's folder, and the guide is the file
+* it reads (Codex: AGENTS.md; Claude Code: CLAUDE.md, or a CLAUDE.md with `@AGENTS.md`).
+*/
+function agentLoadsGuide({ board, box }, cwd, codex) {
 	const folder = box.data.folder;
 	if (!folder || box.data.missing || cwd !== folder && !cwd.startsWith(folder + sep)) return false;
 	const guide = childrenOf(board, box.id).find((n) => n.type === "file" && n.data.guide);
 	if (!guide || guide.type !== "file") return false;
-	if (guide.data.name === "CLAUDE.md") return true;
+	if (guide.data.name === (codex ? "AGENTS.md" : "CLAUDE.md")) return true;
+	if (codex) return false;
 	const claude = join(folder, "CLAUDE.md");
 	try {
 		return existsSync(claude) && /^@\.?\/?AGENTS\.md\b/m.test(readFileSync(claude, "utf8"));
@@ -1550,13 +1603,14 @@ function remember(input, box, folder) {
 		pruneSessions();
 		let seen;
 		try {
-			seen = input.transcript_path ? toolUses(input.transcript_path).at(-1)?.id : void 0;
+			seen = input.transcript_path && !fromCodex(input.transcript_path) ? toolUses(input.transcript_path).at(-1)?.id : void 0;
 		} catch {}
 		saveSession(id, {
 			box,
 			folder,
 			seen,
-			fp: folder && fingerprint(folder) || void 0
+			fp: folder && fingerprint(folder) || void 0,
+			notes: folder ? notesPrint(folder) : void 0
 		});
 	} catch (e) {
 		process.stderr.write(`Pelota: ${e instanceof Error ? e.message : String(e)}\n`);
@@ -1578,7 +1632,7 @@ function main() {
 	if (ref) {
 		remember(input, ref.box.id, ref.box.data.folder);
 		context = [`This session is for the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`, `Keep this board current as you work, so the next agent (any tool) can continue: add a post-it (pelota add_note, board "${ref.box.id}") for each decision or next step, update ones that changed, and remove ones that are done. Do it before you finish.`].join("\n");
-		const loaded = claudeLoadsGuide(ref, cwd);
+		const loaded = agentLoadsGuide(ref, cwd, fromCodex(input.transcript_path));
 		let board = boxMarkdown(state, ref, { guide: loaded ? "loaded" : "inline" });
 		if (context.length + board.length > BUDGET) board = boxMarkdown(state, ref, {
 			guide: loaded ? "loaded" : "path",
@@ -1589,7 +1643,7 @@ function main() {
 	} else {
 		const n = allBoxes(state).length;
 		if (!n) return;
-		context = `Pelota is connected (${n} ${n === 1 ? "board" : "boards"}), but no board has ${cwd} as its folder. If the person's work here belongs to a project, offer to link a board to this folder (pelota link_folder, or create_board with folder set) so its context loads automatically; /pelota:tidy does this too.`;
+		context = `Pelota is connected (${n} ${n === 1 ? "board" : "boards"}), but no board has ${cwd} as its folder. If the person's work here belongs to a project, offer to link a board to this folder (pelota link_folder, or create_board with folder set) so its context loads automatically; ${fromCodex(input.transcript_path) ? "$pelota-tidy" : "/pelota:tidy"} does this too.`;
 	}
 	process.stdout.write(JSON.stringify({ hookSpecificOutput: {
 		hookEventName: "SessionStart",

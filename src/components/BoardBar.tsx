@@ -7,7 +7,6 @@ import { api, deleteBoard, newBoard, renameBoard, switchBoard } from '../sync'
 export function BoardBar() {
   const boards = useStore((s) => s.boards)
   const boardId = useStore((s) => s.boardId)
-  const offline = useStore((s) => s.offline)
   const board = boards.find((b) => b.id === boardId)
   const [renaming, setRenaming] = useState(false)
   const [menu, setMenu] = useState(false)
@@ -75,7 +74,6 @@ export function BoardBar() {
         <ChevronDownIcon size={12} />
         {!menu && <span className="tip" role="tooltip">Canvases</span>}
       </button>
-      {offline && <span className="offline">Not saving: Pelota isn't running</span>}
       {menu && (
         <div className="menu board-menu" role="menu">
           {boards.map((b, i) => (
