@@ -23,7 +23,7 @@
 .feature figure{margin:1rem 0 0}
 /* scenes */
 .stage{position:relative}
-.board{position:absolute;background:var(--card);border-radius:10px;box-shadow:var(--shadow);border:1px solid light-dark(transparent,rgb(255 255 255/.08))}
+.board{position:absolute;background:var(--card);border-radius:10px;box-shadow:var(--shadow);border:1px solid transparent}
 .board b{position:absolute;left:12px;top:9px;font-size:11px;font-weight:500;color:var(--ink)}
 .note{position:absolute;width:84px;height:84px;padding:7px;background:var(--note);color:var(--note-ink);border-radius:2px;box-shadow:0 1px 2px rgb(0 0 0/.08),0 3px 8px rgb(0 0 0/.08);font:500 9.5px/1.25 var(--hand);display:flex;flex-direction:column;justify-content:space-between}
 .note small{display:flex;align-items:center;gap:4px;font:9px var(--sans);color:hsl(45 25% 30%)}
@@ -33,7 +33,7 @@
 
 /* 1. claude code */
 .duo{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;height:232px}
-.term{font-family:var(--mono);letter-spacing:0;border-radius:10px;box-shadow:var(--shadow);border:1px solid light-dark(transparent,rgb(255 255 255/.08));background:#17171a;color:#d9d9de;padding:12px 14px;font-size:10.5px;line-height:1.65;overflow:hidden}
+.term{font-family:var(--mono);letter-spacing:0;border-radius:10px;box-shadow:var(--shadow);border:1px solid transparent;background:#17171a;color:#d9d9de;padding:12px 14px;font-size:10.5px;line-height:1.65;overflow:hidden}
 .term p{font-size:inherit;line-height:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .term .dim{color:#8b8b93}.term .me{color:#fff}.term .ok{color:#7fd88f}.term .cc{color:#e8957a}.term .cx{color:#9aa5ff}
 .duo .board{inset:0}
@@ -44,9 +44,9 @@
 .tidy .stale{filter:opacity(.55)}
 /* 2. folder drop */
 .drop{height:190px}
-.finder{position:absolute;left:0;top:12px;width:168px;background:var(--card);border-radius:10px;box-shadow:var(--shadow);border:1px solid light-dark(transparent,rgb(255 255 255/.08));padding:8px 0;font-size:10.5px}
+.finder{position:absolute;left:0;top:12px;width:168px;background:var(--card);border-radius:10px;box-shadow:var(--shadow);border:1px solid transparent;padding:8px 0;font-size:10.5px}
 .finder p{font-size:inherit;line-height:24px;padding:0 12px;display:flex;align-items:center;gap:7px;color:var(--ink-2)}
-.finder{--pick:light-dark(#e8eefc,#2a3350)}
+.finder{--pick:#e8eefc}
 .finder p.picked{background:var(--pick);color:var(--ink)}
 .emo{flex:none;width:16px;text-align:center;font-size:12px;line-height:1;letter-spacing:0}
 img.emo{height:16px;object-fit:contain}
@@ -76,10 +76,15 @@ img.emo{height:16px;object-fit:contain}
 
 @media (prefers-reduced-motion:no-preference){
   /* 1 anim */
-  .term p,.duo .new{animation:show 9s infinite both;animation-delay:var(--d,0s)}
-  .duo .new{animation-name:pop}
-  @keyframes show{0%{opacity:0}4%{opacity:1}88%{opacity:1}94%,100%{opacity:0}}
-  @keyframes pop{0%{opacity:0;transform:translateY(8px) scale(.94)}5%{opacity:1;transform:none}86%{opacity:1}92%,100%{opacity:0}}
+  /* each line comes in once per round; site.js fades the round out and starts the next one, all lines together */
+  .term p{animation:show .35s both;animation-delay:var(--d,0s)}
+  .duo .new{animation:pop .45s both;animation-delay:var(--d,0s)}
+  @keyframes show{from{opacity:0}}
+  @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.94)}}
+  /* the agent's name stays; the lines under it and the new post-it fade out at the end of a round */
+  .term p:first-child{animation:none}
+  .duo .term p,.duo .new{transition:filter .5s}
+  .duo.out .term p:not(:first-child),.duo.out .new{filter:opacity(0)}
   /* 1b anim */
   .handoff .was{animation:s-was 9s infinite both}
   .handoff .now{animation:s-now 9s infinite both}
@@ -126,6 +131,8 @@ img.emo{height:16px;object-fit:contain}
   .duo .stage{height:250px;border-left:0;border-top:1px solid var(--rule)}
   /* small screens */
   .drop,.piles,.sync{zoom:.62}
+  .duo .note{font-size:8.5px}
+  .duo .note small{font-size:8px}
 }
 </style>
 </head>

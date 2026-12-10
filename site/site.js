@@ -35,3 +35,19 @@ for (const z of document.querySelectorAll('.hz')) {
   // play when visible
   new IntersectionObserver(([e]) => { clearTimeout(timer); if (e.isIntersecting) play(); else all() }).observe(z)
 }
+
+// features: each terminal scene plays as one 9 s round, from the top when it scrolls into view
+for (const fig of document.querySelectorAll('.duo')) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) break
+  const ROUND = 9000, FADE = 600
+  let fade, next
+  const stop = () => { clearTimeout(fade); clearTimeout(next) }
+  const round = () => {
+    stop()
+    for (const a of fig.getAnimations({ subtree: true })) if (a instanceof CSSAnimation) { a.currentTime = 0; a.play() }
+    fig.classList.remove('out')
+    fade = setTimeout(() => fig.classList.add('out'), ROUND - FADE)
+    next = setTimeout(round, ROUND)
+  }
+  new IntersectionObserver(([e]) => e.isIntersecting ? round() : stop()).observe(fig)
+}
