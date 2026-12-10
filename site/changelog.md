@@ -2,7 +2,7 @@
 
 ## 0.1.2 · December 10, 2026
 
-- The app's text is now set in Familjen Grotesk, an open-source font, in place of a trial font that 0.1.1 shipped by mistake.
+- The app's text is now set in Familjen Grotesk, an open-source font.
 
 ## 0.1.1 · December 9, 2026
 
