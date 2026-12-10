@@ -1,8 +1,4 @@
-/* Trial font, local only: gitignored and left out of the npm package; DM Sans takes over without it. */
-/* Two weights: Regular for text (up to 500, so buttons and signatures too), DemiBold for titles (600 and up). */
-/* Handwriting (post-its, wordmark): one weight, so every weight uses it. */
-@font-face { font-family: 'Du Nord'; src: url(/fonts/DuNord-Regular.woff2) format('woff2'); font-weight: 100 550; font-display: swap; }
-@font-face { font-family: 'Du Nord'; src: url(/fonts/DuNord-DemiBold.woff2) format('woff2'); font-weight: 551 900; font-display: swap; }
+/* UI face: Familjen Grotesk (open source, OFL), bundled from @fontsource-variable/familjen-grotesk. The landing site keeps Du Nord. */
 :root {
   color-scheme: light dark;
   /* tldraw's tokens (packages/editor/editor.css, light theme) */
@@ -32,12 +28,12 @@
   --shadow-lg: 0px 0px 2px hsl(0, 0%, 0%, 12%), 0px 2px 3px hsl(0, 0%, 0%, 16%), 0px 2px 6px hsl(0, 0%, 0%, 0.07), inset 0px 0px 0px 1px hsl(0, 0%, 100%);
   --shadow-menu: 0px 1px 2px hsl(0, 0%, 0%, 28%), 0px 2px 6px hsl(0, 0%, 0%, 14%), inset 0px 0px 0px 1px hsl(0, 0%, 100%);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --font-ui: 'Du Nord', 'DM Sans Variable', 'Inter Variable', system-ui, -apple-system, sans-serif;
+  --font-ui: 'Familjen Grotesk Variable', 'DM Sans Variable', 'Inter Variable', system-ui, -apple-system, sans-serif;
   --font-draw: 'Shantell Sans', 'Inter Variable', system-ui, sans-serif;
-  --font-mono: var(--font-ui); /* no mono: paths, AGENTS.md and the editor use Du Nord too */
+  --font-mono: var(--font-ui); /* no mono: paths, AGENTS.md and the editor use the UI face too */
 
   font-family: var(--font-ui);
-  letter-spacing: 0.015em; /* a touch of air for Du Nord; mono and handwriting reset it */
+  letter-spacing: 0;
   font-size: 13px;
   font-weight: 450;
   line-height: 1.45;
@@ -232,7 +228,7 @@ form.source .button { justify-self: end; }
 }
 
 /* ---------- Board bar ---------- */
-/* The wordmark, top left, level with the top bar (same face as the landing page's) */
+/* The wordmark, top left, level with the top bar */
 .brand {
   position: fixed;
   top: 14px;

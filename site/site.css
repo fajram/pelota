@@ -1,5 +1,7 @@
 @font-face{font-family:'Du Nord';src:url(/fonts/DuNord-Regular.woff2) format('woff2');font-weight:100 450;font-display:swap}
 @font-face{font-family:'Du Nord';src:url(/fonts/DuNord-DemiBold.woff2) format('woff2');font-weight:451 900;font-display:swap}
+/* the wordmark: Familjen Grotesk (OFL), the app's face */
+@font-face{font-family:'Familjen Grotesk';src:url(/fonts/FamiljenGrotesk.woff2) format('woff2');font-weight:400 700;font-display:swap}
 :root{color-scheme:light dark;
   --bg:light-dark(#fff,#111113);--ink:light-dark(rgb(0 0 0/.88),#ededee);--text:light-dark(#3a3a3a,#cfcfd2);
   --ink-2:light-dark(#737373,rgb(255 255 255/.55));--ink-3:light-dark(#a3a3a3,rgb(255 255 255/.38));
@@ -28,7 +30,7 @@ a:hover{text-decoration-color:currentColor}
 /* header */
 .top{display:flex;align-items:baseline;justify-content:space-between;gap:.75rem 1rem;flex-wrap:wrap;margin-bottom:4.5rem}
 .mark{display:flex;align-items:baseline;gap:.3125rem;text-decoration:none;color:var(--ink)}
-.mark span:first-child{font:600 24px/1 var(--sans);letter-spacing:.2px}
+.mark span:first-child{font:600 24px/1 'Familjen Grotesk',var(--sans);letter-spacing:.2px}
 .mark .tag{font-size:11px;line-height:1;color:var(--ink-3)}
 .top nav{display:flex;flex-wrap:wrap;gap:.35rem 1.25rem}
 .top nav a{white-space:nowrap}
