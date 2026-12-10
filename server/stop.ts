@@ -4,11 +4,10 @@
 // shell commands that look like writes.
 import { readFileSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
-import { childrenOf, type StoredNode } from '../src/model.ts'
 import { boxForSession } from './conversations.ts'
 import { readState } from './db.ts'
 import type { PrimerState } from '../src/model.ts'
-import { fingerprint, fingerprintDiff, fromCodex, loadSession, notesPrint, saveSession, toolUses, type Use } from './session.ts'
+import { codexCalls, fingerprint, fingerprintDiff, fromCodex, loadSession, notesPrint, saveSession, toolUses, type Use } from './session.ts'
 
 type Input = { transcript_path?: string; cwd?: string; session_id?: string; stop_hook_active?: boolean }
 
@@ -34,14 +33,16 @@ function main() {
   if (!input.transcript_path) return
   const id = input.session_id ?? input.transcript_path
   const before = loadSession(id)
-  // Codex runs its tools through code, so its transcript can't say what changed: git does.
+  // Codex runs its tools through code, so its transcript can't say what changed (the folder can),
+  // only whether it ran any: a turn that ran none didn't change the files, whoever else did.
   const codex = fromCodex(input.transcript_path)
   const uses = codex ? [] : toolUses(input.transcript_path)
+  const calls = codex ? codexCalls(input.transcript_path) : undefined
   // This turn: the tool calls after the last one looked at.
   const seen = uses.findIndex((u) => u.id === before.seen)
   const turn = uses.slice(seen + 1)
   // Only turns where Claude could have written (the person's own edits aren't its to note).
-  const wrote = codex || turn.some((u) => EDIT_TOOLS.has(u.name) || u.name === 'Bash')
+  const wrote = codex ? calls! > (before.calls ?? 0) : turn.some((u) => EDIT_TOOLS.has(u.name) || u.name === 'Bash')
   if (!wrote && !before.folder) return
 
   let state: PrimerState | undefined
@@ -55,7 +56,7 @@ function main() {
   const fp = folder ? fingerprint(folder) : null
   const notesNow = folder ? notesPrint(folder) : undefined
   // The next turn is compared with now.
-  saveSession(id, { box, folder, seen: uses.at(-1)?.id ?? before.seen, fp: fp ?? undefined, notes: notesNow })
+  saveSession(id, { box, folder, seen: uses.at(-1)?.id ?? before.seen, calls, fp: fp ?? undefined, notes: notesNow })
   const updated = turn.some((u) => BOARD_TOOL.test(u.name)) || (before.notes !== undefined && before.notes !== notesNow)
   // Already sent back once, nothing written, or the board was updated: let it stop.
   if (input.stop_hook_active || !wrote || updated) return
@@ -73,15 +74,13 @@ function main() {
   state ??= readState()
   const ref = boxForSession(state, input.cwd ?? process.cwd())
   if (!ref || ref.box.data.missing) return
-  const notes = childrenOf(ref.board, ref.box.id).filter((n): n is Extract<StoredNode, { type: 'idea' }> => n.type === 'idea' && !!n.data.text.trim())
   const names = [...what]
-  const listed = names.length > 6 ? `${names.slice(0, 6).join(', ')} and ${names.length - 6} more` : names.join(', ')
+  const listed = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ')
   const files = [listed && `changed ${listed}`, committed && 'made commits', shell && 'ran commands that change files'].filter(Boolean).join(', ')
-  const reason = [
-    `Before you stop: this turn you ${files}, and the Pelota board "${ref.box.data.title}" wasn't updated. Update its post-its so the next agent can continue: add_note (board "${ref.box.id}") for each decision or next step, update_note for ones that changed, remove_note for ones that are done or wrong. One short point each.`,
-    notes.length ? `Its post-its now:\n${notes.map((n) => `- ${n.data.text.trim().replace(/\s+/g, ' ').slice(0, 200)} [id ${n.id}]`).join('\n')}` : 'It has no post-its yet.',
-    "If nothing here matters to the next agent (a typo, an experiment you undid), don't add a post-it; just finish.",
-  ].join('\n\n')
+  // Short: the agent has the board in its context (or get_board), so no post-its are repeated here.
+  const reason =
+    `You ${files} and didn't update the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). ` +
+    'If it matters to the next agent, add, update or remove its post-its; if not, just finish.'
   process.stdout.write(JSON.stringify({ decision: 'block', reason }))
 }
 

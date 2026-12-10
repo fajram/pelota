@@ -5,7 +5,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -418,7 +418,7 @@ try {
   check(!dotsBefore.includes('Codex') && (await until(() => headerDots().then((d) => d.includes('Codex')))) && diskBox('app').data.agents?.includes('Codex'), "dropping an agent on a board shows its dot in the board's header right away, before it signs anything")
   check(await until(() => page.locator('.toast', { hasText: 'Connected Codex to Pelota' }).count().then((c) => c === 1)), 'dragging an unconnected Codex onto a board connects it, and says so')
   check(readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8').includes('[mcp_servers.pelota]') && readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8').includes('[tui]') && readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8').includes('get_board'), "so Codex sessions started outside Pelota load boards too, keeping Codex's settings")
-  check(await until(() => /PELOTA_BOX='app' codex -c 'mcp_servers\.pelota\.command="sh"' -c 'mcp_servers\.pelota\.args=\["[^"]+run\.sh","[^"]+pelota-mcp\.mjs"\]' -c 'developer_instructions="This session was opened from Pelota.*get_board.*wait for the person.*' 'Load the Pelota board “Mobile app”\.'/.test(readFileSync(LAUNCH_LOG, 'utf8'))), 'dropping Codex opens it in the same folder with Pelota connected, told to load the board and wait')
+  check(await until(() => /PELOTA_BOX='app' codex -c 'mcp_servers\.pelota\.command="sh"' -c 'mcp_servers\.pelota\.args=\["[^"]+run\.sh","[^"]+pelota-mcp\.mjs"\]' -c 'developer_instructions="This session was opened from Pelota.*get_board.*what changed since your last session.*wait for the person.*' 'Load the Pelota board “Mobile app”\.'/.test(readFileSync(LAUNCH_LOG, 'utf8'))), 'dropping Codex opens it in the same folder with Pelota connected, told to load the board and wait')
   // Clear errors: each setup failure says what happened and what to do, and marks the agent's icon.
   const PLUGINS = join(FAKE_HOME, '.claude', 'plugins', 'installed_plugins.json')
   const plugins = readFileSync(PLUGINS, 'utf8')
@@ -763,7 +763,7 @@ try {
   }
   const editLogin = { name: 'Edit', input: { file_path: join(PICKED, 'app', 'login.tsx') } }
   const stopAsked = stopRun('s1', [editLogin])
-  check(stopAsked?.decision === 'block' && stopAsked.reason.includes('login.tsx') && stopAsked.reason.includes('add_note (board "app")') && stopAsked.reason.includes('[id '), 'the Stop hook sends Claude back to update the board after changing files, with its post-its and ids')
+  check(stopAsked?.decision === 'block' && stopAsked.reason.includes('login.tsx') && stopAsked.reason.includes('(id app)') && !stopAsked.reason.includes('[id '), 'the Stop hook sends Claude back to update the board after changing files, naming the board, briefly')
   check(stopRun('s1', [editLogin]) === null && stopRun('s2', [editLogin], { stop_hook_active: true }) === null, 'it asks once about the same changes, and never twice in a row')
   check(stopRun('s3', [editLogin, { name: 'mcp__plugin_pelota_pelota__update_note', input: {} }]) === null, "it stays quiet when the board was updated after the changes")
   check(stopRun('s4', [{ name: 'Bash', input: { command: 'ls -la 2>/dev/null && git status' } }, { name: 'Read', input: { file_path: 'x' } }, { name: 'Write', input: { file_path: join(PICKED, 'pelota', 'notes', 'x.md') } }]) === null, 'and when nothing changed but the board itself (reads, read-only commands)')
@@ -1132,12 +1132,21 @@ try {
     const out = spawnSync('node', ['server/stop.ts'], { env, input: JSON.stringify({ ...codexIn, hook_event_name: 'Stop', turn_id: 't', stop_hook_active: false, ...extra }), encoding: 'utf8' }).stdout
     return out ? JSON.parse(out) : null
   }
+  // Codex's rollout records each tool it runs; a turn that ran none changed nothing, whoever did
+  const ranTool = (file) => appendFileSync(file, JSON.stringify({ type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec' } }) + '\n')
   writeFileSync(join(GIT, 'a.txt'), 'three\n')
-  check(codexStop()?.reason.includes('changed a.txt'), 'a Codex turn that changed files without updating the board is sent back')
+  check(codexStop() === null, 'a Codex turn that ran no tools is let stop, though files changed (another agent in the folder)')
+  writeFileSync(join(GIT, 'a.txt'), 'three and a half\n')
+  ranTool(rollout)
+  const nudge = codexStop()?.reason
+  check(nudge?.includes('changed a.txt'), 'a Codex turn that changed files without updating the board is sent back')
+  check(nudge.length < 300 && !nudge.includes('[id '), 'in a short message that repeats no post-its')
   writeFileSync(join(GIT, 'a.txt'), 'four\n')
+  ranTool(rollout)
   check(codexStop({ stop_hook_active: true }) === null, 'once: not again when Codex was already sent back')
   writeFileSync(join(GIT, 'a.txt'), 'five\n')
   writeFileSync(join(GIT, 'pelota', 'notes', 'from-codex.md'), 'a.txt now says five\n')
+  ranTool(rollout)
   check(codexStop() === null, 'and a turn that changed files and the post-its may stop')
   // Outside git (a ~/Pelota workspace, say), a snapshot of the folder's files says what changed
   const PLAIN = join(HOME, 'code', 'plain-notes')
@@ -1151,8 +1160,26 @@ try {
     return out ? JSON.parse(out) : null
   }
   writeFileSync(join(PLAIN, 'hello.txt'), 'hello\n')
+  ranTool(rollout)
   check(plainStop()?.reason.includes('changed hello.txt'), 'outside git, a Codex turn that added a file is sent back too')
   check(plainStop() === null, 'and a turn after it that changed nothing may stop')
+  // An agent's next session starts with what others changed on the board since its last one
+  const startCtx = (input) => JSON.parse(spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ ...input, hook_event_name: 'SessionStart', source: 'startup' }), encoding: 'utf8' }).stdout).hookSpecificOutput.additionalContext
+  const claudeIn = { cwd: PLAIN, session_id: 'p1', transcript_path: join(HOME, 'plain-p1.jsonl') }
+  check(!startCtx(claudeIn).includes('Since your last session'), "an agent's first session on a board has no changes to report")
+  await call('add_note', { board: 'Plain notes', text: 'Colors live in tokens.css', agent: 'Codex' })
+  await call('add_note', { board: 'Plain notes', text: 'Claude wrote this one', agent: 'Claude Code' })
+  const sinceCtx = startCtx({ ...claudeIn, session_id: 'p2' })
+  check(sinceCtx.includes('## Since your last session here') && sinceCtx.includes('New, by Codex: Colors live in tokens.css'), "the next session starts with what another agent added since")
+  check(!sinceCtx.includes('New, by Claude Code'), "and leaves out the agent's own post-its")
+  check(!startCtx({ ...claudeIn, session_id: 'p3' }).includes('Since your last session'), 'a session after that, with nothing new, reports nothing')
+  check(startCtx({ ...plainIn, session_id: 'c3' }).includes('New, by Claude Code: Claude wrote this one'), "Codex keeps its own view: it's told what Claude Code added")
+  // Search reaches into saved conversations, with the line and who said it
+  mkdirSync(join(PLAIN, 'pelota', 'conversations'), { recursive: true })
+  writeFileSync(join(PLAIN, 'pelota', 'conversations', 'Codex 2026-12-10 09.00.md'), '# Codex — Dec 10\n\n**You:** which database?\n\n**Codex:** Postgres, because we need row locks for the queue.\n\n**You:** ok\n')
+  for (let i = 0; i < 40 && !(await call('get_board', { board: 'Plain notes' })).text.includes('Codex 2026-12-10'); i++) await new Promise((r) => setTimeout(r, 100))
+  const found = (await call('search', { query: 'row locks postgres' })).text
+  check(/conversation "Codex 2026-12-10 09\.00\.md".*plain-notes\/pelota\/conversations\/Codex 2026-12-10 09\.00\.md:5, Codex: Postgres, because/.test(found), 'search finds the exchange in a saved conversation, with its line and speaker')
 
   // 17. A Mermaid diagram in a board file is drawn on its card; a broken one shows as text
   const shown = (await page.locator('.primer-title').first().textContent()).trim()

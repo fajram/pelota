@@ -1,6 +1,8 @@
 // Operations on Pelota's state, used by the MCP server (agents) and the local API (the app).
 // Each takes the state, changes it in place, and returns a result. Run them inside db.mutate().
 import { randomUUID } from 'node:crypto'
+import { readFileSync, statSync } from 'node:fs'
+import { pathOfCard } from './folders.ts'
 import { place } from './place.ts'
 import { resolve, sep } from 'node:path'
 import {
@@ -134,29 +136,73 @@ export function createBox(state: PrimerState, opts: { title: string; board?: str
   return { ref: { board, box: box as BoxRef['box'] } }
 }
 
-export function search(state: PrimerState, query: string) {
-  const q = query.trim().toLowerCase()
-  if (!q) return []
-  const hits: { box: string; boxId: string; board: string; where: string; text: string }[] = []
+/** Every word of the query, ignoring case. */
+const matcher = (query: string) => {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  return (text: string) => {
+    const t = text.toLowerCase()
+    return words.length > 0 && words.every((w) => t.includes(w))
+  }
+}
+
+const SEARCH_BYTES = 4 * 1024 * 1024
+const PER_FILE = 3
+
+/**
+ * The paragraphs of a text file or conversation that hold every word, with their line numbers and,
+ * in a conversation, who was speaking.
+ */
+function searchFile(path: string, matches: (t: string) => boolean): { line: number; who?: string; text: string }[] {
+  let body: string
+  try {
+    if (statSync(path).size > SEARCH_BYTES) return []
+    body = readFileSync(path, 'utf8')
+  } catch {
+    return []
+  }
+  if (!matches(body)) return []
+  const out: { line: number; who?: string; text: string }[] = []
+  let line = 1
+  let who: string | undefined
+  for (const para of body.split(/\n\s*\n/)) {
+    const speaker = /^\*\*([^*]{1,40}):\*\*/.exec(para)
+    if (speaker) who = speaker[1]
+    if (matches(para) && !para.startsWith('> ')) { // not a conversation's tool-call summary
+      const text = para.replace(/^\*\*[^*]{1,40}:\*\*\s*/, '').replace(/\s+/g, ' ').trim()
+      out.push({ line, who, text })
+      if (out.length === PER_FILE) break
+    }
+    line += para.split('\n').length + 1
+  }
+  return out
+}
+
+export type Hit = { box: string; boxId: string; board: string; where: string; text: string }
+
+/**
+ * Search every board: titles, post-its, sources, and the whole of each text file and saved
+ * conversation (with the line and speaker of each match). Every word of the query must appear.
+ */
+export function search(state: PrimerState, query: string): Hit[] {
+  const matches = matcher(query)
+  const hits: Hit[] = []
   const hit = (ref: BoxRef, where: string, text: string) =>
     hits.push({ box: ref.box.data.title || 'Untitled', boxId: ref.box.id, board: ref.board.name, where, text })
   for (const ref of allBoxes(state)) {
     const { title } = ref.box.data
-    if (title.toLowerCase().includes(q)) hit(ref, 'title', title)
+    if (matches(title)) hit(ref, 'title', title)
     for (const n of childrenOf(ref.board, ref.box.id)) {
-      const text =
-        n.type === 'idea'
-          ? n.data.text
-          : n.type === 'source'
-            ? `${'name' in n.data ? n.data.name + ' ' : ''}${n.data.url}`
-            : n.type === 'file'
-              ? `${n.data.name}\n${n.data.preview ?? ''}`
-              : ''
-      if (!text.toLowerCase().includes(q)) continue
-      if (n.type === 'file') {
-        const line = text.split('\n').find((l) => l.toLowerCase().includes(q)) ?? n.data.name
-        hit(ref, `${n.data.kind === 'conversation' ? 'conversation' : 'file'} "${n.data.name}" (id ${n.id})`, line.trim())
-      } else hit(ref, n.type === 'idea' ? `post-it ${n.id}` : 'source', text)
+      if (n.type === 'idea' && matches(n.data.text)) hit(ref, `post-it ${n.id}`, n.data.text)
+      else if (n.type === 'source') {
+        const text = `${'name' in n.data ? n.data.name + ' ' : ''}${n.data.url}`
+        if (matches(text)) hit(ref, 'source', text)
+      } else if (n.type === 'file') {
+        const label = `${n.data.kind === 'conversation' ? 'conversation' : 'file'} "${n.data.name}" (id ${n.id})`
+        const path = n.data.kind === 'text' || n.data.kind === 'conversation' ? pathOfCard(state, n.id) : null
+        const found = path ? searchFile(path, matches) : []
+        for (const f of found) hit(ref, `${label}, ${path}:${f.line}${f.who ? `, ${f.who}` : ''}`, f.text)
+        if (!found.length && matches(n.data.name)) hit(ref, label, n.data.name)
+      }
     }
   }
   return hits.slice(0, 50)

@@ -161,7 +161,8 @@ It's meant to be used by other people, so it's a product. Individuals first.
 - **MCP server:** `server/mcp.ts` (stdio, `@modelcontextprotocol/sdk`).
   Tools: `list_boards`, `get_board` (by board or folder; lists post-its with ids
   and authors), `add_note`, `update_note`, `remove_note`, `add_source`,
-  `update_agents_md`, `link_folder`, `create_board`, `search`, `tidy_board`,
+  `update_agents_md`, `link_folder`, `create_board`, `search` (every word; also the full text of
+  text files and conversations, with path, line and speaker), `tidy_board`,
   `arrange_board` (grid layout in reading order, AGENTS.md first) and
   `pile_board` (a messy pile of post-its, a neat stack per other kind; a
   post-it lying on another is `is-piled` and doesn't fade). Both only when
@@ -181,7 +182,10 @@ It's meant to be used by other people, so it's a product. Individuals first.
   dev server. Same-origin writes only.
 - **Claude Code plugin:** `plugin/`, listed by `.claude-plugin/marketplace.json`
   at the repo root. It bundles the MCP server, a `SessionStart` hook
-  (`server/hook.ts`) that injects the linked board as context (kept under
+  (`server/hook.ts`) that injects the linked board as context, starting with
+  what others changed in its post-its since this agent's last session there
+  (`server/since.ts`, `~/.pelota/seen/<board>.json`; Claude Code and Codex each
+  keep their own view, and their own post-its are left out) (kept under
   ~9,000 characters, Claude Code's inline limit: AGENTS.md is left out when
   CLAUDE.md is it or imports it, and given as a path when too big), a `Stop`
   hook (`server/stop.ts`) that sends Claude back once to update the post-its
@@ -224,6 +228,7 @@ server/launch.ts      open an agent on a box (dock drag-and-drop)
 server/db.ts          the index, the lock, readState / mutate
 server/ops.ts         operations (findBox by id or title, applyPatch, …)   server/place.ts  where new cards go
 server/mcp.ts         MCP server        server/hook.ts   SessionStart hook (Claude Code and Codex)
+server/since.ts       what changed on a board since an agent's last session there
 server/stop.ts        Stop hook (Claude Code and Codex): update the board before finishing
 server/session.ts     what the hooks remember per session (git fingerprint, last tool call)
 server/api.ts         local API (Vite plugin)

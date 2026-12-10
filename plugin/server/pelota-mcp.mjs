@@ -23399,9 +23399,54 @@ function createBox(state, opts) {
 		box
 	} };
 }
+/** Every word of the query, ignoring case. */
+const matcher = (query) => {
+	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+	return (text) => {
+		const t = text.toLowerCase();
+		return words.length > 0 && words.every((w) => t.includes(w));
+	};
+};
+const SEARCH_BYTES = 4194304;
+const PER_FILE = 3;
+/**
+* The paragraphs of a text file or conversation that hold every word, with their line numbers and,
+* in a conversation, who was speaking.
+*/
+function searchFile(path, matches) {
+	let body;
+	try {
+		if (statSync(path).size > SEARCH_BYTES) return [];
+		body = readFileSync(path, "utf8");
+	} catch {
+		return [];
+	}
+	if (!matches(body)) return [];
+	const out = [];
+	let line = 1;
+	let who;
+	for (const para of body.split(/\n\s*\n/)) {
+		const speaker = /^\*\*([^*]{1,40}):\*\*/.exec(para);
+		if (speaker) who = speaker[1];
+		if (matches(para) && !para.startsWith("> ")) {
+			const text = para.replace(/^\*\*[^*]{1,40}:\*\*\s*/, "").replace(/\s+/g, " ").trim();
+			out.push({
+				line,
+				who,
+				text
+			});
+			if (out.length === PER_FILE) break;
+		}
+		line += para.split("\n").length + 1;
+	}
+	return out;
+}
+/**
+* Search every board: titles, post-its, sources, and the whole of each text file and saved
+* conversation (with the line and speaker of each match). Every word of the query must appear.
+*/
 function search(state, query) {
-	const q = query.trim().toLowerCase();
-	if (!q) return [];
+	const matches = matcher(query);
 	const hits = [];
 	const hit = (ref, where, text) => hits.push({
 		box: ref.box.data.title || "Untitled",
@@ -23412,14 +23457,17 @@ function search(state, query) {
 	});
 	for (const ref of allBoxes(state)) {
 		const { title } = ref.box.data;
-		if (title.toLowerCase().includes(q)) hit(ref, "title", title);
-		for (const n of childrenOf(ref.board, ref.box.id)) {
-			const text = n.type === "idea" ? n.data.text : n.type === "source" ? `${"name" in n.data ? n.data.name + " " : ""}${n.data.url}` : n.type === "file" ? `${n.data.name}\n${n.data.preview ?? ""}` : "";
-			if (!text.toLowerCase().includes(q)) continue;
-			if (n.type === "file") {
-				const line = text.split("\n").find((l) => l.toLowerCase().includes(q)) ?? n.data.name;
-				hit(ref, `${n.data.kind === "conversation" ? "conversation" : "file"} "${n.data.name}" (id ${n.id})`, line.trim());
-			} else hit(ref, n.type === "idea" ? `post-it ${n.id}` : "source", text);
+		if (matches(title)) hit(ref, "title", title);
+		for (const n of childrenOf(ref.board, ref.box.id)) if (n.type === "idea" && matches(n.data.text)) hit(ref, `post-it ${n.id}`, n.data.text);
+		else if (n.type === "source") {
+			const text = `${"name" in n.data ? n.data.name + " " : ""}${n.data.url}`;
+			if (matches(text)) hit(ref, "source", text);
+		} else if (n.type === "file") {
+			const label = `${n.data.kind === "conversation" ? "conversation" : "file"} "${n.data.name}" (id ${n.id})`;
+			const path = n.data.kind === "text" || n.data.kind === "conversation" ? pathOfCard(state, n.id) : null;
+			const found = path ? searchFile(path, matches) : [];
+			for (const f of found) hit(ref, `${label}, ${path}:${f.line}${f.who ? `, ${f.who}` : ""}`, f.text);
+			if (!found.length && matches(n.data.name)) hit(ref, label, n.data.name);
 		}
 	}
 	return hits.slice(0, 50);
@@ -23995,13 +24043,13 @@ server.registerTool("create_board", {
 }));
 server.registerTool("search", {
 	title: "Search Pelota",
-	description: "Search every board: titles, AGENTS.md, post-its and sources.",
+	description: "Search every board: titles, post-its, sources, and the full text of files and saved conversations from every agent. Every word must appear. A match in a file gives its path and line (and who was speaking, in a conversation): read around it to find the reasoning behind a decision.",
 	inputSchema: { query: string().min(1).max(200) },
 	annotations: { readOnlyHint: true }
 }, tool(({ query }) => {
 	const hits = search(readState(), query);
 	if (!hits.length) return `Nothing matches "${query}".`;
-	return hits.map((h) => `- ${h.box} (id ${h.boxId}, canvas "${h.board}") · ${h.where}: ${h.text.slice(0, 200)}`).join("\n");
+	return hits.map((h) => `- ${h.box} (id ${h.boxId}, canvas "${h.board}") · ${h.where}: ${h.text.length > 300 ? h.text.slice(0, 300) + "…" : h.text}`).join("\n");
 }));
 await server.connect(new StdioServerTransport());
 

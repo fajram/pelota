@@ -7,7 +7,8 @@ import { allBoxes, childrenOf, type BoxRef } from '../src/model.ts'
 import { boxMarkdown } from './files.ts'
 import { readState } from './db.ts'
 import { boxForFolder, findBox } from './ops.ts'
-import { fingerprint, fromCodex, notesPrint, pruneSessions, saveSession, toolUses } from './session.ts'
+import { codexCalls, fingerprint, fromCodex, notesPrint, pruneSessions, saveSession, toolUses } from './session.ts'
+import { sinceLastSession } from './since.ts'
 
 // Claude Code shows about 10,000 characters of hook context inline; more goes to a file.
 const BUDGET = 9000
@@ -38,12 +39,14 @@ function remember(input: { session_id?: string; transcript_path?: string }, box:
   try {
     pruneSessions()
     let seen: string | undefined
+    let calls: number | undefined
     try {
-      seen = input.transcript_path && !fromCodex(input.transcript_path) ? toolUses(input.transcript_path).at(-1)?.id : undefined
+      if (fromCodex(input.transcript_path)) calls = codexCalls(input.transcript_path!)
+      else if (input.transcript_path) seen = toolUses(input.transcript_path).at(-1)?.id
     } catch {
       // a new session has no transcript yet
     }
-    saveSession(id, { box, folder, seen, fp: (folder && fingerprint(folder)) || undefined, notes: folder ? notesPrint(folder) : undefined })
+    saveSession(id, { box, folder, seen, calls, fp: (folder && fingerprint(folder)) || undefined, notes: folder ? notesPrint(folder) : undefined })
   } catch (e) {
     process.stderr.write(`Pelota: ${e instanceof Error ? e.message : String(e)}\n`)
   }
@@ -76,7 +79,15 @@ function main() {
       `This session is for the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`,
       `Keep this board current as you work, so the next agent (any tool) can continue: add a post-it (pelota add_note, board "${ref.box.id}") for each decision or next step, update ones that changed, and remove ones that are done. Do it before you finish.`,
     ].join('\n')
-    const loaded = agentLoadsGuide(ref, cwd, fromCodex(input.transcript_path))
+    const codex = fromCodex(input.transcript_path)
+    let since = ''
+    try {
+      since = sinceLastSession(ref, codex ? 'Codex' : 'Claude Code')
+    } catch {
+      // only a summary: load the board anyway
+    }
+    if (since) context += `\n\n${since}`
+    const loaded = agentLoadsGuide(ref, cwd, codex)
     let board = boxMarkdown(state, ref, { guide: loaded ? 'loaded' : 'inline' })
     // Too big: guide and text files as paths, fewer conversations.
     if (context.length + board.length > BUDGET) board = boxMarkdown(state, ref, { guide: loaded ? 'loaded' : 'path', inlineText: 0, conversations: 3 })

@@ -357,14 +357,15 @@ server.registerTool(
   'search',
   {
     title: 'Search Pelota',
-    description: 'Search every board: titles, AGENTS.md, post-its and sources.',
+    description:
+      "Search every board: titles, post-its, sources, and the full text of files and saved conversations from every agent. Every word must appear. A match in a file gives its path and line (and who was speaking, in a conversation): read around it to find the reasoning behind a decision.",
     inputSchema: { query: z.string().min(1).max(200) },
     annotations: { readOnlyHint: true },
   },
   tool(({ query }: { query: string }) => {
     const hits = search(readState(), query)
     if (!hits.length) return `Nothing matches "${query}".`
-    return hits.map((h) => `- ${h.box} (id ${h.boxId}, canvas "${h.board}") · ${h.where}: ${h.text.slice(0, 200)}`).join('\n')
+    return hits.map((h) => `- ${h.box} (id ${h.boxId}, canvas "${h.board}") · ${h.where}: ${h.text.length > 300 ? h.text.slice(0, 300) + '…' : h.text}`).join('\n')
   }),
 )
 

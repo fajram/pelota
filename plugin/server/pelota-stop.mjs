@@ -1374,6 +1374,20 @@ function saveSession(id, s) {
 	mkdirSync(dir(), { recursive: true });
 	writeFileSync(fileOf(id), JSON.stringify(s));
 }
+const CODEX_CALLS = /* @__PURE__ */ new Set([
+	"function_call",
+	"custom_tool_call",
+	"local_shell_call"
+]);
+/** How many tools Codex has run in this session (its rollout file). */
+function codexCalls(file) {
+	let n = 0;
+	for (const line of jsonLines(file)) {
+		const p = line.payload;
+		if (line.type === "response_item" && p && CODEX_CALLS.has(p.type ?? "")) n++;
+	}
+	return n;
+}
 /** Every tool call in the transcript's main thread, in order. */
 function toolUses(file) {
 	const uses = [];
@@ -1527,9 +1541,10 @@ function main() {
 	const before = loadSession(id);
 	const codex = fromCodex(input.transcript_path);
 	const uses = codex ? [] : toolUses(input.transcript_path);
+	const calls = codex ? codexCalls(input.transcript_path) : void 0;
 	const seen = uses.findIndex((u) => u.id === before.seen);
 	const turn = uses.slice(seen + 1);
-	const wrote = codex || turn.some((u) => EDIT_TOOLS.has(u.name) || u.name === "Bash");
+	const wrote = codex ? calls > (before.calls ?? 0) : turn.some((u) => EDIT_TOOLS.has(u.name) || u.name === "Bash");
 	if (!wrote && !before.folder) return;
 	let state;
 	let { box, folder } = before;
@@ -1545,6 +1560,7 @@ function main() {
 		box,
 		folder,
 		seen: uses.at(-1)?.id ?? before.seen,
+		calls,
 		fp: fp ?? void 0,
 		notes: notesNow
 	});
@@ -1562,18 +1578,13 @@ function main() {
 	state ??= readState();
 	const ref = boxForSession(state, input.cwd ?? process.cwd());
 	if (!ref || ref.box.data.missing) return;
-	const notes = childrenOf(ref.board, ref.box.id).filter((n) => n.type === "idea" && !!n.data.text.trim());
 	const names = [...what];
-	const listed = names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", ");
-	const reason = [
-		`Before you stop: this turn you ${[
-			listed && `changed ${listed}`,
-			committed && "made commits",
-			shell && "ran commands that change files"
-		].filter(Boolean).join(", ")}, and the Pelota board "${ref.box.data.title}" wasn't updated. Update its post-its so the next agent can continue: add_note (board "${ref.box.id}") for each decision or next step, update_note for ones that changed, remove_note for ones that are done or wrong. One short point each.`,
-		notes.length ? `Its post-its now:\n${notes.map((n) => `- ${n.data.text.trim().replace(/\s+/g, " ").slice(0, 200)} [id ${n.id}]`).join("\n")}` : "It has no post-its yet.",
-		"If nothing here matters to the next agent (a typo, an experiment you undid), don't add a post-it; just finish."
-	].join("\n\n");
+	const listed = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+	const reason = `You ${[
+		listed && `changed ${listed}`,
+		committed && "made commits",
+		shell && "ran commands that change files"
+	].filter(Boolean).join(", ")} and didn't update the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). If it matters to the next agent, add, update or remove its post-its; if not, just finish.`;
 	process.stdout.write(JSON.stringify({
 		decision: "block",
 		reason

@@ -1443,10 +1443,10 @@ const jsonLines = (file) => readFileSync(file, "utf8").split("\n").flatMap((l) =
 // server/session.ts
 const WEEK = 6048e5;
 const dir = () => join(pelotaHome(), "sessions");
-const fileOf = (id) => join(dir(), `${id.replace(/[^\w.-]/g, "_")}.json`);
+const fileOf$1 = (id) => join(dir(), `${id.replace(/[^\w.-]/g, "_")}.json`);
 function saveSession(id, s) {
 	mkdirSync(dir(), { recursive: true });
-	writeFileSync(fileOf(id), JSON.stringify(s));
+	writeFileSync(fileOf$1(id), JSON.stringify(s));
 }
 /** Forget sessions untouched for a week. */
 function pruneSessions() {
@@ -1456,6 +1456,20 @@ function pruneSessions() {
 			if (Date.now() - statSync(p).mtimeMs > WEEK) rmSync(p, { force: true });
 		}
 	} catch {}
+}
+const CODEX_CALLS = /* @__PURE__ */ new Set([
+	"function_call",
+	"custom_tool_call",
+	"local_shell_call"
+]);
+/** How many tools Codex has run in this session (its rollout file). */
+function codexCalls(file) {
+	let n = 0;
+	for (const line of jsonLines(file)) {
+		const p = line.payload;
+		if (line.type === "response_item" && p && CODEX_CALLS.has(p.type ?? "")) n++;
+	}
+	return n;
 }
 /** Every tool call in the transcript's main thread, in order. */
 function toolUses(file) {
@@ -1575,6 +1589,62 @@ function notesPrint(folder) {
 /** A Codex hook: its transcript is a Codex rollout file. */
 const fromCodex = (transcript) => !!transcript && /\/rollout-[^/]+\.jsonl$/.test(transcript);
 
+// server/since.ts
+const MAX_LISTED = 8;
+const fileOf = (box) => join(pelotaHome(), "seen", `${box.replace(/[^\w.-]/g, "_")}.json`);
+const short = (t) => {
+	const line = t.replace(/\s+/g, " ").trim();
+	return line.length > 120 ? line.slice(0, 120) + "…" : line;
+};
+const when = (iso) => new Date(iso).toLocaleString("en-US", {
+	month: "short",
+	day: "numeric",
+	hour: "numeric",
+	minute: "2-digit"
+});
+/** The change summary for `agent` ('' the first time, or when nothing changed), and remember the board as it is now. */
+function sinceLastSession({ board, box }, agent, now = /* @__PURE__ */ new Date()) {
+	const file = fileOf(box.id);
+	let all = {};
+	try {
+		all = JSON.parse(readFileSync(file, "utf8"));
+	} catch {}
+	const notes = {};
+	for (const n of childrenOf(board, box.id)) if (n.type === "idea" && n.data.text.trim()) notes[n.id] = {
+		text: n.data.text,
+		by: n.data.by
+	};
+	const last = all[agent];
+	try {
+		mkdirSync(join(pelotaHome(), "seen"), { recursive: true });
+		writeFileSync(file, JSON.stringify({
+			...all,
+			[agent]: {
+				at: now.toISOString(),
+				notes
+			}
+		}));
+	} catch {}
+	if (!last) return "";
+	const lines = [];
+	const signer = (by) => by ? by : "the person";
+	for (const [id, n] of Object.entries(notes)) {
+		if (n.by === agent) continue;
+		const was = last.notes[id];
+		if (!was) lines.push(`- New, by ${signer(n.by)}: ${short(n.text)} [id ${id}]`);
+		else if (was.text !== n.text) lines.push(`- Changed, by ${signer(n.by)}: ${short(n.text)} [id ${id}]`);
+	}
+	for (const [id, n] of Object.entries(last.notes)) if (!notes[id] && n.by !== agent) lines.push(`- Removed: ${short(n.text)}`);
+	if (!lines.length) return "";
+	const more = lines.length - MAX_LISTED;
+	return [
+		`## Since your last session here (${when(last.at)})`,
+		"",
+		...lines.slice(0, MAX_LISTED),
+		...more > 0 ? [`- …and ${more} more`] : []
+	].join("\n");
+}
+
 // server/hook.ts
 const BUDGET = 9e3;
 /**
@@ -1602,13 +1672,16 @@ function remember(input, box, folder) {
 	try {
 		pruneSessions();
 		let seen;
+		let calls;
 		try {
-			seen = input.transcript_path && !fromCodex(input.transcript_path) ? toolUses(input.transcript_path).at(-1)?.id : void 0;
+			if (fromCodex(input.transcript_path)) calls = codexCalls(input.transcript_path);
+			else if (input.transcript_path) seen = toolUses(input.transcript_path).at(-1)?.id;
 		} catch {}
 		saveSession(id, {
 			box,
 			folder,
 			seen,
+			calls,
 			fp: folder && fingerprint(folder) || void 0,
 			notes: folder ? notesPrint(folder) : void 0
 		});
@@ -1632,7 +1705,13 @@ function main() {
 	if (ref) {
 		remember(input, ref.box.id, ref.box.data.folder);
 		context = [`This session is for the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`, `Keep this board current as you work, so the next agent (any tool) can continue: add a post-it (pelota add_note, board "${ref.box.id}") for each decision or next step, update ones that changed, and remove ones that are done. Do it before you finish.`].join("\n");
-		const loaded = agentLoadsGuide(ref, cwd, fromCodex(input.transcript_path));
+		const codex = fromCodex(input.transcript_path);
+		let since = "";
+		try {
+			since = sinceLastSession(ref, codex ? "Codex" : "Claude Code");
+		} catch {}
+		if (since) context += `\n\n${since}`;
+		const loaded = agentLoadsGuide(ref, cwd, codex);
 		let board = boxMarkdown(state, ref, { guide: loaded ? "loaded" : "inline" });
 		if (context.length + board.length > BUDGET) board = boxMarkdown(state, ref, {
 			guide: loaded ? "loaded" : "path",

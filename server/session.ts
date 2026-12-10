@@ -12,7 +12,7 @@ export type Use = { id: string; name: string; input: Record<string, unknown> }
 /** A git working tree at one moment: the commit, and each changed file's status, size and time. */
 export type Fingerprint = { head: string; files: Record<string, string> }
 
-export type Session = { box?: string; folder?: string; seen?: string; fp?: Fingerprint; notes?: string }
+export type Session = { box?: string; folder?: string; seen?: string; fp?: Fingerprint; notes?: string; calls?: number }
 
 const WEEK = 7 * 24 * 3600 * 1000
 const dir = () => join(pelotaHome(), 'sessions')
@@ -41,6 +41,18 @@ export function pruneSessions() {
   } catch {
     // no sessions yet
   }
+}
+
+const CODEX_CALLS = new Set(['function_call', 'custom_tool_call', 'local_shell_call'])
+
+/** How many tools Codex has run in this session (its rollout file). */
+export function codexCalls(file: string): number {
+  let n = 0
+  for (const line of jsonLines(file)) {
+    const p = line.payload as { type?: string } | undefined
+    if (line.type === 'response_item' && p && CODEX_CALLS.has(p.type ?? '')) n++
+  }
+  return n
 }
 
 /** Every tool call in the transcript's main thread, in order. */

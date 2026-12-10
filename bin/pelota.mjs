@@ -7386,7 +7386,8 @@ async function launch(agent, boxId) {
 		`This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
 		`Start by reading the board: it's in your context if Pelota's session hook ran; if not, call the pelota get_board tool with board "${boxId}". Follow its AGENTS.md.`,
 		`Then reply in one or two lines: that the board is loaded and what it holds (for example: "Loaded ${title}: 5 post-its, 2 sketches, 3 text files, GitHub."), plus the project's goal only if the board states one.`,
-		`Don't summarise or interpret the post-its and don't suggest next steps. Ask what they'd like to work on, and wait for the person to say what they want; don't change any files or the board until then.`,
+		`If the board's context lists what changed since your last session, add one line saying what changed and who changed it (for example: "Since last time: Claude Code added 2 post-its; you changed 1.").`,
+		`Don't otherwise summarise or interpret the post-its, and don't suggest next steps. Ask what they'd like to work on, and wait for the person to say what they want; don't change any files or the board until then.`,
 		`Once you're working on a request, keep the board's post-its current.`
 	].join(" ");
 	const primer = [
