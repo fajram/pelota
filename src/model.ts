@@ -45,6 +45,8 @@ export type FileData = {
   kind: 'text' | 'image' | 'conversation' | 'other'
   /** First few hundred characters, for the canvas (text and conversations). */
   preview?: string
+  /** A Mermaid diagram the file holds (a .mmd file, or the first ```mermaid block), drawn on the card. */
+  diagram?: string
   size?: number
   /** Who wrote it (absent: the person), and when it last changed. */
   by?: string
@@ -146,7 +148,11 @@ const byLine = (d: { by?: string; at?: string; edited?: string }) =>
   `${d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ''}` : ''}${isStale(d) ? `, unchanged ${daysUnchanged(d)} days` : ''}`
 
 /** A box as Markdown: what an agent reads to pick up the project. Items carry ids so agents can edit them. */
-export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess): string {
+/** How much to write out: AGENTS.md as text, a path, or "already loaded"; the longest text file shown whole (0: paths). */
+export type MarkdownOptions = { guide?: 'inline' | 'path' | 'loaded'; inlineText?: number; conversations?: number }
+
+export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess, opts: MarkdownOptions = {}): string {
+  const { guide = 'inline', inlineText = INLINE_TEXT, conversations = 8 } = opts
   const { title, folder } = box.data
   const kids = childrenOf(board, box.id).sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
   const notes = kids.filter((n): n is Extract<StoredNode, { type: 'idea' }> => n.type === 'idea' && !!n.data.text.trim())
@@ -162,7 +168,9 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess): string
   const out = [`# ${title || 'Untitled'} (Pelota board)`, `Canvas: ${board.name || 'Untitled canvas'} · id: ${box.id}`]
   const rules = agentsMd ? files.text(agentsMd)?.trim() : ''
   const body = rules?.replace(/^#\s*(AGENTS|CLAUDE)\.md\s*\n+/i, '').trim()
-  if (body) out.push(`## ${agentsMd!.data.name} (follow these instructions)\n\n${body.replace(/^#/gm, '###')}`)
+  if (body && guide === 'inline') out.push(`## ${agentsMd!.data.name} (follow these instructions)\n\n${body.replace(/^#/gm, '###')}`)
+  else if (body && guide === 'path') out.push(`## ${agentsMd!.data.name} (follow these instructions)\n\nRead it first: ${files.path(agentsMd!)} (${rules!.length} characters).`)
+  else if (body) out.push(`## ${agentsMd!.data.name}\n\nAlready in your context (loaded from the folder); follow it.`)
   out.push(
     `## Post-its\n\n${
       notes.length
@@ -176,7 +184,9 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess): string
         .map((n) => {
           const body = files.text(n) ?? ''
           const head = `### ${n.data.name} [id ${n.id}${byLine(n.data)}]\nPath: ${files.path(n)}`
-          return body.length <= INLINE_TEXT ? `${head}\n\n${body.trim().replace(/^#/gm, '####') || '(empty)'}` : `${head}\n(${body.length} characters: read it with read_file or from the path)\n\n${body.slice(0, 400).trim()}…`
+          if (body.length <= inlineText) return `${head}\n\n${body.trim().replace(/^#/gm, '####') || '(empty)'}`
+          const more = `${head}\n(${body.length} characters: read it with read_file or from the path)`
+          return inlineText ? `${more}\n\n${body.slice(0, 400).trim()}…` : more
         })
         .join('\n\n')}`,
     )
@@ -201,14 +211,14 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess): string
   if (talks.length) {
     out.push(
       `## Past conversations (newest first; read one when you need its detail)\n\n${talks
-        .slice(0, 8)
+        .slice(0, conversations)
         .map((n) => `- ${n.data.name}: ${files.path(n)}${n.data.preview ? `\n  Started with: ${n.data.preview.split('\n').find((l) => l.trim() && !l.startsWith('#'))?.slice(0, 140) ?? ''}` : ''}`)
         .join('\n')}`,
     )
   }
   if (folder) {
     out.push(
-      `## Folder\n\n${folder}${box.data.missing ? ' (missing: ask the person to choose the folder again)' : ''}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/primer (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`,
+      `## Folder\n\n${folder}${box.data.missing ? ' (missing: ask the person to choose the folder again)' : ''}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/pelota (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`,
     )
   }
   return out.join('\n\n') + '\n'

@@ -1,6 +1,14 @@
 {
   "name": "pelota",
   "version": "0.1.3",
+  "homepage": "https://www.pelota.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fajram/pelota.git"
+  },
+  "bugs": {
+    "url": "https://github.com/fajram/pelota/issues"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -26,6 +34,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "@xyflow/react": "^13.0.3",
+    "mermaid": "^12.4.1",
     "oxlint": "^1.94.0",
     "playwright": "^1.65.2",
     "react": "^19.3.1",

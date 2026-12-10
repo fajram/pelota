@@ -18,6 +18,7 @@ import { DocIcon, FileNode, ImageIcon, PencilIcon, PlugIcon } from './nodes/File
 import { IdeaNode } from './nodes/IdeaNode'
 import { PrimerNode } from './nodes/PrimerNode'
 import { SourceNode } from './nodes/SourceNode'
+import { isChanged } from './seen'
 import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, fitBoxes, useStore } from './store'
 import { addFile, dropFolder, startSync } from './sync'
 import type { AppNode, PrimerNode as PrimerNodeType } from './types'
@@ -413,7 +414,12 @@ function Board() {
       // Whatever you press on (to click or drag) comes to the front.
       onPointerDownCapture={(e) => {
         const id = (e.target as HTMLElement).closest?.('.react-flow__node')?.getAttribute('data-id')
-        if (id) useStore.getState().bringToFront(id)
+        if (!id) return
+        const st = useStore.getState()
+        st.bringToFront(id)
+        // Pressing a card that changed since you last looked: now you have.
+        const card = st.nodes.find((n) => n.id === id)
+        if (card?.parentId && isChanged(st.seen[card.parentId], card)) st.markSeen(card.parentId, [id])
       }}
       // Drag a link in from the browser → link card.
       onDragOver={(e) => {

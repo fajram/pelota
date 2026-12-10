@@ -1,3 +1,4 @@
+import { ChangedMark } from '../components/ChangedMark'
 import type { NodeProps } from '@xyflow/react'
 import { useRef } from 'react'
 import { useStore } from '../store'
@@ -87,6 +88,7 @@ export function SourceNode({ id, data, selected }: NodeProps<SourceNodeType>) {
 
   return (
     <div className={classes} onDoubleClick={() => setEditing(id)}>
+      <ChangedMark id={id} />
       {data.url && (
         <span className="tip" role="tooltip">
           {data.url}

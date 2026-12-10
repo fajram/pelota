@@ -35,7 +35,7 @@ export function boxForSession(state: PrimerState, cwd: string): BoxRef | null {
   return boxForFolder(state, cwd)
 }
 
-const jsonLines = (file: string) =>
+export const jsonLines = (file: string) =>
   readFileSync(file, 'utf8')
     .split('\n')
     .flatMap((l) => {

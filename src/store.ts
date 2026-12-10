@@ -2,6 +2,7 @@ import type { NodeChangeset, XYPosition } from '@xyflow/react'
 import { create } from 'zustand'
 import type { AppNode, DrawingNode, IdeaNode, PrimerData, PrimerNode, SourceData, SourceNode } from './types'
 import { newId } from './util'
+import { loadSeen, saveSeen, snapshot, type Seen } from './seen'
 
 
 export type Toast = { id: string; message: string; undo?: AppNode[]; tone?: 'error' }
@@ -32,6 +33,8 @@ type Store = {
   /** A board just created here: opens with its name ready to type. */
   freshBoardId: string | null
   toast: Toast | null
+  /** What each board's cards said when you last looked (seen.ts). */
+  seen: Seen
 
   onNodesChange: (changes: NodeChangeset<AppNode>) => void
   setNodes: (nodes: AppNode[]) => void
@@ -42,6 +45,8 @@ type Store = {
   showToast: (message: string, opts?: { undo?: AppNode[]; tone?: 'error' }) => void
   dismissToast: () => void
   undoToast: () => void
+  /** Take a board's cards (or only `ids`) as seen as they are now; a board not seen before takes all. */
+  markSeen: (boxId: string, ids?: string[]) => void
 
   addIdea: (position: XYPosition, parentId?: string) => string
   updateIdea: (id: string, text: string) => void
@@ -119,6 +124,7 @@ export const useStore = create<Store>()((set, get) => ({
   tool: 'select',
   freshBoardId: null,
   toast: null,
+  seen: loadSeen(),
 
   onNodesChange: (changes) => {
     const before = get().nodes
@@ -150,6 +156,21 @@ export const useStore = create<Store>()((set, get) => ({
   undoToast: () => {
     const undo = get().toast?.undo
     if (undo) set({ nodes: clean(undo), toast: null, editingId: null })
+  },
+  markSeen: (boxId, ids) => {
+    const { seen, nodes } = get()
+    const now = snapshot(nodes, boxId)
+    let box = now
+    if (ids && seen[boxId]) {
+      box = { ...seen[boxId] }
+      for (const id of ids) {
+        if (id in now) box[id] = now[id]!
+        else delete box[id]
+      }
+    }
+    const next = { ...seen, [boxId]: box }
+    saveSeen(next)
+    set({ seen: next })
   },
 
   addIdea: (position, parentId) => {

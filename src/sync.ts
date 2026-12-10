@@ -20,6 +20,36 @@ let version = 0
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let inflight: Promise<void> | null = null
 let applyingRemote = false
+/** A board shown for the first time starts with everything seen. */
+function seeNewBoards() {
+  const s = useStore.getState()
+  for (const n of s.nodes) if (n.type === 'primer' && !s.seen[n.id]) s.markSeen(n.id)
+}
+
+/** A file the person changed here is seen, once its new version has loaded. */
+function seeFile(id: string) {
+  const box = useStore.getState().nodes.find((n) => n.id === id)?.parentId
+  if (box) useStore.getState().markSeen(box, [id])
+}
+
+/** The person's own canvas edits are seen: cards changed, removed or moved to another board. */
+function seeOwnEdits(nodes: AppNode[], prev: AppNode[]) {
+  const before = new Map(prev.map((n) => [n.id, n]))
+  const byBox = new Map<string, string[]>()
+  const add = (box: string | undefined, id: string) => box && byBox.set(box, [...(byBox.get(box) ?? []), id])
+  for (const n of nodes) {
+    const was = before.get(n.id)
+    if (was && was.data === n.data && was.parentId === n.parentId) continue
+    add(n.parentId, n.id)
+    if (was && was.parentId !== n.parentId) add(was.parentId, n.id)
+  }
+  const ids = new Set(nodes.map((n) => n.id))
+  for (const n of prev) if (!ids.has(n.id)) add(n.parentId, n.id)
+  for (const [box, list] of byBox) useStore.getState().markSeen(box, list)
+}
+
+/** The person's changes so far, so a refresh fetched before one doesn't overwrite it. */
+let localEdits = 0
 
 const json = (n: StoredNode) => JSON.stringify(storedFields(n))
 
@@ -99,6 +129,7 @@ function applyBoard(state: PrimerState & { file?: string; root?: string }, board
     offline: false,
   })
   applyingRemote = false
+  seeNewBoards()
   synced = new Map(board.nodes.map((n) => [n.id, json(n)]))
   version = state.version
   localStorage.setItem(LAST_BOARD_KEY, board.id)
@@ -111,8 +142,12 @@ let wantedBoard = ''
 async function refresh(boardId?: string) {
   if (boardId) wantedBoard = boardId
   const seq = ++refreshSeq
+  const edits = localEdits
   const state = await api<PrimerState & { file: string; root: string }>('/state')
-  if (seq === refreshSeq) applyBoard(state, wantedBoard || useStore.getState().boardId)
+  if (seq !== refreshSeq) return
+  // The person changed something meanwhile (an Undo, a move): their pending save refreshes again.
+  if (edits !== localEdits && !boardId) return
+  applyBoard(state, wantedBoard || useStore.getState().boardId)
 }
 
 /** Save the open board's changed cards. */
@@ -189,6 +224,9 @@ export async function startSync() {
   applyBoard(state, wantedBoard)
   useStore.subscribe((s, prev) => {
     if (s.nodes === prev.nodes || applyingRemote || !s.loaded) return
+    localEdits++
+    seeOwnEdits(s.nodes, prev.nodes)
+    seeNewBoards()
     // Wait for a pause, but never more than a second: a canvas that keeps changing still saves.
     if (saveTimer && Date.now() - pendingSince > MAX_SAVE_WAIT_MS) return
     if (!saveTimer) pendingSince = Date.now()
@@ -294,12 +332,18 @@ export async function addFile(file: NewFile): Promise<string> {
   await flush()
   const { node } = await api<{ node: { id: string } }>('/files', file)
   await refresh()
+  seeFile(node.id)
   return node.id
 }
 
 export const readFileText = (id: string) => api<{ text: string }>(`/files/text?id=${encodeURIComponent(id)}`).then((r) => r.text)
-export const saveFileText = (id: string, text: string) => api('/files/text', { id, text })
+export async function saveFileText(id: string, text: string) {
+  await api('/files/text', { id, text })
+  await refresh()
+  seeFile(id)
+}
 export async function renameFile(id: string, name: string) {
   await api('/files/rename', { id, name })
   await reload()
+  seeFile(id)
 }

@@ -4,8 +4,8 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { boxToMarkdown, childrenOf, type BoxRef, type FileAccess, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
-import { claimPath, kindOf, locsOf, MAX_FILE_BYTES, pathOfCard, relocate, safeName, writeIfChanged, imageCardSize } from './folders.ts'
+import { boxToMarkdown, childrenOf, type BoxRef, type FileAccess, type MarkdownOptions, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
+import { claimPath, DIAGRAM_SIZE, diagramIn, extOf, kindOf, locsOf, MAX_FILE_BYTES, pathOfCard, relocate, safeName, writeIfChanged, imageCardSize } from './folders.ts'
 import { findBox, place, PrimerError } from './ops.ts'
 
 export { MAX_FILE_BYTES, safeName }
@@ -36,7 +36,7 @@ export const fileAccess = (state: PrimerState): FileAccess => ({
 })
 
 /** A box as Markdown, with its files' contents and paths. */
-export const boxMarkdown = (state: PrimerState, ref: BoxRef) => boxToMarkdown(ref, fileAccess(state))
+export const boxMarkdown = (state: PrimerState, ref: BoxRef, opts?: MarkdownOptions) => boxToMarkdown(ref, fileAccess(state), opts)
 
 const SIZE = { text: { w: 200, h: 132 }, conversation: { w: 200, h: 132 }, other: { w: 200, h: 96 } } as const
 
@@ -77,7 +77,8 @@ export function putFile(
     existing.data = data
     node = existing
   } else {
-    const dims = opts.size ?? (kind === 'image' ? imageCardSize(Buffer.from(bytes), name) : (SIZE[kind as 'text'] ?? SIZE.text))
+    const diagram = kind === 'text' && diagramIn(bytes.toString(), extOf(name))
+    const dims = opts.size ?? (kind === 'image' ? imageCardSize(Buffer.from(bytes), name) : diagram ? DIAGRAM_SIZE : (SIZE[kind as 'text'] ?? SIZE.text))
     const fresh: FileNode = { id: randomUUID(), type: 'file', position: { x: 0, y: 0 }, width: dims.w, height: dims.h, data }
     node = place(ref.board, ref.box.id, fresh) as FileNode
     ref.board.nodes.push(node)

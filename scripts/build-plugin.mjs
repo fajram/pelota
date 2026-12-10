@@ -6,6 +6,7 @@ for (const [input, file] of [
   ['server/mcp.ts', 'plugin/server/pelota-mcp.mjs'],
   ['server/hook.ts', 'plugin/server/pelota-hook.mjs'],
   ['server/session-end.ts', 'plugin/server/pelota-session-end.mjs'],
+  ['server/stop.ts', 'plugin/server/pelota-stop.mjs'],
   ['server/codex-import.ts', 'plugin/server/pelota-codex-import.mjs'],
   // `pelota` (npx pelota / npm start): serves dist/ and the API. Lives in bin/ so the
   // package root (one folder up) is where launch.ts and connect.ts expect it.

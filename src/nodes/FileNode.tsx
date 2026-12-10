@@ -5,6 +5,8 @@ import { useStore } from '../store'
 import type { FileNode as FileNodeType } from '../types'
 import { ago, conversationTitle, shortAgent } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
+import { ChangedMark } from '../components/ChangedMark'
+import { Diagram } from '../components/Diagram'
 
 /** The preview without Markdown noise: first lines, no heading marks or bold. */
 const plain = (md: string) =>
@@ -30,6 +32,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
   if (data.kind === 'image') {
     return (
       <div className={classes} onDoubleClick={open} title={data.name}>
+        <ChangedMark id={id} />
         <NodeResizer isVisible={selected} keepAspectRatio minWidth={60} minHeight={40} lineClassName="resize-line" handleClassName="resize-handle" />
         <img src={`/api/file/${encodeURIComponent(id)}?v=${encodeURIComponent(data.at ?? '')}`} alt={data.name} draggable={false} />
       </div>
@@ -44,6 +47,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
     }
     return (
       <div className={classes} onDoubleClick={openIt} title={`${data.name}: double-click to open`}>
+        <ChangedMark id={id} />
         <header>
           <span className="file-icon" aria-hidden>
             📎
@@ -59,21 +63,26 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
   // AGENTS.md usually starts with its own name as a heading; the card already shows it.
   const preview = (agentsMd ? data.preview?.replace(/^#\s*(AGENTS|CLAUDE)\.md\s*/i, '') : data.preview) ?? ''
   const empty = !preview.trim()
+  const text = (
+    <p className={`file-preview${empty ? ' is-empty' : ''}`}>
+      {empty
+        ? agentsMd
+          ? 'Instructions every agent follows here. Double-click to write them.'
+          : 'Empty'
+        : plain(data.kind === 'conversation' ? preview.replace(/^#.*\n+/, '') : preview)}
+    </p>
+  )
   return (
-    <div className={classes} onDoubleClick={open}>
+    <div className={`${classes}${data.diagram ? ' has-diagram' : ''}`} onDoubleClick={open}>
+      <ChangedMark id={id} />
+      {data.diagram && <NodeResizer isVisible={selected} minWidth={160} minHeight={120} lineClassName="resize-line" handleClassName="resize-handle" />}
       <header>
         <span className="file-icon" aria-hidden>
           {data.kind === 'conversation' ? '💬' : agentsMd ? '📖' : '📄'}
         </span>
         <span className="file-name">{data.kind === 'conversation' ? conversationTitle(data.at) : data.name}</span>
       </header>
-      <p className={`file-preview${empty ? ' is-empty' : ''}`}>
-        {empty
-          ? agentsMd
-            ? 'Instructions every agent follows here. Double-click to write them.'
-            : 'Empty'
-          : plain(data.kind === 'conversation' ? preview.replace(/^#.*\n+/, '') : preview)}
-      </p>
+      {data.diagram ? <Diagram code={data.diagram} fallback={text} /> : text}
       {(data.by || !data.guide) && (
         // An agent's file is signed by it; anything else on the board was put there by the person.
         <footer title={data.at ? new Date(data.at).toLocaleString() : undefined}>

@@ -842,3 +842,39 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .box-agents .avatar.agent-dot.tiny { width: 12px; height: 12px; margin-inline: 0; }
 .box-agents .avatar.agent-dot.tiny + .avatar.tiny, .box-agents .avatar.tiny + .avatar.agent-dot.tiny { margin-left: 0; box-shadow: none; }
 
+
+/* What changed since you last looked (seen.ts): a dot on the card, a count by the board title. */
+.changed-mark {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 2;
+}
+.title-group { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.title-group .primer-title { flex: 0 1 auto; }
+.changes-count {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.changes-count { transition: color 120ms; }
+.changes-count:hover { color: color-mix(in srgb, var(--accent) 60%, var(--idea-bg)); }
+/* A tooltip drawn on the page, above every card (FloatingTip.tsx). */
+.tip.is-floating { position: fixed; transform: none; opacity: 1; z-index: 1000; }
+
+/* A Mermaid diagram on a text file's card (Diagram.tsx): fills the card, scaled to fit. */
+.diagram { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.diagram svg { width: 100% !important; height: 100% !important; max-width: 100% !important; }
+.diagram.is-loading { opacity: 0; }

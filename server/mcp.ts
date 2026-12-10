@@ -33,6 +33,7 @@ const server = new McpServer(
       'Do this before you finish a meaningful piece of work. Change post-its others wrote only when they are clearly out of date.',
       `Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${TIDY_OVER} post-its, or ones unchanged for ${STALE_DAYS} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
       'Look at the board\'s images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail.',
+      'To show a structure (architecture, a flow, states), write a Mermaid diagram into a board file (write_file, a .mmd file or a ```mermaid block in Markdown): its card draws it.',
     ].join('\n'),
   },
 )

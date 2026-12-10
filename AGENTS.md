@@ -53,6 +53,9 @@ no content (see Storage). It has:
    anything else in `pelota/`. Agents get text inline (up to 2,000
    characters), other files as paths, and `read_file` / `write_file` tools.
    `other` files open in their own app on double-click (`POST /api/open`).
+   A text file with a Mermaid diagram (a `.mmd` file, or the first ```` ```mermaid ````
+   block of a Markdown file) draws it on its card (`data.diagram`, `Diagram.tsx`;
+   Mermaid is loaded only when one shows, and a broken one shows as text).
 5. **Sketches** (`type: 'drawing'`): `pelota/sketches/*.svg` with
    `data-pelota-sketch` (or the older `data-primer-sketch`) on the root (any other SVG is an image).
 6. **Conversations**: `pelota/conversations/*.md` (gitignored by a
@@ -90,6 +93,13 @@ without a layout entry is matched to a card that lost its file by name, then
 inode (Finder, `mv`), then content hash (git, another disk). Cards that lose
 their file wait a week as orphans in `~/.pelota/cache.json` (with inodes and
 hashes, which are machine-specific and stay out of the repo).
+
+**What changed since you last looked** (`src/seen.ts`): the canvas remembers,
+per board, what each card said when you last saw it (localStorage, by content,
+not time, so any agent, git or Finder counts) and puts a dot on cards that
+differ, with "N changes" on the board's header. Your own canvas edits count as
+seen; pressing a marked card clears it, the count clears the board. A board seen
+for the first time starts clean.
 
 **There is no separate handoff log.** The board is the handoff: agents keep its
 post-its current (add decisions and next steps, update what changed, remove
@@ -169,7 +179,15 @@ It's meant to be used by other people, so it's a product. Individuals first.
   dev server. Same-origin writes only.
 - **Claude Code plugin:** `plugin/`, listed by `.claude-plugin/marketplace.json`
   at the repo root. It bundles the MCP server, a `SessionStart` hook
-  (`server/hook.ts`) that injects the linked board as context, and the
+  (`server/hook.ts`) that injects the linked board as context (kept under
+  ~9,000 characters, Claude Code's inline limit: AGENTS.md is left out when
+  CLAUDE.md is it or imports it, and given as a path when too big), a `Stop`
+  hook (`server/stop.ts`) that sends Claude back once to update the post-its
+  when a turn changed files and didn't touch them. What changed comes from git:
+  the SessionStart hook fingerprints the folder's working tree (`server/session.ts`,
+  one file per session in `~/.pelota/sessions/`, gone after a week) and each stop
+  compares with the last; outside git, Edit/Write calls and shell commands that
+  look like writes. Board files (`pelota/`) don't count. And the
   commands `/pelota:tidy` (link if needed, save the session, clean up,
   `arrange_board`) and `/pelota:consolidate` (`pile_board`). Codex gets the
   same steps as skills, `~/.codex/skills/pelota-<command>/SKILL.md`, written by
@@ -190,7 +208,8 @@ src/store.ts          UI state (Zustand), fitBoxes
 src/App.tsx           canvas, keyboard, paste/drop, drag-to-reparent
 src/nodes/            IdeaNode, SourceNode, PrimerNode (the box)
 src/nodes/            … FileNode (text, images, conversations), DrawingNode (sketches)
-src/components/       BoardBar, FileViewer, PencilLayer, AgentDock
+src/components/       BoardBar, FileViewer, PencilLayer, AgentDock, ChangedMark, Diagram, FloatingTip
+src/seen.ts           what changed since you last looked (per board, in localStorage)
 server/folders.ts     boards as folders: assemble, persist, renames, migration, moveBoard
 server/watch.ts       watches board folders while Pelota runs
 server/files.ts       file cards (putFile, writeText, renameFile), box Markdown with files
@@ -200,6 +219,8 @@ server/launch.ts      open an agent on a box (dock drag-and-drop)
 server/db.ts          the index, the lock, readState / mutate
 server/ops.ts         operations (findBox by id or title, applyPatch, …)   server/place.ts  where new cards go
 server/mcp.ts         MCP server        server/hook.ts   Claude Code SessionStart hook
+server/stop.ts        Claude Code Stop hook: update the board before finishing
+server/session.ts     what the hooks remember per session (git fingerprint, last tool call)
 server/api.ts         local API (Vite plugin)
 plugin/               the Claude Code plugin (manifest, .mcp.json, hooks, commands, bundled server)
 scripts/smoke.mjs     end-to-end test     scripts/build-plugin.mjs   bundles plugin/server
@@ -221,7 +242,8 @@ scripts/smoke.mjs     end-to-end test     scripts/build-plugin.mjs   bundles plu
 - The server pushes every new version (`/api/events`, server-sent events; it
   watches the index in `~/.pelota`, which every writer bumps), and the canvas
   reloads the open canvas when nothing is pending, or right after its own save
-  finishes. Polling `/api/version` every 1.5 s is only the fallback while that
+  finishes. A refresh fetched before a local change (an Undo, a move)
+  is dropped, not applied over it (`localEdits`); the pending save refreshes again. Polling `/api/version` every 1.5 s is only the fallback while that
   stream is down. The card being edited is never replaced
   under the cursor.
 

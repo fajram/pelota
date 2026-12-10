@@ -22,6 +22,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/server/run.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/pelota-stop.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

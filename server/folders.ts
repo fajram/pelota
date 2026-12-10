@@ -49,7 +49,7 @@ const TRASH_KEEP_MS = 7 * 24 * 60 * 60 * 1000
 export const MAX_FILE_BYTES = 20_000_000
 const PREVIEW = 400
 
-const TEXT = new Set('md markdown txt text json jsonc yaml yml toml csv tsv xml html htm css scss js jsx mjs cjs ts tsx py rb go rs java kt swift c h cc cpp m sh zsh bash fish sql log ini cfg conf env graphql proto lua php pl r tex rst org adoc'.split(' '))
+const TEXT = new Set('md markdown mmd mermaid txt text json jsonc yaml yml toml csv tsv xml html htm css scss js jsx mjs cjs ts tsx py rb go rs java kt swift c h cc cpp m sh zsh bash fish sql log ini cfg conf env graphql proto lua php pl r tex rst org adoc'.split(' '))
 const IMAGE = new Set('png jpg jpeg gif webp svg heic avif bmp'.split(' '))
 export const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', heic: 'image/heic', avif: 'image/avif', bmp: 'image/bmp' }
 
@@ -359,18 +359,38 @@ function readCard(folder: string, rel: string, id: string, layout: Layout | unde
   }
   const kind: FileData['kind'] = guide ? 'text' : sub === 'conversations' && ext === 'md' ? 'conversation' : kindOf(rel)
   const preview = kind === 'text' || kind === 'conversation' ? safeHead(abs) : undefined
+  const diagram = kind === 'text' ? diagramOf(abs, ext, st.size) : undefined
   const data: FileData = {
     name: basename(rel),
     kind,
     ...(preview !== undefined ? { preview } : {}),
+    ...(diagram ? { diagram } : {}),
     size: st.size,
     at: layout?.at ?? new Date(st.mtimeMs).toISOString(),
     ...(layout?.by ? { by: layout.by } : {}),
     ...(layout?.session ? { session: layout.session } : {}),
     ...(guide ? { guide: true } : {}),
   }
-  const dims = kind === 'image' && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : SIZES[kind]!
+  const dims = kind === 'image' && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : diagram ? DIAGRAM_SIZE : SIZES[kind]!
   return { id, type: 'file', position: pos, width: layout?.w ?? dims.w, height: layout?.h ?? dims.h, data, ...size } as Node
+}
+/** A diagram card's size until it's resized. */
+export const DIAGRAM_SIZE = { w: 360, h: 260 }
+/** Longest diagram source shown on a card. */
+const DIAGRAM_MAX = 20_000
+/** The diagram a text file holds: all of a .mmd/.mermaid file, or a Markdown file's first ```mermaid block. */
+export function diagramIn(text: string, ext: string): string | undefined {
+  const code = ext === 'mmd' || ext === 'mermaid' ? text : ext === 'md' || ext === 'markdown' ? /^```mermaid[^\S\n]*\n([\s\S]*?)^```/m.exec(text)?.[1] : undefined
+  return code?.trim() && code.length <= DIAGRAM_MAX ? code.trim() : undefined
+}
+/** A file's diagram, drawn on its card. */
+function diagramOf(abs: string, ext: string, size: number): string | undefined {
+  if (size > 512_000 || !['mmd', 'mermaid', 'md', 'markdown'].includes(ext)) return undefined
+  try {
+    return diagramIn(readFileSync(abs, 'utf8'), ext)
+  } catch {
+    return undefined
+  }
 }
 const safeHead = (abs: string) => {
   try {

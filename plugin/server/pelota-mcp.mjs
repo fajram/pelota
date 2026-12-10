@@ -21859,8 +21859,8 @@ function boxSources(board, boxId) {
 }
 const INLINE_TEXT = 2e3;
 const byLine = (d) => `${d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ""}` : ""}${isStale(d) ? `, unchanged ${daysUnchanged(d)} days` : ""}`;
-/** A box as Markdown: what an agent reads to pick up the project. Items carry ids so agents can edit them. */
-function boxToMarkdown({ board, box }, files) {
+function boxToMarkdown({ board, box }, files, opts = {}) {
+	const { guide = "inline", inlineText = INLINE_TEXT, conversations = 8 } = opts;
 	const { title, folder } = box.data;
 	const kids = childrenOf(board, box.id).sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
 	const notes = kids.filter((n) => n.type === "idea" && !!n.data.text.trim());
@@ -21873,13 +21873,18 @@ function boxToMarkdown({ board, box }, files) {
 	const sketches = kids.filter((n) => n.type === "drawing");
 	const sources = boxSources(board, box.id);
 	const out = [`# ${title || "Untitled"} (Pelota board)`, `Canvas: ${board.name || "Untitled canvas"} · id: ${box.id}`];
-	const body = (agentsMd ? files.text(agentsMd)?.trim() : "")?.replace(/^#\s*(AGENTS|CLAUDE)\.md\s*\n+/i, "").trim();
-	if (body) out.push(`## ${agentsMd.data.name} (follow these instructions)\n\n${body.replace(/^#/gm, "###")}`);
+	const rules = agentsMd ? files.text(agentsMd)?.trim() : "";
+	const body = rules?.replace(/^#\s*(AGENTS|CLAUDE)\.md\s*\n+/i, "").trim();
+	if (body && guide === "inline") out.push(`## ${agentsMd.data.name} (follow these instructions)\n\n${body.replace(/^#/gm, "###")}`);
+	else if (body && guide === "path") out.push(`## ${agentsMd.data.name} (follow these instructions)\n\nRead it first: ${files.path(agentsMd)} (${rules.length} characters).`);
+	else if (body) out.push(`## ${agentsMd.data.name}\n\nAlready in your context (loaded from the folder); follow it.`);
 	out.push(`## Post-its\n\n${notes.length ? notes.map((n) => `- ${n.data.text.trim().replace(/\n+/g, " ")} [id ${n.id}${byLine(n.data)}]`).join("\n") : "(none yet)"}${tidyReason(notes.map((n) => n.data)) ? `\n\nThis board needs tidying (${tidyReason(notes.map((n) => n.data))}). When you next update it, call tidy_board and clean it up.` : ""}`);
 	if (texts.length) out.push(`## Files\n\n${texts.map((n) => {
 		const body = files.text(n) ?? "";
 		const head = `### ${n.data.name} [id ${n.id}${byLine(n.data)}]\nPath: ${files.path(n)}`;
-		return body.length <= INLINE_TEXT ? `${head}\n\n${body.trim().replace(/^#/gm, "####") || "(empty)"}` : `${head}\n(${body.length} characters: read it with read_file or from the path)\n\n${body.slice(0, 400).trim()}…`;
+		if (body.length <= inlineText) return `${head}\n\n${body.trim().replace(/^#/gm, "####") || "(empty)"}`;
+		const more = `${head}\n(${body.length} characters: read it with read_file or from the path)`;
+		return inlineText ? `${more}\n\n${body.slice(0, 400).trim()}…` : more;
 	}).join("\n\n")}`);
 	if (images.length) out.push(`## Images (open them to see them)\n\n${images.map((n) => `- ${n.data.name}: ${files.path(n)} [id ${n.id}]`).join("\n")}`);
 	if (others.length) out.push(`## Other files\n\n${others.map((n) => `- ${n.data.name}: ${files.path(n)} [id ${n.id}]`).join("\n")}`);
@@ -21888,8 +21893,8 @@ function boxToMarkdown({ board, box }, files) {
 	const links = sources.filter((s) => s.kind === "link");
 	if (mcps.length) out.push(`## MCP servers for this project\n\nWhen Pelota opens an agent on this board, these are connected. Use them for this project's work (for GitHub: its issues, PRs and code), and put what matters on post-its (e.g. the PR you opened).\n\n${mcps.map((s) => `- ${s.name}: ${s.url}${s.token ? ` (token from ${s.token})` : ""}`).join("\n")}`);
 	if (links.length) out.push(`## Links\n\n${links.map((s) => `- ${s.url}`).join("\n")}`);
-	if (talks.length) out.push(`## Past conversations (newest first; read one when you need its detail)\n\n${talks.slice(0, 8).map((n) => `- ${n.data.name}: ${files.path(n)}${n.data.preview ? `\n  Started with: ${n.data.preview.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.slice(0, 140) ?? ""}` : ""}`).join("\n")}`);
-	if (folder) out.push(`## Folder\n\n${folder}${box.data.missing ? " (missing: ask the person to choose the folder again)" : ""}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/primer (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`);
+	if (talks.length) out.push(`## Past conversations (newest first; read one when you need its detail)\n\n${talks.slice(0, conversations).map((n) => `- ${n.data.name}: ${files.path(n)}${n.data.preview ? `\n  Started with: ${n.data.preview.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.slice(0, 140) ?? ""}` : ""}`).join("\n")}`);
+	if (folder) out.push(`## Folder\n\n${folder}${box.data.missing ? " (missing: ask the person to choose the folder again)" : ""}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/pelota (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`);
 	return out.join("\n\n") + "\n";
 }
 
@@ -22102,7 +22107,7 @@ const ORPHAN_KEEP_MS = 6048e5;
 const TRASH_KEEP_MS = 6048e5;
 const MAX_FILE_BYTES = 2e7;
 const PREVIEW$1 = 400;
-const TEXT = new Set("md markdown txt text json jsonc yaml yml toml csv tsv xml html htm css scss js jsx mjs cjs ts tsx py rb go rs java kt swift c h cc cpp m sh zsh bash fish sql log ini cfg conf env graphql proto lua php pl r tex rst org adoc".split(" "));
+const TEXT = new Set("md markdown mmd mermaid txt text json jsonc yaml yml toml csv tsv xml html htm css scss js jsx mjs cjs ts tsx py rb go rs java kt swift c h cc cpp m sh zsh bash fish sql log ini cfg conf env graphql proto lua php pl r tex rst org adoc".split(" "));
 const IMAGE = new Set("png jpg jpeg gif webp svg heic avif bmp".split(" "));
 const IMAGE_MIME = {
 	png: "image/png",
@@ -22460,17 +22465,19 @@ function readCard(folder, rel, id, layout, st, guide) {
 	} catch {}
 	const kind = guide ? "text" : sub === "conversations" && ext === "md" ? "conversation" : kindOf(rel);
 	const preview = kind === "text" || kind === "conversation" ? safeHead(abs) : void 0;
+	const diagram = kind === "text" ? diagramOf(abs, ext, st.size) : void 0;
 	const data = {
 		name: basename(rel),
 		kind,
 		...preview !== void 0 ? { preview } : {},
+		...diagram ? { diagram } : {},
 		size: st.size,
 		at: layout?.at ?? new Date(st.mtimeMs).toISOString(),
 		...layout?.by ? { by: layout.by } : {},
 		...layout?.session ? { session: layout.session } : {},
 		...guide ? { guide: true } : {}
 	};
-	const dims = kind === "image" && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : SIZES[kind];
+	const dims = kind === "image" && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : diagram ? DIAGRAM_SIZE : SIZES[kind];
 	return {
 		id,
 		type: "file",
@@ -22480,6 +22487,32 @@ function readCard(folder, rel, id, layout, st, guide) {
 		data,
 		...size
 	};
+}
+/** A diagram card's size until it's resized. */
+const DIAGRAM_SIZE = {
+	w: 360,
+	h: 260
+};
+/** Longest diagram source shown on a card. */
+const DIAGRAM_MAX = 2e4;
+/** The diagram a text file holds: all of a .mmd/.mermaid file, or a Markdown file's first ```mermaid block. */
+function diagramIn(text, ext) {
+	const code = ext === "mmd" || ext === "mermaid" ? text : ext === "md" || ext === "markdown" ? /^```mermaid[^\S\n]*\n([\s\S]*?)^```/m.exec(text)?.[1] : void 0;
+	return code?.trim() && code.length <= DIAGRAM_MAX ? code.trim() : void 0;
+}
+/** A file's diagram, drawn on its card. */
+function diagramOf(abs, ext, size) {
+	if (size > 512e3 || ![
+		"mmd",
+		"mermaid",
+		"md",
+		"markdown"
+	].includes(ext)) return void 0;
+	try {
+		return diagramIn(readFileSync(abs, "utf8"), ext);
+	} catch {
+		return;
+	}
 }
 const safeHead = (abs) => {
 	try {
@@ -23563,7 +23596,7 @@ const fileAccess = (state) => ({
 	path: (n) => pathOfCard(state, n.id) ?? "(not saved yet)"
 });
 /** A box as Markdown, with its files' contents and paths. */
-const boxMarkdown = (state, ref) => boxToMarkdown(ref, fileAccess(state));
+const boxMarkdown = (state, ref, opts) => boxToMarkdown(ref, fileAccess(state), opts);
 const SIZE = {
 	text: {
 		w: 200,
@@ -23605,7 +23638,8 @@ function putFile(state, boxRef, file, bytes, opts = {}) {
 		existing.data = data;
 		node = existing;
 	} else {
-		const dims = opts.size ?? (kind === "image" ? imageCardSize(Buffer.from(bytes), name) : SIZE[kind] ?? SIZE.text);
+		const diagram = kind === "text" && diagramIn(bytes.toString(), extOf(name));
+		const dims = opts.size ?? (kind === "image" ? imageCardSize(Buffer.from(bytes), name) : diagram ? DIAGRAM_SIZE : SIZE[kind] ?? SIZE.text);
 		const fresh = {
 			id: randomUUID(),
 			type: "file",
@@ -23678,7 +23712,8 @@ const server = new McpServer({
 	"Keep the board current, so the next agent (possibly a different tool) can continue: when a decision is made or work is done, add a post-it for it, update post-its that changed, and remove ones that are done or wrong. One short point per post-it (under ~200 characters).",
 	"Do this before you finish a meaningful piece of work. Change post-its others wrote only when they are clearly out of date.",
 	`Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${12} post-its, or ones unchanged for ${7} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
-	"Look at the board's images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail."
+	"Look at the board's images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail.",
+	"To show a structure (architecture, a flow, states), write a Mermaid diagram into a board file (write_file, a .mmd file or a ```mermaid block in Markdown): its card draws it."
 ].join("\n") });
 /** The client's name, used to sign the post-its it writes. */
 function clientName() {

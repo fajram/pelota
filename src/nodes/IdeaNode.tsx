@@ -5,6 +5,7 @@ import type { IdeaNode as IdeaNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
 import { ago, shortAgent } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
+import { ChangedMark } from '../components/ChangedMark'
 import { daysUnchanged, isStale } from '../model'
 
 /** Text shrinks as it grows, so a note always fits its square (like FigJam stickies). */
@@ -44,6 +45,7 @@ export function IdeaNode({ id, data, selected }: NodeProps<IdeaNodeType>) {
         setEditing(id)
       }}
     >
+      <ChangedMark id={id} />
       {editing ? (
         <textarea
           ref={ref}

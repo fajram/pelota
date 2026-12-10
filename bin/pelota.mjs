@@ -5720,7 +5720,7 @@ const ORPHAN_KEEP_MS = 6048e5;
 const TRASH_KEEP_MS = 6048e5;
 const MAX_FILE_BYTES = 2e7;
 const PREVIEW$1 = 400;
-const TEXT = new Set("md markdown txt text json jsonc yaml yml toml csv tsv xml html htm css scss js jsx mjs cjs ts tsx py rb go rs java kt swift c h cc cpp m sh zsh bash fish sql log ini cfg conf env graphql proto lua php pl r tex rst org adoc".split(" "));
+const TEXT = new Set("md markdown mmd mermaid txt text json jsonc yaml yml toml csv tsv xml html htm css scss js jsx mjs cjs ts tsx py rb go rs java kt swift c h cc cpp m sh zsh bash fish sql log ini cfg conf env graphql proto lua php pl r tex rst org adoc".split(" "));
 const IMAGE = new Set("png jpg jpeg gif webp svg heic avif bmp".split(" "));
 const IMAGE_MIME = {
 	png: "image/png",
@@ -6086,17 +6086,19 @@ function readCard(folder, rel, id, layout, st, guide) {
 	} catch {}
 	const kind = guide ? "text" : sub === "conversations" && ext === "md" ? "conversation" : kindOf(rel);
 	const preview = kind === "text" || kind === "conversation" ? safeHead(abs) : void 0;
+	const diagram = kind === "text" ? diagramOf(abs, ext, st.size) : void 0;
 	const data = {
 		name: basename(rel),
 		kind,
 		...preview !== void 0 ? { preview } : {},
+		...diagram ? { diagram } : {},
 		size: st.size,
 		at: layout?.at ?? new Date(st.mtimeMs).toISOString(),
 		...layout?.by ? { by: layout.by } : {},
 		...layout?.session ? { session: layout.session } : {},
 		...guide ? { guide: true } : {}
 	};
-	const dims = kind === "image" && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : SIZES[kind];
+	const dims = kind === "image" && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : diagram ? DIAGRAM_SIZE : SIZES[kind];
 	return {
 		id,
 		type: "file",
@@ -6106,6 +6108,32 @@ function readCard(folder, rel, id, layout, st, guide) {
 		data,
 		...size
 	};
+}
+/** A diagram card's size until it's resized. */
+const DIAGRAM_SIZE = {
+	w: 360,
+	h: 260
+};
+/** Longest diagram source shown on a card. */
+const DIAGRAM_MAX = 2e4;
+/** The diagram a text file holds: all of a .mmd/.mermaid file, or a Markdown file's first ```mermaid block. */
+function diagramIn(text, ext) {
+	const code = ext === "mmd" || ext === "mermaid" ? text : ext === "md" || ext === "markdown" ? /^```mermaid[^\S\n]*\n([\s\S]*?)^```/m.exec(text)?.[1] : void 0;
+	return code?.trim() && code.length <= DIAGRAM_MAX ? code.trim() : void 0;
+}
+/** A file's diagram, drawn on its card. */
+function diagramOf(abs, ext, size) {
+	if (size > 512e3 || ![
+		"mmd",
+		"mermaid",
+		"md",
+		"markdown"
+	].includes(ext)) return void 0;
+	try {
+		return diagramIn(readFileSync(abs, "utf8"), ext);
+	} catch {
+		return;
+	}
 }
 const safeHead = (abs) => {
 	try {
@@ -7789,7 +7817,8 @@ function putFile(state, boxRef, file, bytes, opts = {}) {
 		existing.data = data;
 		node = existing;
 	} else {
-		const dims = opts.size ?? (kind === "image" ? imageCardSize(Buffer.from(bytes), name) : SIZE[kind] ?? SIZE.text);
+		const diagram = kind === "text" && diagramIn(bytes.toString(), extOf(name));
+		const dims = opts.size ?? (kind === "image" ? imageCardSize(Buffer.from(bytes), name) : diagram ? DIAGRAM_SIZE : SIZE[kind] ?? SIZE.text);
 		const fresh = {
 			id: randomUUID(),
 			type: "file",

@@ -1,0 +1,1535 @@
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
+
+// src/model.ts
+/** The file every box has: standing instructions agents read first. */
+const AGENTS_MD = "AGENTS.md";
+const boxesOf = (b) => b.nodes.filter((n) => n.type === "primer");
+function allBoxes(state) {
+	return state.boards.flatMap((board) => boxesOf(board).map((box) => ({
+		board,
+		box
+	})));
+}
+const childrenOf = (board, boxId) => board.nodes.filter((n) => n.parentId === boxId);
+
+// server/errors.ts
+/** An error worth showing the person or the agent as it is (not a crash). */
+var PrimerError = class extends Error {};
+
+// server/place.ts
+const PAD = 24;
+const HEADER = 64;
+/** Post-its are squares, like FigJam's. Keep in step with NOTE_SIZE in src/store.ts. */
+const NOTE = 160;
+const estimateSize = (n) => {
+	if (n.type === "source") return {
+		w: 200,
+		h: 58
+	};
+	if (n.type === "idea") return {
+		w: 160,
+		h: 160
+	};
+	if (n.type === "file" || n.type === "drawing") return {
+		w: n.width ?? 200,
+		h: n.height ?? 132
+	};
+	return {
+		w: n.width ?? 420,
+		h: n.height ?? 260
+	};
+};
+/** First free slot in the box's grid; grows the box if it's full. */
+function place(board, boxId, node) {
+	const box = board.nodes.find((n) => n.id === boxId);
+	const size = estimateSize(node);
+	const cell = 176;
+	const cols = Math.max(1, Math.floor(((box.width ?? 420) - PAD) / cell));
+	const taken = childrenOf(board, boxId).map((c) => ({
+		...c.position,
+		...estimateSize(c)
+	}));
+	const free = (x, y) => !taken.some((t) => x < t.x + t.w + 12 && t.x < x + size.w + 12 && y < t.y + t.h + 12 && t.y < y + size.h + 12);
+	let position = {
+		x: PAD,
+		y: HEADER
+	};
+	search: for (let row = 0; row < 200; row++) for (let col = 0; col < cols; col++) {
+		const p = {
+			x: PAD + col * cell,
+			y: HEADER + row * 44
+		};
+		if (free(p.x, p.y)) {
+			position = p;
+			break search;
+		}
+	}
+	box.width = Math.max(box.width ?? 420, position.x + size.w + PAD);
+	box.height = Math.max(box.height ?? 260, position.y + size.h + PAD);
+	return {
+		...node,
+		parentId: boxId,
+		position
+	};
+}
+
+// server/folders.ts
+const DIR = "pelota";
+const META = `${DIR}/.board.json`;
+const CANVAS = `${DIR}/board.canvas`;
+const GUIDES = [AGENTS_MD, "CLAUDE.md"];
+const SUBS = [
+	"notes",
+	"sketches",
+	"links",
+	"mcp",
+	"conversations"
+];
+const ORPHAN_KEEP_MS = 6048e5;
+const TRASH_KEEP_MS = 6048e5;
+const MAX_FILE_BYTES = 2e7;
+const PREVIEW = 400;
+const TEXT = new Set("md markdown mmd mermaid txt text json jsonc yaml yml toml csv tsv xml html htm css scss js jsx mjs cjs ts tsx py rb go rs java kt swift c h cc cpp m sh zsh bash fish sql log ini cfg conf env graphql proto lua php pl r tex rst org adoc".split(" "));
+const IMAGE = new Set("png jpg jpeg gif webp svg heic avif bmp".split(" "));
+const extOf = (name) => extname(name).slice(1).toLowerCase();
+const kindOf = (name) => IMAGE.has(extOf(name)) ? "image" : TEXT.has(extOf(name)) ? "text" : "other";
+/** Where boards without a folder of their own live: ~/Pelota/<title>. */
+const workspaceRoot = () => process.env.PELOTA_WORKSPACES || join(homedir(), "Pelota");
+const inWorkspaces = (folder) => folder.startsWith(workspaceRoot() + sep);
+/** Deleted cards go here (the macOS Trash), so they can be put back. */
+const trashDir = () => process.env.PELOTA_TRASH || join(homedir(), ".Trash");
+const list = (dir) => {
+	try {
+		return readdirSync(dir);
+	} catch {
+		return [];
+	}
+};
+const statOf = (abs) => {
+	try {
+		return statSync(abs);
+	} catch {
+		return null;
+	}
+};
+const isFile = (abs) => statOf(abs)?.isFile() ?? false;
+/** Dotfiles, Finder's and editors' leftovers. */
+const ignored = (name) => name.startsWith(".") || name.startsWith("#") || name.endsWith("~") || name.endsWith(".swp") || name.endsWith(".tmp") || name === "Icon\r";
+function readHeadBytes(abs, bytes = 65536) {
+	try {
+		const fd = openSync(abs, "r");
+		try {
+			const buf = Buffer.alloc(bytes);
+			return buf.subarray(0, readSync(fd, buf, 0, bytes, 0));
+		} finally {
+			closeSync(fd);
+		}
+	} catch {
+		return Buffer.alloc(0);
+	}
+}
+const readHead = (abs, bytes) => readHeadBytes(abs, bytes).toString("utf8");
+const readJson$1 = (abs) => {
+	try {
+		return JSON.parse(readFileSync(abs, "utf8"));
+	} catch {
+		return null;
+	}
+};
+/** Write a file, making its folder; skipped when the bytes are already there (no churn in git or the watcher). */
+function writeIfChanged(abs, bytes) {
+	try {
+		if (readFileSync(abs).equals(Buffer.from(bytes))) return;
+	} catch {}
+	mkdirSync(dirname(abs), { recursive: true });
+	writeFileSync(abs, bytes);
+}
+/** Move a file or folder, across disks too. */
+function move(from, to) {
+	mkdirSync(dirname(to), { recursive: true });
+	try {
+		renameSync(from, to);
+	} catch (e) {
+		if (e.code !== "EXDEV") throw e;
+		cpSync(from, to, { recursive: true });
+		rmSync(from, {
+			recursive: true,
+			force: true
+		});
+	}
+}
+const hashOf = (abs) => {
+	try {
+		return createHash("sha1").update(readFileSync(abs)).digest("hex");
+	} catch {
+		return;
+	}
+};
+/** A name for a new file: the first few words, lowercase, dashes. */
+function slug(text, fallback = "note") {
+	return text.toLowerCase().replace(/https?:\/\//g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/).slice(0, 6).join("-").slice(0, 48).replace(/-+$/, "") || fallback;
+}
+/** A safe file name: no folders or control characters. */
+function safeName(name, fallback = "Untitled.md") {
+	return name.replace(/[/\\:\u0000-\u001f]/g, "-").replace(/^\.+/, "").trim().slice(0, 120) || fallback;
+}
+/** `rel`, or `name 2.ext`, `name 3.ext`, … if that's taken on disk or in `claimed`. */
+function freeRel(folder, rel, claimed = /* @__PURE__ */ new Set(), dash = false) {
+	const dir = dirname(rel);
+	const ext = extname(rel);
+	const stem = basename(rel, ext);
+	let out = rel;
+	for (let i = 2; existsSync(join(folder, out)) || claimed.has(out); i++) out = join(dir, `${stem}${dash ? "-" : " "}${i}${ext}`);
+	claimed.add(out);
+	return out;
+}
+const XML = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const unXML = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+function noteFile(d) {
+	return `${d.by ? `---\nby: ${d.by.replace(/\n/g, " ")}\n${d.at ? `at: ${d.at}\n` : ""}---\n` : ""}${d.text.trim()}\n`;
+}
+function parseNote(raw) {
+	const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
+	if (!m) return { text: raw.trim() };
+	const field = (k) => new RegExp(`^${k}:\\s*(.+)$`, "m").exec(m[1])?.[1]?.trim();
+	const by = field("by");
+	const at = field("at");
+	return {
+		text: raw.slice(m[0].length).trim(),
+		...by ? { by } : {},
+		...by && at ? { at } : {}
+	};
+}
+const weblocFile = (url) => `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n\t<key>URL</key>\n\t<string>${XML(url)}</string>\n</dict>\n</plist>\n`;
+/** The URL in a .webloc (XML or binary plist) or a .url file. */
+function parseLink(bytes) {
+	const s = bytes.toString("latin1");
+	const xml = /<key>URL<\/key>\s*<string>([^<]*)<\/string>/.exec(s);
+	if (xml) return unXML(xml[1].trim());
+	const ini = /^URL=(\S+)/m.exec(s);
+	if (ini) return ini[1];
+	return /https?:\/\/[^\s\x00-\x1f"<>]+/.exec(s)?.[0] ?? null;
+}
+function sketchFile(paths, w, h) {
+	const W = Math.max(1, Math.round(w));
+	const H = Math.max(1, Math.round(h));
+	return `<svg xmlns="http://www.w3.org/2000/svg" data-pelota-sketch="1" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<g fill="none" stroke="#1d1d1f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">\n${paths.map((d) => `  <path d="${d.replace(/[^\d\s.,MLQCZmlqcz-]/g, "")}"/>`).join("\n")}\n</g>\n</svg>\n`;
+}
+function parseSketch(svg) {
+	const num = (k) => Number(new RegExp(`<svg[^>]*\\s${k}="([\\d.]+)`).exec(svg)?.[1]) || void 0;
+	return {
+		paths: [...svg.matchAll(/<path[^>]*\sd="([^"]*)"/g)].map((m) => m[1]),
+		w: num("width"),
+		h: num("height")
+	};
+}
+/** The file for a post-it, link, MCP server or sketch (files keep their own bytes). */
+function cardBytes(n) {
+	if (n.type === "idea") return noteFile(n.data);
+	if (n.type === "drawing") return sketchFile(n.data.paths, n.width ?? 100, n.height ?? 100);
+	if (n.type === "source") {
+		if (n.data.kind === "link") return weblocFile(n.data.url);
+		return `${JSON.stringify({
+			name: n.data.name,
+			url: n.data.url,
+			...n.data.token ? { token: n.data.token } : {}
+		}, null, 2)}\n`;
+	}
+	return null;
+}
+/** Where a new card's file goes, or null while it's still empty (written once it has content). */
+function newRel(folder, n, claimed) {
+	if (n.type === "idea") return n.data.text.trim() ? freeRel(folder, `${DIR}/notes/${slug(n.data.text)}.md`, claimed, true) : null;
+	if (n.type === "drawing") return n.data.paths.length ? freeRel(folder, `${DIR}/sketches/sketch.svg`, claimed, true) : null;
+	if (n.type === "source") {
+		if (!n.data.url) return null;
+		if (n.data.kind === "link") return freeRel(folder, `${DIR}/links/${slug(n.data.url, "link")}.webloc`, claimed, true);
+		return n.data.name ? freeRel(folder, `${DIR}/mcp/${slug(n.data.name, "mcp")}.json`, claimed, true) : null;
+	}
+	if (n.type === "file") return freeRel(folder, `${DIR}/${n.data.kind === "conversation" ? "conversations/" : ""}${safeName(n.data.name)}`, claimed);
+	return null;
+}
+const SIZES = {
+	text: {
+		w: 200,
+		h: 132
+	},
+	conversation: {
+		w: 200,
+		h: 132
+	},
+	other: {
+		w: 200,
+		h: 96
+	},
+	image: {
+		w: 240,
+		h: 180
+	}
+};
+/** An image's own width and height, from its header (PNG, JPEG, GIF, WebP) or its SVG attributes. */
+function imageDims(b, ext) {
+	if (ext === "svg") {
+		const tag = /<svg\b[^>]*>/i.exec(b.toString("utf8", 0, Math.min(b.length, 8192)))?.[0] ?? "";
+		const attr = (k) => new RegExp(`\\s${k}\\s*=\\s*["']\\s*([\\d.]+)(px)?\\s*["']`).exec(tag);
+		const w = attr("width"), h = attr("height");
+		if (w && h) return {
+			w: Number(w[1]),
+			h: Number(h[1])
+		};
+		const vb = /\sviewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(tag);
+		return vb ? {
+			w: Number(vb[1]),
+			h: Number(vb[2])
+		} : null;
+	}
+	if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return {
+		w: b.readUInt32BE(16),
+		h: b.readUInt32BE(20)
+	};
+	if (b.length > 10 && b.toString("latin1", 0, 3) === "GIF") return {
+		w: b.readUInt16LE(6),
+		h: b.readUInt16LE(8)
+	};
+	if (b.length > 30 && b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") {
+		const t = b.toString("latin1", 12, 16);
+		if (t === "VP8X") return {
+			w: 1 + b.readUIntLE(24, 3),
+			h: 1 + b.readUIntLE(27, 3)
+		};
+		if (t === "VP8 ") return {
+			w: b.readUInt16LE(26) & 16383,
+			h: b.readUInt16LE(28) & 16383
+		};
+		if (t === "VP8L") return {
+			w: 1 + (b.readUInt16LE(21) & 16383),
+			h: 1 + (b.readUInt32LE(21) >> 14 & 16383)
+		};
+	}
+	if (b.length > 4 && b[0] === 255 && b[1] === 216) for (let i = 2; i + 9 < b.length;) {
+		if (b[i] !== 255) return null;
+		const m = b[i + 1];
+		if (m >= 192 && m <= 207 && m !== 196 && m !== 200 && m !== 204) return {
+			w: b.readUInt16BE(i + 7),
+			h: b.readUInt16BE(i + 5)
+		};
+		i += 2 + b.readUInt16BE(i + 2);
+	}
+	return null;
+}
+/** A card the shape of its image: longest side at most 320 (SVGs, being vectors, also grow to it). */
+function imageCardSize(bytes, name) {
+	const ext = extOf(name);
+	const d = imageDims(bytes, ext);
+	if (!d || !(d.w > 0) || !(d.h > 0)) return SIZES.image;
+	const scale = Math.min(320 / Math.max(d.w, d.h), ext === "svg" ? 1e400 : 1);
+	return {
+		w: Math.max(40, Math.round(d.w * scale)),
+		h: Math.max(40, Math.round(d.h * scale))
+	};
+}
+const LOCS = /* @__PURE__ */ new WeakMap();
+function locsOf(state) {
+	let m = LOCS.get(state);
+	if (!m) LOCS.set(state, m = /* @__PURE__ */ new Map());
+	return m;
+}
+/** Every file of a board, relative to its folder: the guide first, then pelota/ and its subfolders. */
+function scan(folder) {
+	const rels = [];
+	const guide = GUIDES.find((g) => isFile(join(folder, g)));
+	if (guide) rels.push(guide);
+	for (const name of list(join(folder, DIR)).sort()) {
+		if (ignored(name) || `${"pelota"}/${name}` === CANVAS) continue;
+		const abs = join(folder, DIR, name);
+		const st = statOf(abs);
+		if (st?.isFile()) rels.push(`${DIR}/${name}`);
+		else if (st?.isDirectory() && SUBS.includes(name)) {
+			for (const f of list(abs).sort()) if (!ignored(f) && isFile(join(abs, f))) rels.push(`${DIR}/${name}/${f}`);
+		}
+	}
+	return rels;
+}
+const stableId = (boxId, rel) => `c-${createHash("sha1").update(`${boxId}\0${rel}`).digest("hex").slice(0, 16)}`;
+/** A card from its file. */
+function readCard(folder, rel, id, layout, st, guide) {
+	const abs = join(folder, rel);
+	const sub = rel.split("/").length === 3 ? rel.split("/")[1] : null;
+	const ext = extOf(rel);
+	const pos = {
+		x: layout?.x ?? 0,
+		y: layout?.y ?? 0
+	};
+	const size = {
+		...layout?.w ? { width: layout.w } : {},
+		...layout?.h ? { height: layout.h } : {}
+	};
+	const small = st.size <= 1e6;
+	try {
+		if (sub === "notes" && (ext === "md" || ext === "txt") && small) return {
+			id,
+			type: "idea",
+			position: pos,
+			data: {
+				...parseNote(readFileSync(abs, "utf8")),
+				edited: new Date(st.mtimeMs).toISOString()
+			}
+		};
+		if (sub === "links" && (ext === "webloc" || ext === "url") && small) {
+			const url = parseLink(readFileSync(abs));
+			if (url) return {
+				id,
+				type: "source",
+				position: pos,
+				data: {
+					kind: "link",
+					url
+				}
+			};
+		}
+		if (sub === "mcp" && ext === "json" && small) {
+			const j = readJson$1(abs);
+			if (j && typeof j.url === "string" && typeof j.name === "string") return {
+				id,
+				type: "source",
+				position: pos,
+				data: {
+					kind: "mcp",
+					name: j.name,
+					url: j.url,
+					...typeof j.token === "string" ? { token: j.token } : {}
+				}
+			};
+		}
+		if (sub === "sketches" && ext === "svg" && small) {
+			const svg = readFileSync(abs, "utf8");
+			if (svg.includes("data-pelota-sketch") || svg.includes("data-primer-sketch")) {
+				const sk = parseSketch(svg);
+				return {
+					id,
+					type: "drawing",
+					position: pos,
+					width: layout?.w ?? sk.w,
+					height: layout?.h ?? sk.h,
+					data: { paths: sk.paths }
+				};
+			}
+		}
+	} catch {}
+	const kind = guide ? "text" : sub === "conversations" && ext === "md" ? "conversation" : kindOf(rel);
+	const preview = kind === "text" || kind === "conversation" ? safeHead(abs) : void 0;
+	const diagram = kind === "text" ? diagramOf(abs, ext, st.size) : void 0;
+	const data = {
+		name: basename(rel),
+		kind,
+		...preview !== void 0 ? { preview } : {},
+		...diagram ? { diagram } : {},
+		size: st.size,
+		at: layout?.at ?? new Date(st.mtimeMs).toISOString(),
+		...layout?.by ? { by: layout.by } : {},
+		...layout?.session ? { session: layout.session } : {},
+		...guide ? { guide: true } : {}
+	};
+	const dims = kind === "image" && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : diagram ? DIAGRAM_SIZE : SIZES[kind];
+	return {
+		id,
+		type: "file",
+		position: pos,
+		width: layout?.w ?? dims.w,
+		height: layout?.h ?? dims.h,
+		data,
+		...size
+	};
+}
+/** A diagram card's size until it's resized. */
+const DIAGRAM_SIZE = {
+	w: 360,
+	h: 260
+};
+/** Longest diagram source shown on a card. */
+const DIAGRAM_MAX = 2e4;
+/** The diagram a text file holds: all of a .mmd/.mermaid file, or a Markdown file's first ```mermaid block. */
+function diagramIn(text, ext) {
+	const code = ext === "mmd" || ext === "mermaid" ? text : ext === "md" || ext === "markdown" ? /^```mermaid[^\S\n]*\n([\s\S]*?)^```/m.exec(text)?.[1] : void 0;
+	return code?.trim() && code.length <= DIAGRAM_MAX ? code.trim() : void 0;
+}
+/** A file's diagram, drawn on its card. */
+function diagramOf(abs, ext, size) {
+	if (size > 512e3 || ![
+		"mmd",
+		"mermaid",
+		"md",
+		"markdown"
+	].includes(ext)) return void 0;
+	try {
+		return diagramIn(readFileSync(abs, "utf8"), ext);
+	} catch {
+		return;
+	}
+}
+const safeHead = (abs) => {
+	try {
+		return readHead(abs, PREVIEW * 4).slice(0, PREVIEW);
+	} catch {
+		return "";
+	}
+};
+/** The board's own file: title and where each card sits. */
+function readMeta(folder) {
+	const m = readJson$1(join(folder, META));
+	return {
+		title: typeof m?.title === "string" ? m.title : "",
+		cards: m?.cards && typeof m.cards === "object" ? m.cards : {}
+	};
+}
+const isCanvasNode = (n) => !!n && typeof n === "object" && typeof n.id === "string" && typeof n.type === "string" && Number.isFinite(n.x) && Number.isFinite(n.y);
+function readCanvas(folder) {
+	const c = readJson$1(join(folder, CANVAS));
+	return c && typeof c === "object" && !Array.isArray(c) ? c : null;
+}
+/** Where board.canvas puts each card, relative to the board (its group node, if it was moved): by card id, and by file. */
+function canvasPlaces(folder, boxId) {
+	const nodes = (readCanvas(folder)?.nodes ?? []).filter(isCanvasNode);
+	const group = nodes.find((n) => n.id === boxId && n.type === "group");
+	const ox = group ? Math.round(group.x) : 0;
+	const oy = group ? Math.round(group.y) : 0;
+	const at = (n) => ({
+		id: n.id,
+		x: Math.round(n.x) - ox,
+		y: Math.round(n.y) - oy,
+		...Number.isFinite(n.width) ? { w: Math.round(n.width) } : {},
+		...Number.isFinite(n.height) ? { h: Math.round(n.height) } : {}
+	});
+	const byId = /* @__PURE__ */ new Map();
+	const byFile = /* @__PURE__ */ new Map();
+	for (const n of nodes) {
+		if (n === group) continue;
+		byId.set(n.id, at(n));
+		if (n.type === "file" && typeof n.file === "string" && !byFile.has(n.file)) byFile.set(n.file, at(n));
+	}
+	return {
+		byId,
+		byFile
+	};
+}
+/** Cards whose size is their own (files, sketches); post-its, links and MCP servers have a fixed one. */
+const sizedRel = (rel) => !/^pelota\/(notes|links|mcp)\//.test(rel);
+const boxCache = (cache, id) => cache.boxes[id] ??= {
+	files: {},
+	orphans: [],
+	trashed: {}
+};
+/**
+* One board from its folder. Cards keep their place across renames: a file is matched to a card
+* that lost its file by name, then inode (Finder, mv), then content (git, another disk).
+* Returns the nodes, and whether anything needs saving (new cards placed, renames, the board grown).
+*/
+function readBox(entry, cache, now) {
+	const { folder } = entry;
+	adoptPrimerFolder(folder);
+	const there = statOf(folder)?.isDirectory() ?? false;
+	const meta = readMeta(folder);
+	const bc = boxCache(cache, entry.id);
+	const box = {
+		id: entry.id,
+		type: "primer",
+		position: {
+			x: entry.x,
+			y: entry.y
+		},
+		width: entry.w,
+		height: entry.h,
+		data: {
+			title: meta.title || basename(folder),
+			folder,
+			...there ? {} : { missing: true },
+			...inWorkspaces(folder) ? { workspace: true } : {},
+			...entry.agents?.length ? { agents: entry.agents } : {}
+		}
+	};
+	const locs = /* @__PURE__ */ new Map();
+	if (!there) return {
+		box,
+		kids: [],
+		locs,
+		dirty: false
+	};
+	let dirty = false;
+	const rels = scan(folder);
+	const guide = GUIDES.includes(rels[0] ?? "") ? rels[0] : null;
+	const guideRel = guide ?? "AGENTS.md";
+	const cards = { ...meta.cards };
+	for (const g of GUIDES) if (g !== guideRel && cards[g] && !cards[guideRel]) {
+		cards[guideRel] = cards[g];
+		delete cards[g];
+	}
+	const { byId, byFile } = canvasPlaces(folder, entry.id);
+	if (!isFile(join(folder, CANVAS)) && isFile(join(folder, META))) dirty = true;
+	if (byId.size) {
+		const taken = new Set(Object.values(cards).map((l) => l.id));
+		for (const rel of /* @__PURE__ */ new Set([...Object.keys(cards), ...rels])) {
+			const had = cards[rel];
+			const at = (had && byId.get(had.id)) ?? byFile.get(rel);
+			if (!at || !had && taken.has(at.id)) continue;
+			const sized = sizedRel(rel);
+			const next = {
+				...had ?? { id: at.id },
+				x: at.x,
+				y: at.y
+			};
+			if (sized && at.w && at.h) Object.assign(next, {
+				w: at.w,
+				h: at.h
+			});
+			if (had && had.x === next.x && had.y === next.y && had.w === next.w && had.h === next.h) continue;
+			cards[rel] = next;
+			taken.add(next.id);
+			dirty = true;
+		}
+	}
+	const stats = new Map(rels.map((r) => [r, statSync(join(folder, r))]));
+	const hash = (rel) => {
+		const st = stats.get(rel);
+		const prev = bc.files[rel];
+		if (prev && prev.ino === st.ino && prev.size === st.size && prev.mtime === st.mtimeMs && prev.hash) return prev.hash;
+		return st.size <= 2e7 ? hashOf(join(folder, rel)) : void 0;
+	};
+	const present = new Set(rels);
+	const lost = Object.keys(cards).filter((r) => !present.has(r) && r !== guideRel && !GUIDES.includes(r)).map((r) => ({
+		rel: r,
+		layout: cards[r],
+		ino: bc.files[r]?.ino,
+		hash: bc.files[r]?.hash
+	}));
+	const candidates = [...lost, ...bc.orphans.map((o) => ({
+		rel: o.rel,
+		layout: o,
+		ino: o.ino,
+		hash: o.hash,
+		orphan: o
+	}))];
+	for (const rel of rels) {
+		if (cards[rel] || rel === guideRel) continue;
+		const st = stats.get(rel);
+		const free = candidates.filter((c) => !c.used);
+		let match = free.find((c) => c.rel === rel) ?? free.find((c) => c.ino !== void 0 && c.ino === st.ino);
+		if (!match && free.some((c) => c.hash)) {
+			const h = hash(rel);
+			match = h ? free.find((c) => c.hash === h) : void 0;
+		}
+		if (!match) continue;
+		match.used = true;
+		const { id, x, y, w, h, by, at, session } = match.layout;
+		cards[rel] = {
+			id,
+			x,
+			y,
+			...w ? { w } : {},
+			...h ? { h } : {},
+			...by ? { by } : {},
+			...at ? { at } : {},
+			...session ? { session } : {}
+		};
+		dirty = true;
+	}
+	for (const c of lost) {
+		delete cards[c.rel];
+		if (!c.used) bc.orphans.push({
+			...c.layout,
+			rel: c.rel,
+			...c.ino !== void 0 ? { ino: c.ino } : {},
+			...c.hash ? { hash: c.hash } : {},
+			gone: now
+		});
+		dirty = true;
+	}
+	bc.orphans = bc.orphans.filter((o) => !candidates.some((c) => c.orphan === o && c.used) && now - o.gone < ORPHAN_KEEP_MS);
+	bc.files = Object.fromEntries(rels.map((r) => {
+		const st = stats.get(r);
+		const h = hash(r);
+		return [r, {
+			ino: st.ino,
+			size: st.size,
+			mtime: st.mtimeMs,
+			...h ? { hash: h } : {}
+		}];
+	}));
+	const kids = [];
+	const unplaced = [];
+	const seen = /* @__PURE__ */ new Set();
+	const all = guide ? rels : [AGENTS_MD, ...rels];
+	for (const rel of all) {
+		const layout = cards[rel];
+		let id = layout?.id ?? stableId(entry.id, rel);
+		if (seen.has(id)) id = stableId(entry.id, rel);
+		seen.add(id);
+		const st = stats.get(rel) ?? {
+			size: 0,
+			mtimeMs: now
+		};
+		const node = {
+			...readCard(folder, rel, id, layout, st, rel === guideRel),
+			parentId: entry.id
+		};
+		if (rel === guideRel && !guide && node.type === "file") node.data = {
+			...node.data,
+			preview: "",
+			size: 0
+		};
+		locs.set(id, {
+			box: entry.id,
+			rel
+		});
+		if (layout) kids.push(node);
+		else unplaced.push(node);
+	}
+	if (unplaced.length) {
+		const board = {
+			id: "",
+			name: "",
+			nodes: [box, ...kids]
+		};
+		for (const n of unplaced) {
+			const placed = n.type === "file" && n.data.guide && free(board, entry.id, {
+				x: 24,
+				y: 64,
+				w: 200,
+				h: 132
+			}) ? {
+				...n,
+				position: {
+					x: 24,
+					y: 64
+				}
+			} : place(board, entry.id, n);
+			board.nodes.push(placed);
+			kids.push(placed);
+		}
+		dirty = true;
+	}
+	const slots = kids.flatMap((n, i) => n.type === "idea" ? [i] : []);
+	const notes = slots.map((i) => kids[i]).sort((a, b) => edited$1(a).localeCompare(edited$1(b)));
+	slots.forEach((slot, k) => kids[slot] = notes[k]);
+	return {
+		box,
+		kids,
+		locs,
+		dirty
+	};
+}
+const edited$1 = (n) => n.type === "idea" ? n.data.edited ?? n.data.at ?? "" : "";
+function free(board, boxId, r) {
+	return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y);
+}
+/** Every canvas and board, read from the index and the boards' folders. */
+function assemble(index, cache, now = Date.now()) {
+	let dirty = false;
+	const state = {
+		version: index.version,
+		boards: []
+	};
+	const locs = locsOf(state);
+	for (const c of index.canvases) {
+		const nodes = [];
+		const kids = [];
+		for (const entry of c.boxes) {
+			const r = readBox(entry, cache, now);
+			nodes.push(r.box);
+			kids.push(...r.kids);
+			for (const [id, l] of r.locs) locs.set(id, l);
+			dirty ||= r.dirty || r.box.width !== entry.w || r.box.height !== entry.h;
+		}
+		state.boards.push({
+			id: c.id,
+			name: c.name,
+			nodes: [...nodes, ...kids]
+		});
+	}
+	return {
+		state,
+		dirty
+	};
+}
+/** A box's own workspace, for boards made without a folder: ~/Pelota/<title>, numbered if taken. */
+function workspaceFor(taken, title) {
+	const name = safeName(title, "Untitled").slice(0, 80);
+	let dir = join(workspaceRoot(), name);
+	for (let i = 2; taken(dir); i++) dir = join(workspaceRoot(), `${name} ${i}`);
+	return dir;
+}
+function trash(cache, boxId, id, folder, rel, now) {
+	const from = join(folder, rel);
+	if (!existsSync(from)) return;
+	const ext = extname(rel);
+	let to = join(trashDir(), `${basename(rel, ext)}${ext}`);
+	for (let i = 2; existsSync(to); i++) to = join(trashDir(), `${basename(rel, ext)} ${i}${ext}`);
+	move(from, to);
+	boxCache(cache, boxId).trashed[id] = {
+		rel,
+		to,
+		at: now
+	};
+}
+const sameData = (a, b) => !!a && JSON.stringify(a.data) === JSON.stringify(b.data) && (b.type !== "drawing" || a.width === b.width && a.height === b.height);
+const layoutOf = (n) => {
+	const f = n.type === "file" ? n.data : null;
+	const sized = n.type === "file" || n.type === "drawing";
+	return {
+		id: n.id,
+		x: Math.round(n.position.x),
+		y: Math.round(n.position.y),
+		...sized && n.width !== void 0 ? { w: Math.round(n.width) } : {},
+		...sized && n.height !== void 0 ? { h: Math.round(n.height) } : {},
+		...f?.by ? { by: f.by } : {},
+		...f?.by && f.at ? { at: f.at } : {},
+		...f?.session ? { session: f.session } : {}
+	};
+};
+const metaJson = (m) => `${JSON.stringify({
+	title: m.title,
+	cards: Object.fromEntries(Object.keys(m.cards).sort().map((k) => [k, m.cards[k]]))
+}, null, 1)}\n`;
+/**
+* Write a changed state back: each board's cards into its folder (new ones get files, changed
+* ones are rewritten, deleted ones go to the Trash, moved ones move folders) and its layout into
+* pelota/.board.json. Returns the new index. Deleting a board from the canvas leaves its folder.
+*/
+function persist(before, after, index, cache, now = Date.now()) {
+	const locs = locsOf(after);
+	const prevNodes = new Map(before.boards.flatMap((b) => b.nodes).map((n) => [n.id, n]));
+	const liveIds = new Set(after.boards.flatMap((b) => b.nodes).map((n) => n.id));
+	const folders = /* @__PURE__ */ new Set();
+	const taken = (dir) => folders.has(dir) || allBoxes(after).some((b) => b.box.data.folder === dir) || existsSync(join(dir, META)) && !index.canvases.some((c) => c.boxes.some((e) => e.folder === dir));
+	const prevFolder = new Map(index.canvases.flatMap((c) => c.boxes).map((e) => [e.id, e.folder]));
+	const canvases = [];
+	for (const board of after.boards) {
+		const entries = [];
+		for (const box of board.nodes.filter((n) => n.type === "primer")) {
+			const d = box.data;
+			if (!d.folder) d.folder = workspaceFor(taken, d.title);
+			const want = d.title.trim() && inWorkspaces(d.folder) ? workspaceFor((dir) => dir !== d.folder && taken(dir), d.title) : d.folder;
+			if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want)) {
+				renameSync(d.folder, want);
+				d.folder = want;
+			}
+			folders.add(d.folder);
+			entries.push({
+				id: box.id,
+				folder: d.folder,
+				x: Math.round(box.position.x),
+				y: Math.round(box.position.y),
+				w: Math.round(box.width ?? 420),
+				h: Math.round(box.height ?? 260),
+				...d.agents?.length ? { agents: d.agents } : {}
+			});
+			if (!existsSync(d.folder)) {
+				if (!inWorkspaces(d.folder)) continue;
+				mkdirSync(d.folder, { recursive: true });
+			}
+			const kids = childrenOf(board, box.id);
+			if (!prevFolder.has(box.id) && existsSync(join(d.folder, META))) {
+				if (!kids.length) continue;
+				for (const [id, l] of readBox({
+					id: box.id,
+					folder: d.folder,
+					x: 0,
+					y: 0,
+					w: 0,
+					h: 0
+				}, cache, now).locs) if (!locs.has(id)) locs.set(id, l);
+			}
+			writeBox(box, board, {
+				prevNodes,
+				locs,
+				beforeLocs: before.locs,
+				liveIds,
+				cache,
+				now,
+				folderOf: (id) => id === box.id ? d.folder : allBoxes(after).find((b) => b.box.id === id)?.box.data.folder ?? prevFolder.get(id) ?? ""
+			});
+		}
+		canvases.push({
+			id: board.id,
+			name: board.name,
+			boxes: entries
+		});
+	}
+	for (const id of Object.keys(cache.boxes)) if (!canvases.some((c) => c.boxes.some((e) => e.id === id))) delete cache.boxes[id];
+	return {
+		format: 2,
+		version: index.version,
+		canvases
+	};
+}
+function writeBox(box, board, o) {
+	const folder = box.data.folder;
+	const primer = join(folder, DIR);
+	if (!existsSync(primer)) {
+		mkdirSync(primer, { recursive: true });
+		writeIfChanged(join(primer, ".gitignore"), "conversations/\n");
+	}
+	const bc = boxCache(o.cache, box.id);
+	const claimed = new Set([...o.locs.values()].filter((l) => l.box === box.id).map((l) => l.rel));
+	const cards = {};
+	const placed = [];
+	for (const kid of childrenOf(board, box.id)) {
+		let loc = o.locs.get(kid.id);
+		const prev = o.prevNodes.get(kid.id);
+		if (loc && loc.box !== box.id) {
+			const from = join(o.folderOf(loc.box), loc.rel);
+			const rel = freeRel(folder, loc.rel, claimed);
+			if (existsSync(from) && !(kid.type === "file" && kid.data.guide)) move(from, join(folder, rel));
+			loc = {
+				box: box.id,
+				rel
+			};
+			o.locs.set(kid.id, loc);
+		}
+		if (!loc) {
+			const back = Object.values(o.cache.boxes).find((c) => c.trashed[kid.id])?.trashed[kid.id];
+			if (back && existsSync(back.to)) {
+				const rel = freeRel(folder, back.rel, claimed);
+				move(back.to, join(folder, rel));
+				for (const c of Object.values(o.cache.boxes)) delete c.trashed[kid.id];
+				loc = {
+					box: box.id,
+					rel
+				};
+			} else {
+				const rel = newRel(folder, kid, claimed);
+				if (!rel) continue;
+				loc = {
+					box: box.id,
+					rel
+				};
+			}
+			o.locs.set(kid.id, loc);
+			const bytes = cardBytes(kid);
+			if (bytes !== null && !(back && sameData(prev, kid))) writeIfChanged(join(folder, loc.rel), bytes);
+		} else if (!sameData(prev, kid)) {
+			const bytes = cardBytes(kid);
+			if (bytes !== null) writeIfChanged(join(folder, loc.rel), bytes);
+		}
+		cards[loc.rel] = layoutOf(kid);
+		placed.push({
+			kid,
+			rel: loc.rel
+		});
+	}
+	for (const [id, loc] of o.beforeLocs) {
+		if (loc.box !== box.id || o.liveIds.has(id)) continue;
+		const prev = o.prevNodes.get(id);
+		if (prev?.type === "file" && prev.data.guide) continue;
+		trash(o.cache, box.id, id, folder, loc.rel, o.now);
+	}
+	for (const [id, t] of Object.entries(bc.trashed)) if (o.now - t.at > TRASH_KEEP_MS) delete bc.trashed[id];
+	const before = new Set(Object.values(readMeta(folder).cards).map((l) => l.id));
+	writeIfChanged(join(folder, META), metaJson({
+		title: box.data.title,
+		cards
+	}));
+	writeCanvas(folder, box, placed, before);
+}
+/**
+* The board as JSON Canvas, in pelota/board.canvas: a group for the board, and a node for each
+* card (its file, or a link node for a link), in drawing order. Nodes and edges another app added
+* are kept; ones for cards that are gone are dropped.
+*/
+function writeCanvas(folder, box, placed, before) {
+	const prev = readCanvas(folder);
+	const prevNodes = (prev?.nodes ?? []).filter(isCanvasNode);
+	const group = prevNodes.find((n) => n.id === box.id && n.type === "group");
+	const ox = group ? Math.round(group.x) : 0;
+	const oy = group ? Math.round(group.y) : 0;
+	const nodes = [{
+		...group,
+		id: box.id,
+		type: "group",
+		x: ox,
+		y: oy,
+		width: Math.round(box.width ?? 420),
+		height: Math.round(box.height ?? 260),
+		label: box.data.title
+	}];
+	for (const { kid, rel } of placed) {
+		if (kid.type === "file" && kid.data.guide && !isFile(join(folder, rel))) continue;
+		const size = estimateSize(kid);
+		const link = kid.type === "source" && kid.data.kind === "link";
+		const geo = {
+			x: ox + Math.round(kid.position.x),
+			y: oy + Math.round(kid.position.y),
+			width: Math.round(size.w),
+			height: Math.round(size.h)
+		};
+		const node = {
+			id: kid.id,
+			type: link ? "link" : "file",
+			...geo
+		};
+		Object.assign(node, prevNodes.find((n) => n.id === kid.id), {
+			id: kid.id,
+			type: node.type
+		}, link ? { url: kid.data.url } : { file: rel }, geo, kid.type === "idea" ? { color: "3" } : {});
+		nodes.push(node);
+	}
+	const ours = new Set(nodes.map((n) => n.id));
+	const pelotaFile = (n) => n.type === "file" && typeof n.file === "string" && (n.file.startsWith(`${"pelota"}/`) || GUIDES.includes(n.file));
+	for (const n of prevNodes) if (!ours.has(n.id) && !before.has(n.id) && !pelotaFile(n)) nodes.push(n);
+	const ids = new Set(nodes.map((n) => n.id));
+	const edges = (prev?.edges ?? []).filter((e) => e && ids.has(e.fromNode) && ids.has(e.toNode));
+	writeIfChanged(join(folder, CANVAS), `${JSON.stringify({
+		...prev,
+		nodes,
+		edges
+	}, null, "	")}\n`);
+}
+/** Whether a folder already holds a board's cards (a pelota/ folder with something in it). */
+/**
+* Pelota was called Primer, and a board's cards lived in primer/. Rename it to pelota/ the first
+* time the board is read (only a primer/ that holds a board: one with .board.json).
+*/
+function adoptPrimerFolder(folder) {
+	const old = join(folder, "primer");
+	if (existsSync(join(old, ".board.json")) && !existsSync(join(folder, "pelota"))) try {
+		renameSync(old, join(folder, DIR));
+	} catch {}
+}
+/**
+* Turn the old single-file data into folders: each board gets its first linked folder (or a
+* workspace), its files are copied in, and the returned state (with paths) is ready for persist(),
+* which writes the post-its, sketches, sources and layout. Loose cards go to an "Unsorted" board.
+*/
+function fromOldState(old, oldFiles) {
+	const state = {
+		version: 1,
+		boards: []
+	};
+	const locs = locsOf(state);
+	const used = /* @__PURE__ */ new Set();
+	const taken = (dir) => used.has(dir) || existsSync(join(dir, META));
+	for (const canvas of old.boards) {
+		const nodes = canvas.nodes;
+		const boxes = nodes.filter((n) => n.type === "primer");
+		const loose = nodes.filter((n) => n.type !== "primer" && !n.parentId);
+		if (loose.length) {
+			const x = Math.min(...loose.map((n) => n.position.x)) - 24;
+			const y = Math.min(...loose.map((n) => n.position.y)) - 64;
+			const id = `unsorted-${canvas.id}`;
+			boxes.push({
+				id,
+				type: "primer",
+				position: {
+					x,
+					y
+				},
+				width: 480,
+				height: 300,
+				data: {
+					title: "Unsorted",
+					folders: []
+				}
+			});
+			for (const n of loose) Object.assign(n, {
+				parentId: id,
+				position: {
+					x: n.position.x - x,
+					y: n.position.y - y
+				}
+			});
+		}
+		const out = [];
+		for (const b of boxes) {
+			const title = (b.data.title ?? "").trim();
+			let folder = b.data.folders?.[0] ? resolve(b.data.folders[0]) : "";
+			if (!folder || used.has(folder)) folder = workspaceFor(taken, title || "Untitled");
+			used.add(folder);
+			mkdirSync(folder, { recursive: true });
+			out.push({
+				id: b.id,
+				type: "primer",
+				position: b.position,
+				width: b.width ?? 480,
+				height: b.height ?? 300,
+				data: {
+					title,
+					folder
+				}
+			});
+			const claimed = /* @__PURE__ */ new Set();
+			const kids = nodes.filter((n) => n.parentId === b.id);
+			const oldGuide = kids.find((n) => n.type === "file" && n.data.name === "AGENTS.md");
+			const oldBytes = (n) => {
+				try {
+					return readFileSync(join(oldFiles, n.id.replace(/[^\w-]/g, ""), n.data.name));
+				} catch {
+					return null;
+				}
+			};
+			const guideText = oldGuide ? oldBytes(oldGuide)?.toString("utf8") ?? "" : b.data.agentsMd ?? "";
+			const repoGuide = GUIDES.find((g) => isFile(join(folder, g)));
+			const guideId = oldGuide?.id ?? `${b.id}-agents`;
+			const guidePos = oldGuide?.position ?? {
+				x: 24,
+				y: 64
+			};
+			if (repoGuide) {
+				const repoText = readFileSync(join(folder, repoGuide), "utf8");
+				if (guideText.trim() && guideText.trim() !== repoText.trim()) {
+					const rel = freeRel(folder, `${DIR}/AGENTS (from Pelota).md`, claimed);
+					writeIfChanged(join(folder, rel), guideText);
+					const id = `${guideId}-primer`;
+					out.push({
+						id,
+						type: "file",
+						parentId: b.id,
+						position: {
+							x: guidePos.x + 24,
+							y: guidePos.y + 24
+						},
+						width: 200,
+						height: 132,
+						data: {
+							name: basename(rel),
+							kind: "text"
+						}
+					});
+					locs.set(id, {
+						box: b.id,
+						rel
+					});
+				}
+				locs.set(guideId, {
+					box: b.id,
+					rel: repoGuide
+				});
+			} else {
+				if (guideText.trim()) writeIfChanged(join(folder, AGENTS_MD), guideText);
+				locs.set(guideId, {
+					box: b.id,
+					rel: AGENTS_MD
+				});
+			}
+			const guideNode = {
+				id: guideId,
+				type: "file",
+				parentId: b.id,
+				position: guidePos,
+				width: oldGuide?.width ?? 200,
+				height: oldGuide?.height ?? 132,
+				data: {
+					name: repoGuide ?? "AGENTS.md",
+					kind: "text",
+					guide: true
+				}
+			};
+			if (!oldGuide) {
+				const tmp = {
+					id: "",
+					name: "",
+					nodes: [out.find((n) => n.id === b.id), ...kids.filter((k) => k.type !== "file" || k !== oldGuide)]
+				};
+				out.push(free(tmp, b.id, {
+					x: 24,
+					y: 64,
+					w: 200,
+					h: 132
+				}) ? guideNode : {
+					...place(tmp, b.id, guideNode),
+					parentId: b.id
+				});
+			} else out.push(guideNode);
+			for (const k of kids) {
+				if (k === oldGuide) continue;
+				if (k.type === "file") {
+					const bytes = oldBytes(k);
+					if (!bytes) continue;
+					const rel = newRel(folder, k, claimed);
+					writeIfChanged(join(folder, rel), bytes);
+					locs.set(k.id, {
+						box: b.id,
+						rel
+					});
+				}
+				out.push(k);
+			}
+		}
+		state.boards.push({
+			id: canvas.id,
+			name: canvas.id === "board-1" && /^(My board|Board #1)$/.test(canvas.name) ? "Canvas #1" : canvas.name,
+			nodes: [...out.filter((n) => n.type === "primer"), ...out.filter((n) => n.type !== "primer")]
+		});
+	}
+	return state;
+}
+
+// server/home.ts
+/** Where Pelota keeps everything: ~/.pelota (PELOTA_HOME overrides). */
+const pelotaHome = () => process.env.PELOTA_HOME || join(homedir(), ".pelota");
+
+// server/ops.ts
+/** Find a box by id, or by title (exact, then partial; case-insensitive). */
+function findBox(state, ref) {
+	const boxes = allBoxes(state);
+	const byId = boxes.find((b) => b.box.id === ref);
+	if (byId) return byId;
+	const q = ref.trim().toLowerCase();
+	const exact = boxes.filter((b) => b.box.data.title.trim().toLowerCase() === q);
+	if (exact.length === 1) return exact[0];
+	const partial = exact.length ? exact : boxes.filter((b) => b.box.data.title.toLowerCase().includes(q));
+	if (partial.length === 1) return partial[0];
+	const list = (partial.length ? partial : boxes).map((b) => `"${b.box.data.title || "Untitled"}" (id ${b.box.id}, canvas "${b.board.name}")`).join(", ");
+	throw new PrimerError(partial.length ? `More than one board matches "${ref}": ${list}. Use the id.` : `No board matches "${ref}". Boards: ${list || "none"}.`);
+}
+/** The box whose folder is `dir` (or its nearest parent that is one). */
+function boxForFolder(state, dir) {
+	const path = resolve(dir);
+	let best = null;
+	for (const ref of allBoxes(state)) {
+		if (!ref.box.data.folder) continue;
+		const folder = resolve(ref.box.data.folder);
+		if ((path === folder || path.startsWith(folder + sep)) && (!best || folder.length > best.len)) best = {
+			ref,
+			len: folder.length
+		};
+	}
+	return best?.ref ?? null;
+}
+/** Files from before post-its replaced the handoff log: turn recent entries into signed post-its. */
+function migrateLogs(state) {
+	let changed = false;
+	for (const board of state.boards) for (const box of board.nodes) {
+		const data = box.data;
+		if (box.type !== "primer" || !data.log) continue;
+		for (const h of data.log.slice(-4)) board.nodes.push(place(board, box.id, {
+			id: h.id,
+			type: "idea",
+			position: {
+				x: 0,
+				y: 0
+			},
+			data: {
+				text: h.text.slice(0, 280),
+				by: h.by,
+				at: h.at
+			}
+		}));
+		delete data.log;
+		changed = true;
+	}
+	return changed;
+}
+
+// server/db.ts
+const dataFile = () => join(pelotaHome(), "pelota.json");
+const cacheFile = () => join(pelotaHome(), "cache.json");
+const LOCK_STALE_MS = 1e4;
+const LOCK_WAIT_MS = 5e3;
+function sleep(ms) {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function withLock(fn) {
+	mkdirSync(pelotaHome(), { recursive: true });
+	const lock = `${dataFile()}.lock`;
+	const start = Date.now();
+	for (;;) try {
+		mkdirSync(lock);
+		break;
+	} catch {
+		try {
+			if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmdirSync(lock);
+		} catch {}
+		if (Date.now() - start > LOCK_WAIT_MS) throw new Error("Pelota data is busy; try again.");
+		sleep(15);
+	}
+	try {
+		return fn();
+	} finally {
+		rmdirSync(lock);
+	}
+}
+function writeJson(file, value) {
+	const tmp = `${file}.${process.pid}.tmp`;
+	writeFileSync(tmp, JSON.stringify(value, null, 1));
+	renameSync(tmp, file);
+}
+const readJson = (file) => {
+	try {
+		return JSON.parse(readFileSync(file, "utf8"));
+	} catch {
+		return null;
+	}
+};
+const isIndex = (v) => !!v && v.format === 2 && Array.isArray(v.canvases);
+const readCache = () => {
+	const c = readJson(cacheFile());
+	return c && typeof c.boxes === "object" ? c : { boxes: {} };
+};
+/** A fresh install: one empty canvas. The welcome screen makes the first board from a project. */
+const seedIndex = () => ({
+	format: 2,
+	version: 1,
+	canvases: [{
+		id: "board-1",
+		name: "Canvas #1",
+		boxes: []
+	}]
+});
+/** The index, made on first run or moved from the old single-file format. Run under the lock. */
+function loadIndex() {
+	const raw = readJson(dataFile());
+	if (isIndex(raw)) return raw;
+	if (!raw && !existsSync(dataFile())) {
+		const index = seedIndex();
+		writeJson(dataFile(), index);
+		return index;
+	}
+	const old = raw;
+	if (!old || !Array.isArray(old.boards)) throw new Error(`${dataFile()} isn't Pelota data.`);
+	migrateLogs(old);
+	const backup = join(pelotaHome(), `backup-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`);
+	mkdirSync(backup, { recursive: true });
+	const state = fromOldState({ boards: old.boards }, join(pelotaHome(), "files"));
+	const cache = { boxes: {} };
+	const index = persist({
+		boards: [],
+		locs: /* @__PURE__ */ new Map()
+	}, state, {
+		format: 2,
+		version: (old.version ?? 0) + 1,
+		canvases: []
+	}, cache);
+	writeFileSync(join(backup, "pelota.json"), readFileSync(dataFile()));
+	for (const dir of ["files", "trash"]) if (existsSync(join(pelotaHome(), dir))) move(join(pelotaHome(), dir), join(backup, dir));
+	writeJson(cacheFile(), cache);
+	writeJson(dataFile(), index);
+	return index;
+}
+/** Current state: every canvas, with its boards read from their folders. */
+function readState() {
+	const raw = readJson(dataFile());
+	const index = isIndex(raw) ? raw : withLock(loadIndex);
+	const { state, dirty } = assemble(index, readCache());
+	if (!dirty) return state;
+	mutate(() => void 0);
+	return assemble(readJson(dataFile()), readCache()).state;
+}
+/** The boards as last saved or seen, in the process that watches folders (the Pelota server). */
+let lastSeen = "";
+let watching = false;
+/** Change the state atomically. `fn` mutates the state it's given and may return a result. */
+function mutate(fn) {
+	return withLock(() => {
+		const index = loadIndex();
+		const cache = readCache();
+		const { state } = assemble(index, cache);
+		const before = {
+			boards: structuredClone(state.boards),
+			locs: new Map(locsOf(state))
+		};
+		const result = fn(state);
+		const next = persist(before, state, index, cache);
+		next.version = index.version + 1;
+		state.version = next.version;
+		writeJson(cacheFile(), cache);
+		writeJson(dataFile(), next);
+		if (watching) lastSeen = JSON.stringify(assemble(next, cache).state.boards);
+		return {
+			result,
+			version: next.version
+		};
+	});
+}
+
+// server/conversations.ts
+/** The box a session belongs to: PELOTA_BOX if set (Pelota opened it), else the folder's. */
+function boxForSession(state, cwd) {
+	if (process.env.PELOTA_BOX) try {
+		return findBox(state, process.env.PELOTA_BOX);
+	} catch {}
+	return boxForFolder(state, cwd);
+}
+const jsonLines = (file) => readFileSync(file, "utf8").split("\n").flatMap((l) => {
+	try {
+		return l.trim() ? [JSON.parse(l)] : [];
+	} catch {
+		return [];
+	}
+});
+
+// server/session.ts
+const dir = () => join(pelotaHome(), "sessions");
+const fileOf = (id) => join(dir(), `${id.replace(/[^\w.-]/g, "_")}.json`);
+function loadSession(id) {
+	try {
+		return JSON.parse(readFileSync(fileOf(id), "utf8"));
+	} catch {
+		return {};
+	}
+}
+function saveSession(id, s) {
+	mkdirSync(dir(), { recursive: true });
+	writeFileSync(fileOf(id), JSON.stringify(s));
+}
+/** Every tool call in the transcript's main thread, in order. */
+function toolUses(file) {
+	const uses = [];
+	for (const line of jsonLines(file)) {
+		if (line.isSidechain || line.type !== "assistant") continue;
+		const content = line.message?.content;
+		for (const p of Array.isArray(content) ? content : []) if (p.type === "tool_use" && p.id && p.name) uses.push({
+			id: p.id,
+			name: p.name,
+			input: p.input ?? {}
+		});
+	}
+	return uses;
+}
+/** The folder's git working tree without pelota/, or null outside git. Read-only (no index refresh). */
+function fingerprint(folder) {
+	const git = (args) => execFileSync("git", [
+		"--no-optional-locks",
+		"-C",
+		folder,
+		...args
+	], {
+		encoding: "utf8",
+		stdio: [
+			"ignore",
+			"pipe",
+			"ignore"
+		],
+		timeout: 4e3
+	});
+	let root;
+	try {
+		root = git(["rev-parse", "--show-toplevel"]).trim();
+	} catch {
+		return null;
+	}
+	let head = "";
+	try {
+		head = git(["rev-parse", "HEAD"]).trim();
+	} catch {}
+	const files = {};
+	const entries = git([
+		"status",
+		"--porcelain",
+		"-z",
+		"-uall",
+		"--",
+		".",
+		":(exclude)pelota"
+	]).split("\0");
+	for (let i = 0; i < entries.length; i++) {
+		const e = entries[i];
+		if (e.length < 4) continue;
+		const status = e.slice(0, 2);
+		const path = e.slice(3);
+		if (status[0] === "R" || status[0] === "C") i++;
+		let sig = "gone";
+		try {
+			const st = statSync(join(root, path));
+			sig = `${st.size}:${Math.round(st.mtimeMs)}`;
+		} catch {}
+		files[path] = `${status}:${sig}`;
+	}
+	return {
+		head,
+		files
+	};
+}
+/** What changed between two fingerprints: the files, and whether commits were made. */
+function fingerprintDiff(a, b) {
+	return {
+		files: [.../* @__PURE__ */ new Set([...Object.keys(a.files), ...Object.keys(b.files)])].filter((p) => a.files[p] !== b.files[p]),
+		committed: a.head !== b.head
+	};
+}
+
+// server/stop.ts
+/** Tools that change post-its, under any name Pelota's MCP server has. */
+const BOARD_TOOL = /^mcp__.*pelota.*__(add_note|update_note|remove_note)$/;
+const EDIT_TOOLS = /* @__PURE__ */ new Set([
+	"Edit",
+	"Write",
+	"MultiEdit",
+	"NotebookEdit"
+]);
+/** Without git: commands that likely write (`> f`, `sed -i`, `tee`, `mv`, `git commit`, `npm i`…). */
+const SHELL_WRITE = /(^|[^0-9&<>])>>?\s*[^\s&|>]|\bsed\s+-i\b|\btee\b|\bwriteFileSync\b|\.write_text\(|open\([^)]*['"][wa]['"]|\b(mv|cp|rm|mkdir|touch)\s|\bgit\s+(commit|merge|rebase|apply|checkout\s+--)\b|\bnpm\s+(install|i)\b/;
+const SCRATCH = /^\/(private\/)?(tmp|var\/folders)\//;
+/** The file an Edit/Write call changed, unless it's the board's own or a scratch file. */
+function edited(u, folder) {
+	if (!EDIT_TOOLS.has(u.name)) return "";
+	const path = String(u.input.file_path ?? u.input.notebook_path ?? "");
+	const inProject = !!folder && path.startsWith(folder + sep);
+	if (!path || inProject && path.startsWith(join(folder, "pelota") + sep) || !inProject && SCRATCH.test(path)) return "";
+	return basename(path);
+}
+const shellWrites = (u) => u.name === "Bash" && SHELL_WRITE.test(String(u.input.command ?? "").replace(/\d?>&\d|&?\d?>\s*\/dev\/null/g, ""));
+function main() {
+	const input = JSON.parse(readFileSync(0, "utf8") || "{}");
+	if (!input.transcript_path) return;
+	const id = input.session_id ?? input.transcript_path;
+	const before = loadSession(id);
+	const uses = toolUses(input.transcript_path);
+	const seen = uses.findIndex((u) => u.id === before.seen);
+	const turn = uses.slice(seen + 1);
+	const wrote = turn.some((u) => EDIT_TOOLS.has(u.name) || u.name === "Bash");
+	if (!wrote && !before.folder) return;
+	let state;
+	let { box, folder } = before;
+	if (!folder && !box) {
+		const ref = boxForSession(state = readState(), input.cwd ?? process.cwd());
+		if (!ref) return;
+		box = ref.box.id;
+		folder = ref.box.data.folder;
+	}
+	const fp = folder ? fingerprint(folder) : null;
+	saveSession(id, {
+		box,
+		folder,
+		seen: uses.at(-1)?.id ?? before.seen,
+		fp: fp ?? void 0
+	});
+	if (input.stop_hook_active || !wrote || turn.some((u) => BOARD_TOOL.test(u.name))) return;
+	const what = new Set(turn.map((u) => edited(u, folder)).filter(Boolean));
+	let committed = false;
+	if (fp && before.fp) {
+		const diff = fingerprintDiff(before.fp, fp);
+		for (const f of diff.files) what.add(basename(f));
+		committed = diff.committed;
+	}
+	const shell = !(fp && before.fp) && turn.some(shellWrites);
+	if (!what.size && !committed && !shell) return;
+	state ??= readState();
+	const ref = boxForSession(state, input.cwd ?? process.cwd());
+	if (!ref || ref.box.data.missing) return;
+	const notes = childrenOf(ref.board, ref.box.id).filter((n) => n.type === "idea" && !!n.data.text.trim());
+	const names = [...what];
+	const listed = names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", ");
+	const reason = [
+		`Before you stop: this turn you ${[
+			listed && `changed ${listed}`,
+			committed && "made commits",
+			shell && "ran commands that change files"
+		].filter(Boolean).join(", ")}, and the Pelota board "${ref.box.data.title}" wasn't updated. Update its post-its so the next agent can continue: add_note (board "${ref.box.id}") for each decision or next step, update_note for ones that changed, remove_note for ones that are done or wrong. One short point each.`,
+		notes.length ? `Its post-its now:\n${notes.map((n) => `- ${n.data.text.trim().replace(/\s+/g, " ").slice(0, 200)} [id ${n.id}]`).join("\n")}` : "It has no post-its yet.",
+		"If nothing here matters to the next agent (a typo, an experiment you undid), don't add a post-it; just finish."
+	].join("\n\n");
+	process.stdout.write(JSON.stringify({
+		decision: "block",
+		reason
+	}));
+}
+try {
+	main();
+} catch (e) {
+	process.stderr.write(`Pelota: ${e instanceof Error ? e.message : String(e)}\n`);
+}
+
+export {  };

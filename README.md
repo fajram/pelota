@@ -38,6 +38,10 @@ whether to start when you log in (Enter means yes), so you can close Terminal.
   The toolbar adds boards (**B**), post-its (**N**), text files (**T**), files
   and MCP servers (**S**). **P** draws a sketch.
 - **Drop** images, files and links onto a board. Double-click a card to open it.
+- **Diagrams**: a text file with a ```` ```mermaid ```` block (or a `.mmd` file)
+  shows the diagram on its card. Ask an agent to draw one, or write it yourself.
+- **What changed**: cards that changed since you last looked get a dot, and the
+  board says how many. Press a card, or the count, to mark it seen.
 - **AGENTS.md** is the folder's own: double-click it to write what every agent
   should follow.
 - **Post-its** an agent wrote are signed with its name. Edit one and it's yours.

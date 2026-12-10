@@ -7,6 +7,9 @@ import { useFocusWhenVisible } from '../useFocusWhenVisible'
 import { chooseFolder, revealFolder } from '../sync'
 import { folderName, keepInHome, keptInHome } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
+import { useShallow } from 'zustand/react/shallow'
+import { changesIn } from '../seen'
+import { useFloatingTip } from '../components/FloatingTip'
 
 /**
  * A project box, like a desktop: it is a folder, and the post-its, files (AGENTS.md first),
@@ -20,6 +23,11 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   // cards (a string, so it's stable).
   const signers = useStore((s) =>
     [...new Set([...(data.agents ?? []), ...s.nodes.flatMap((n) => (n.parentId === id && (n.type === 'idea' || n.type === 'file') && n.data.by ? [n.data.by] : []))])].join('\n'),
+  )
+  const { added, changed, removed } = useStore(useShallow((s) => changesIn(s.seen, s.nodes, id)))
+  const changes = added + changed + removed
+  const changesTip = useFloatingTip(
+    `Since you last looked: ${[added && `${added} new`, changed && `${changed} changed`, removed && `${removed} removed`].filter(Boolean).join(', ')}. Click to mark as seen.`,
   )
   // The smallest the box can be: its content must always fit (a string, so it's stable).
   // A board still in Pelota's own folder (~/Pelota) asks where its project lives, until it has cards
@@ -99,21 +107,36 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
         }}
       >
         <header>
-          {editing ? (
-            <input
-              ref={ref}
-              className="primer-title-input nodrag"
-              value={data.title}
-              placeholder="Board name"
-              onChange={(e) => updatePrimer(id, { title: e.target.value })}
-              onBlur={() => setEditing(null)}
-              onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && e.currentTarget.blur()}
-            />
-          ) : (
-            <span className="primer-title" onDoubleClick={() => setEditing(id)}>
-              {data.title || <span className="placeholder">Untitled</span>}
-            </span>
-          )}
+          <span className="title-group">
+            {editing ? (
+              <input
+                ref={ref}
+                className="primer-title-input nodrag"
+                value={data.title}
+                placeholder="Board name"
+                onChange={(e) => updatePrimer(id, { title: e.target.value })}
+                onBlur={() => setEditing(null)}
+                onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && e.currentTarget.blur()}
+              />
+            ) : (
+              <span className="primer-title" onDoubleClick={() => setEditing(id)}>
+                {data.title || <span className="placeholder">Untitled</span>}
+              </span>
+            )}
+            {changes > 0 && (
+              <button
+                className="changes-count nodrag"
+                onClick={() => {
+                  changesTip.hide()
+                  useStore.getState().markSeen(id)
+                }}
+                {...changesTip.props}
+              >
+                {changes === added ? `${changes} new` : `${changes} ${changes === 1 ? 'change' : 'changes'}`}
+              </button>
+            )}
+            {changes > 0 && changesTip.tip}
+          </span>
           {signers && (
             <span className="box-agents" title={`Worked on by ${signers.split('\n').join(', ')}`}>
               {signers.split('\n').slice(0, 4).map((name) => (

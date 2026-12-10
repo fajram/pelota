@@ -1,16 +1,55 @@
 // Claude Code SessionStart hook: if the folder Claude is working in is a Pelota board's folder,
 // load that box (AGENTS.md, post-its, sources) into the session's context.
 // Reads the hook input (JSON with `cwd`) on stdin; prints the hook output on stdout.
-import { readFileSync } from 'node:fs'
-import { allBoxes } from '../src/model.ts'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, sep } from 'node:path'
+import { allBoxes, childrenOf, type BoxRef } from '../src/model.ts'
 import { boxMarkdown } from './files.ts'
 import { readState } from './db.ts'
 import { boxForFolder, findBox } from './ops.ts'
+import { fingerprint, pruneSessions, saveSession, toolUses } from './session.ts'
+
+// Claude Code shows about 10,000 characters of hook context inline; more goes to a file.
+const BUDGET = 9000
+
+/** Claude Code loads the guide itself: the session is in the board's folder and the guide is CLAUDE.md, or CLAUDE.md has `@AGENTS.md`. */
+function claudeLoadsGuide({ board, box }: BoxRef, cwd: string): boolean {
+  const folder = box.data.folder
+  if (!folder || box.data.missing || (cwd !== folder && !cwd.startsWith(folder + sep))) return false
+  const guide = childrenOf(board, box.id).find((n) => n.type === 'file' && n.data.guide)
+  if (!guide || guide.type !== 'file') return false
+  if (guide.data.name === 'CLAUDE.md') return true
+  const claude = join(folder, 'CLAUDE.md')
+  try {
+    return existsSync(claude) && /^@\.?\/?AGENTS\.md\b/m.test(readFileSync(claude, 'utf8'))
+  } catch {
+    return false
+  }
+}
+
+/** The session's starting point, for the Stop hook. */
+function remember(input: { session_id?: string; transcript_path?: string }, box: string, folder: string | undefined) {
+  const id = input.session_id ?? input.transcript_path
+  if (!id) return
+  try {
+    pruneSessions()
+    let seen: string | undefined
+    try {
+      seen = input.transcript_path ? toolUses(input.transcript_path).at(-1)?.id : undefined
+    } catch {
+      // a new session has no transcript yet
+    }
+    saveSession(id, { box, folder, seen, fp: (folder && fingerprint(folder)) || undefined })
+  } catch (e) {
+    process.stderr.write(`Pelota: ${e instanceof Error ? e.message : String(e)}\n`)
+  }
+}
 
 function main() {
   let cwd = process.cwd()
+  let input: { cwd?: string; session_id?: string; transcript_path?: string } = {}
   try {
-    const input = JSON.parse(readFileSync(0, 'utf8') || '{}') as { cwd?: string }
+    input = JSON.parse(readFileSync(0, 'utf8') || '{}') as typeof input
     if (input.cwd) cwd = input.cwd
   } catch {
     // no input: use the process's folder
@@ -28,12 +67,16 @@ function main() {
 
   let context: string
   if (ref) {
+    remember(input, ref.box.id, ref.box.data.folder)
     context = [
       `This session is for the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`,
       `Keep this board current as you work, so the next agent (any tool) can continue: add a post-it (pelota add_note, board "${ref.box.id}") for each decision or next step, update ones that changed, and remove ones that are done. Do it before you finish.`,
-      '',
-      boxMarkdown(state, ref),
     ].join('\n')
+    const loaded = claudeLoadsGuide(ref, cwd)
+    let board = boxMarkdown(state, ref, { guide: loaded ? 'loaded' : 'inline' })
+    // Too big: guide and text files as paths, fewer conversations.
+    if (context.length + board.length > BUDGET) board = boxMarkdown(state, ref, { guide: loaded ? 'loaded' : 'path', inlineText: 0, conversations: 3 })
+    context += `\n\n${board}`
   } else {
     const n = allBoxes(state).length
     if (!n) return

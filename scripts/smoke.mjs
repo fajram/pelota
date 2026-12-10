@@ -176,6 +176,25 @@ try {
   )
   check(await until(() => page.locator('.idea', { hasText: 'Push notifications' }).count().then((c) => c === 1)), 'and both show on the canvas')
 
+  // 5. What changed since you last looked: the agent's post-it is marked, yours isn't
+  const noteNode = (text) => page.locator('.react-flow__node', { has: page.locator('.idea', { hasText: text }) })
+  const pill = () => box('Mobile app').locator('.changes-count')
+  check(await until(() => noteNode('Push notifications').locator('.changed-mark').count().then((c) => c === 1)), "a post-it an agent added shows it's new")
+  check((await noteNode('Offline mode').locator('.changed-mark').count()) === 0, 'one you wrote yourself has no mark')
+  check(await until(() => pill().textContent().then((t) => t.startsWith('1 new'))), 'the board says how many cards changed since you last looked')
+  await page.reload()
+  await page.waitForSelector('.react-flow__node')
+  check(await until(() => noteNode('Push notifications').locator('.changed-mark').count().then((c) => c === 1)), 'marks survive a reload')
+  await noteNode('Push notifications').click()
+  check(await until(() => noteNode('Push notifications').locator('.changed-mark').count().then((c) => c === 0)) && (await pill().count()) === 0, 'pressing a marked card clears its mark')
+  const pushId = diskNodes().find((n) => n.data.text === 'Push notifications').id
+  await call('update_note', { id: pushId, text: 'Push notifications (iOS first)' })
+  await call('add_note', { board: 'Mobile app', text: 'Dark mode icons' })
+  check(await until(() => pill().textContent().then((t) => t.startsWith('2 changes'))), 'an agent editing a post-it marks it again')
+  await pill().click()
+  check(await until(() => page.locator('.primer', { hasText: 'Mobile app' }).first().locator('.changes-count').count().then((c) => c === 0)) && (await noteNode('iOS first').locator('.changed-mark').count()) + (await noteNode('Dark mode icons').locator('.changed-mark').count()) === 0, 'the count marks the whole board as seen')
+  await page.locator('.react-flow__pane').click({ position: { x: 5, y: 300 } })
+
   // 6. Folders: an agent moves a board into a repo, the hook loads it there
   await call('link_folder', { board: 'site', folder: REPO })
   check(await until(() => box('Website relaunch').locator('.folder-badge').textContent().then((t) => t === 'primer-site')), 'a folder set by an agent shows on the box')
@@ -187,6 +206,18 @@ try {
   check(JSON.parse(other.stdout).hookSpecificOutput.additionalContext.includes('link_folder'), 'in an unlinked folder it offers to link a board')
   const direct = spawnSync('node', ['server/hook.ts'], { env: { ...env, PELOTA_BOX: 'app' }, input: JSON.stringify({ cwd: '/somewhere/else' }), encoding: 'utf8' })
   check(JSON.parse(direct.stdout).hookSpecificOutput.additionalContext.includes('"Mobile app"'), 'PELOTA_BOX loads a box in any folder, no link needed')
+  // The hook stays under Claude Code's inline limit, and doesn't repeat an AGENTS.md Claude Code loads itself
+  const guidePath = join(REPO, 'AGENTS.md')
+  const guideBefore = readFileSync(guidePath, 'utf8')
+  writeFileSync(guidePath, `# AGENTS.md\n\nBIG-GUIDE-MARKER\n${'Keep the copy short and plain. '.repeat(600)}\n`)
+  const hookCtx = () => JSON.parse(spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: REPO }), encoding: 'utf8' }).stdout).hookSpecificOutput.additionalContext
+  const big = hookCtx()
+  check(big.length < 10000 && !big.includes('BIG-GUIDE-MARKER') && big.includes(`Read it first: ${guidePath}`) && big.includes('Analytics done'), 'a big AGENTS.md goes to the hook as its path, keeping it under 10,000 characters')
+  writeFileSync(join(REPO, 'CLAUDE.md'), '@AGENTS.md\n')
+  const loaded = hookCtx()
+  check(loaded.includes('Already in your context') && !loaded.includes('BIG-GUIDE-MARKER') && !loaded.includes('Read it first'), 'when CLAUDE.md imports AGENTS.md, the hook leaves it out')
+  rmSync(join(REPO, 'CLAUDE.md'))
+  writeFileSync(guidePath, guideBefore)
   const scoped = new Client({ name: 'codex-mcp-client', version: 'test' })
   await scoped.connect(new StdioClientTransport({ command: 'node', args: ['server/mcp.ts'], env: { ...env, PELOTA_BOX: 'app' } }))
   const own = await scoped.callTool({ name: 'get_board', arguments: {} })
@@ -570,7 +601,7 @@ try {
   check((await zBox('Website relaunch')) > appIdea, "clicking a card brings its whole box to the front, above the other box's cards")
   check(await zOf('.idea:has-text("Keep the old URLs")') > (await zBox('Website relaunch')), "and the box's cards stay above it")
   // A new card lifts its box; toolbar cards go into the selected box
-  await clickVisible(box('Mobile app').locator('.primer-title'))
+  await clickVisible(box('Mobile app').locator('header'))
   check((await zBox('Mobile app')) > (await zBox('Website relaunch')), 'pressing a box lifts it')
   const sb2 = await box('Website relaunch').boundingBox()
   await page.mouse.move(sb2.x + sb2.width - 120, sb2.y + 70)
@@ -581,7 +612,7 @@ try {
   await clickEmpty()
   check((await zBox('Website relaunch')) > (await zBox('Mobile app')), 'adding a card to a box brings that box to the front')
   // MCP: add GitHub to a box; agents opened on it start with GitHub connected
-  await clickVisible(box('Mobile app').locator('.primer-title'))
+  await clickVisible(box('Mobile app').locator('header'))
   await page.locator('.toolbar button[aria-label="MCP server"]').click()
   await page.waitForSelector('.source input:focus')
   await page.locator('.source input[placeholder="Name"]').fill('GitHub')
@@ -718,6 +749,20 @@ try {
   spawnSync('node', ['server/session-end.ts'], { env, input: JSON.stringify({ transcript_path: transcript, cwd: PICKED, session_id: 'sess-1' }) })
   check(diskNodes().filter((n) => n.data.kind === 'conversation').length === 1, 'a resumed session updates its file instead of adding another')
   check((await call('get_board', { board: 'app' })).text.includes('## Past conversations'), 'agents see past conversations listed in the box')
+  // Stop hook: changed files without updating the board → sent back once to update it
+  const stopRun = (session, uses, extra = {}) => {
+    const file = join(HOME, `stop-${session}.jsonl`)
+    writeFileSync(file, uses.map((u, i) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: `${session}-${i}`, ...u }] } })).join('\n'))
+    const out = spawnSync('node', ['server/stop.ts'], { env, input: JSON.stringify({ transcript_path: file, cwd: PICKED, session_id: session, ...extra }), encoding: 'utf8' }).stdout
+    return out ? JSON.parse(out) : null
+  }
+  const editLogin = { name: 'Edit', input: { file_path: join(PICKED, 'app', 'login.tsx') } }
+  const stopAsked = stopRun('s1', [editLogin])
+  check(stopAsked?.decision === 'block' && stopAsked.reason.includes('login.tsx') && stopAsked.reason.includes('add_note (board "app")') && stopAsked.reason.includes('[id '), 'the Stop hook sends Claude back to update the board after changing files, with its post-its and ids')
+  check(stopRun('s1', [editLogin]) === null && stopRun('s2', [editLogin], { stop_hook_active: true }) === null, 'it asks once about the same changes, and never twice in a row')
+  check(stopRun('s3', [editLogin, { name: 'mcp__plugin_pelota_pelota__update_note', input: {} }]) === null, "it stays quiet when the board was updated after the changes")
+  check(stopRun('s4', [{ name: 'Bash', input: { command: 'ls -la 2>/dev/null && git status' } }, { name: 'Read', input: { file_path: 'x' } }, { name: 'Write', input: { file_path: join(PICKED, 'pelota', 'notes', 'x.md') } }]) === null, 'and when nothing changed but the board itself (reads, read-only commands)')
+  check(stopRun('s5', [{ name: 'Bash', input: { command: "sed -i '' 's/a/b/' app.ts" } }])?.reason.includes('ran commands that change files'), 'shell commands that change files count too')
   // Codex, after Pelota opened it
   check(readFileSync(LAUNCH_LOG, 'utf8').includes('pelota-codex-import.mjs'), "Pelota's Codex launch saves the conversation when Codex exits")
   const codexRun = join(HOME, 'codex-run')
@@ -1045,6 +1090,41 @@ try {
   const listed = await bundled.callTool({ name: 'list_boards', arguments: {} })
   check(listed.content[0].text.includes('Brand refresh'), 'the bundled plugin server starts without node on PATH and reads the same data')
   await bundled.close()
+
+  // 16. In a git repo, the Stop hook sees what each turn changed through git, whatever made the change
+  const GIT = join(HOME, 'code', 'git-app')
+  mkdirSync(GIT, { recursive: true })
+  const git = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-C', GIT, ...args], { encoding: 'utf8' })
+  writeFileSync(join(GIT, 'a.txt'), 'one\n')
+  git('init', '-q')
+  git('add', '.')
+  git('commit', '-qm', 'start')
+  await call('create_board', { title: 'Git app', folder: GIT })
+  spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: GIT, session_id: 'g1', transcript_path: join(HOME, 'stop-g1.jsonl') }), encoding: 'utf8' })
+  check(existsSync(join(HOME, 'sessions', 'g1.json')), "the SessionStart hook records the session's starting point in its own file")
+  const inGit = { cwd: GIT }
+  const turns = [{ name: 'Bash', input: { command: 'node scripts/generate.mjs' } }]
+  writeFileSync(join(GIT, 'a.txt'), 'two\n')
+  check(stopRun('g1', turns, inGit)?.reason.includes('changed a.txt'), 'a change made by any command is caught through git, not by recognising the command')
+  turns.push({ name: 'Bash', input: { command: 'npm test > out.log' } })
+  check(stopRun('g1', turns, inGit) === null, 'a later turn that changed nothing passes, though the file is still uncommitted')
+  turns.push({ name: 'Bash', input: { command: 'node notes.mjs' } })
+  mkdirSync(join(GIT, 'pelota', 'notes'), { recursive: true })
+  writeFileSync(join(GIT, 'pelota', 'notes', 'by-hand.md'), 'A note\n')
+  check(stopRun('g1', turns, inGit) === null, "changes to the board's own files don't count")
+  turns.push({ name: 'Bash', input: { command: 'git commit -am "two"' } })
+  git('commit', '-qam', 'two')
+  check(stopRun('g1', turns, inGit)?.reason.includes('made commits'), 'commits count')
+  check(!existsSync(join(HOME, 'stop-asked.json')), 'no shared file: each session keeps its own')
+
+  // 17. A Mermaid diagram in a board file is drawn on its card; a broken one shows as text
+  const shown = (await page.locator('.primer-title').first().textContent()).trim()
+  await call('write_file', { board: shown, name: 'Login flow.md', content: '# Login flow\n\n```mermaid\nflowchart LR\n  Open --> SignIn[Sign in with Apple] --> Home\n```\n' })
+  const flow = page.locator('.file-card', { hasText: 'Login flow.md' })
+  check(await until(() => flow.locator('.diagram svg').count().then((c) => c === 1), 15000) && (await flow.locator('.diagram').textContent()).includes('Sign in with Apple'), "an agent's Mermaid diagram is drawn on its card")
+  await call('write_file', { board: shown, name: 'Broken.mmd', content: 'flowchart LR\n  A -->' })
+  const broken = page.locator('.file-card', { hasText: 'Broken.mmd' })
+  check(await until(() => broken.locator('.file-preview').textContent().then((t) => t.includes('flowchart')), 15000) && (await broken.locator('.diagram svg').count()) === 0 && (await page.locator('body > [id^="dpelota-diagram"]').count()) === 0, 'a diagram that does not parse shows its text, leaving nothing behind')
 
   check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`)
 } finally {
