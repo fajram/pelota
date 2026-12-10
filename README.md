@@ -18,7 +18,8 @@ npx pelota
 Pelota opens in your browser at http://localhost:4417. The first time, it asks
 whether to start when you log in (Enter means yes), so you can close Terminal.
 
-1. Drop a project folder on the canvas. It becomes a board.
+1. Drop a project folder on the canvas to make it a board, or double-click the
+   canvas for a new one.
 2. Drag Claude Code or Codex from the toolbar onto the board. It opens in
    Terminal, in your project, with the board loaded. The first time also
    connects the agent to Pelota.
