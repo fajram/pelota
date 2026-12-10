@@ -1,104 +1,76 @@
 # Pelota
 
-One place for your project context that every agent can reach. Each board on
-the canvas is like a desktop: an AGENTS.md, post-its, text files, images,
-sketches, sources (links, MCP tools) and the conversations you've had with
-agents. Claude Code and Codex read them through Pelota's MCP server and
-keep the post-its current (signed with their name), so the next agent, even a
-different one, picks up where the last stopped. The board is the handoff.
+Shared memory for Claude Code and Codex, on your Mac.
+
+Each project gets a board: its AGENTS.md, post-its, files, sketches, links and
+past conversations, all saved as plain files in the project's folder. Both
+agents read the board when they start and keep its post-its current, so either
+one can pick up where the other stopped.
+
+[pelota.dev](https://www.pelota.dev) · [Changelog](https://www.pelota.dev/changelog)
+
+## Get started
 
 ```sh
-npm install
-npm run build && npm start   # builds, then serves the canvas at http://localhost:4417 and opens it
-npm run dev                  # while working on Pelota itself: http://localhost:5173
+npx pelota
 ```
 
-Once published to npm, `npx pelota` does the same as `npm start`. The first run
-asks whether to start Pelota when you log in (and restart it if it crashes), so
-it's always running and you can close Terminal. Enter means yes.
-`npx pelota --uninstall` turns that off for good, `--install` back on. A fresh install
-opens on an empty canvas: drop a project folder on it (or double-click for a
-board), then drag Claude Code or Codex onto the board.
+Pelota opens in your browser at http://localhost:4417. The first time, it asks
+whether to start when you log in (Enter means yes), so you can close Terminal.
 
-Release notes are on the [changelog](https://pelota-navy.vercel.app/changelog).
+1. Drop a project folder on the canvas. It becomes a board.
+2. Drag Claude Code or Codex from the toolbar onto the board. It opens in
+   Terminal, in your project, with the board loaded. The first time also
+   connects the agent to Pelota.
+3. Drag the other one on when you want a second opinion.
 
-## Connect your agents
+## Commands
 
-Dragging an agent onto a board connects it the first time:
-
-- **Claude Code** gets the Pelota plugin: the board loads at the start of every
-  session, plus `/pelota:tidy` and `/pelota:consolidate`.
-- **Codex** gets Pelota's MCP server in `~/.codex/config.toml` and a short
-  block in `~/.codex/AGENTS.md` telling it to load the board and keep it current,
-  and the same commands as skills, `$pelota-tidy` and `$pelota-consolidate`
-  (`~/.codex/skills/pelota-*`).
-
-To remove Pelota: `npx pelota --uninstall`, `claude plugin uninstall pelota@pelota`, and delete the
-`[mcp_servers.pelota]` section of `~/.codex/config.toml` and the Pelota block of
-`~/.codex/AGENTS.md`, and `~/.codex/skills/pelota-tidy` and `pelota-consolidate`.
-
-In Claude Code (`$pelota-tidy` and `$pelota-consolidate` in Codex):
-
-- `/pelota:tidy`: bring the board up to date and tidy it. It links this
-  folder to a board if none is, saves what changed in the session as
-  post-its, merges duplicates and removes what's done, then arranges the
-  cards in an even grid (`arrange_board`, like Figma's Tidy up). Post-its unchanged for a week fade on the canvas, and agents are asked to
-  tidy a board with stale ones or more than 12.
-- `/pelota:consolidate`: pile the board up to save room: the post-its in one
-  messy pile, and conversations, files, images and sketches, and links each
-  in a neat stack (`pile_board`). Tidying spreads them out again.
-
-## Open an agent on a board
-
-Drag an agent from the dock on the left onto a board:
-
-- **Claude Code / Codex** open in Terminal with the board loaded. They work in
-  the board's folder; a board without one gets its own, `~/Pelota/<board name>`.
-  To work in your repo instead, click the board's folder (or **Folder…**) and
-  choose another, or ask the agent in the repo to link it.
-
-Or select a board and click an agent. Each board shows the agents that have
-worked in it.
+| Claude Code           | Codex                 | What it does                                                                           |
+| --------------------- | --------------------- | -------------------------------------------------------------------------------------- |
+| `/pelota:tidy`        | `$pelota-tidy`        | Saves what changed as post-its, removes what's done, and lines the cards up in a grid. |
+| `/pelota:consolidate` | `$pelota-consolidate` | Piles the post-its up, and stacks the other cards by kind.                             |
 
 ## On the canvas
 
-- **Double-click** the canvas to add a board, or inside a board to add an idea.
-- **MCP** (**S**): add an MCP server to a board (GitHub is one click; its
-  token stays in your environment as `$GITHUB_TOKEN`). When you drag Claude
-  Code or Codex onto the board, it starts with that server connected, so it
-  can read the repo's issues and PRs and open new ones. Paste or drop a URL
-  for a plain link card.
-- **AGENTS.md:** every board has one, blank to start. It's a file card in the
-  board: double-click to write the instructions every agent follows there.
-- **Files:** drop or paste images and text files onto a board, or use **Text**
-  (**T**) for a new file and **Image** to pick some. Double-click to open.
-  Agents get text files inline and image paths they can open.
-- **Pencil** (**P**): draw on the canvas; **Esc** or **P** when done. The
-  sketch is saved into the board under it, and agents get it as an SVG.
-- **Conversations:** when a Claude Code session in a board ends, it's saved
-  into the board as a text file (via the plugin's SessionEnd hook). Codex
-  sessions that Pelota opened are saved when Codex exits. Agents see the
-  list and read one when they need the detail.
-- **Stacking:** whatever you press comes to the front: a card in a board brings
-  the whole board with it. A board can't be resized smaller than its content.
-- **Post-its are square**, like FigJam. Ones an agent wrote are signed at
-  the bottom. Edit one and it becomes yours.
-- **A board is a folder.** Its AGENTS.md is the folder's own, and every other
-  card is a file in its `pelota/` subfolder (post-its in `notes/`, sketches,
-  links, MCP servers, conversations). Drop a file into `pelota/` and it shows
-  on the board; rename it in Finder and the card keeps its place. A board made
-  without a folder gets `~/Pelota/<title>`. Click the folder on a board to
-  change it or show it in Finder. Pick a folder that already has a board and
-  you see that board. Drag a folder from Finder onto the canvas to make it a
-  board.
-- **Canvases:** rename the canvas at the top left. Its menu switches canvases and
-  adds or deletes them.
+- **Double-click** the canvas for a new board, or inside a board for a post-it.
+  The toolbar adds boards (**B**), post-its (**N**), text files (**T**), files
+  and MCP servers (**S**). **P** draws a sketch.
+- **Drop** images, files and links onto a board. Double-click a card to open it.
+- **AGENTS.md** is the folder's own: double-click it to write what every agent
+  should follow.
+- **Post-its** an agent wrote are signed with its name. Edit one and it's yours.
+  Ones left alone for a week fade, and agents are asked to tidy them.
+- **Conversations** with Claude Code and Codex are saved to the board, so you or
+  the next agent can read them back.
+- **The folder** on a board's header changes where the board lives, or shows it
+  in Finder.
 
-Everything is saved on your computer, in your boards' folders. Commit
-`pelota/` with your project (saved conversations are gitignored, since they
-can hold secrets). `~/.pelota` only remembers which folders are boards and
-where they sit on each canvas (set `PELOTA_HOME` to change it). The canvas
-shows changes from agents, editors and Finder as they happen.
-Deleting a card moves its file to the Trash, so Undo can bring it back.
+## Where things are saved
 
-See `AGENTS.md` for architecture and the roadmap.
+Every card is a file in your project's `pelota/` folder, so you can commit it
+with your code (saved conversations are left out of git, since they can hold
+secrets). Changes from agents, editors, Finder and git show up on the canvas
+right away. Deleting a card moves its file to the Trash, and Undo brings it
+back. `~/.pelota` only remembers which folders are boards and where they sit.
+
+## Uninstall
+
+```sh
+npx pelota --uninstall           # stop starting at login
+claude plugin uninstall pelota@pelota
+```
+
+For Codex, delete `[mcp_servers.pelota]` from `~/.codex/config.toml`, the Pelota
+block in `~/.codex/AGENTS.md`, and `~/.codex/skills/pelota-*`.
+
+## Working on Pelota
+
+```sh
+npm install
+npm run dev      # http://localhost:5173
+npm run build    # type-check and build
+npm run smoke    # end-to-end test
+```
+
+`AGENTS.md` covers the architecture and the roadmap.
