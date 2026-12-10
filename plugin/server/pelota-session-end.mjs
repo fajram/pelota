@@ -79,6 +79,7 @@ function place(board, boxId, node) {
 // server/folders.ts
 const DIR = "pelota";
 const META = `${DIR}/.board.json`;
+const CANVAS = `${DIR}/board.canvas`;
 const GUIDES = [AGENTS_MD, "CLAUDE.md"];
 const SUBS = [
 	"notes",
@@ -360,7 +361,7 @@ function scan(folder) {
 	const guide = GUIDES.find((g) => isFile(join(folder, g)));
 	if (guide) rels.push(guide);
 	for (const name of list(join(folder, DIR)).sort()) {
-		if (ignored(name)) continue;
+		if (ignored(name) || `${"pelota"}/${name}` === CANVAS) continue;
 		const abs = join(folder, DIR, name);
 		const st = statOf(abs);
 		if (st?.isFile()) rels.push(`${DIR}/${name}`);
@@ -474,6 +475,38 @@ function readMeta(folder) {
 		cards: m?.cards && typeof m.cards === "object" ? m.cards : {}
 	};
 }
+const isCanvasNode = (n) => !!n && typeof n === "object" && typeof n.id === "string" && typeof n.type === "string" && Number.isFinite(n.x) && Number.isFinite(n.y);
+function readCanvas(folder) {
+	const c = readJson$1(join(folder, CANVAS));
+	return c && typeof c === "object" && !Array.isArray(c) ? c : null;
+}
+/** Where board.canvas puts each card, relative to the board (its group node, if it was moved): by card id, and by file. */
+function canvasPlaces(folder, boxId) {
+	const nodes = (readCanvas(folder)?.nodes ?? []).filter(isCanvasNode);
+	const group = nodes.find((n) => n.id === boxId && n.type === "group");
+	const ox = group ? Math.round(group.x) : 0;
+	const oy = group ? Math.round(group.y) : 0;
+	const at = (n) => ({
+		id: n.id,
+		x: Math.round(n.x) - ox,
+		y: Math.round(n.y) - oy,
+		...Number.isFinite(n.width) ? { w: Math.round(n.width) } : {},
+		...Number.isFinite(n.height) ? { h: Math.round(n.height) } : {}
+	});
+	const byId = /* @__PURE__ */ new Map();
+	const byFile = /* @__PURE__ */ new Map();
+	for (const n of nodes) {
+		if (n === group) continue;
+		byId.set(n.id, at(n));
+		if (n.type === "file" && typeof n.file === "string" && !byFile.has(n.file)) byFile.set(n.file, at(n));
+	}
+	return {
+		byId,
+		byFile
+	};
+}
+/** Cards whose size is their own (files, sketches); post-its, links and MCP servers have a fixed one. */
+const sizedRel = (rel) => !/^pelota\/(notes|links|mcp)\//.test(rel);
 const boxCache = (cache, id) => cache.boxes[id] ??= {
 	files: {},
 	orphans: [],
@@ -522,6 +555,30 @@ function readBox(entry, cache, now) {
 	for (const g of GUIDES) if (g !== guideRel && cards[g] && !cards[guideRel]) {
 		cards[guideRel] = cards[g];
 		delete cards[g];
+	}
+	const { byId, byFile } = canvasPlaces(folder, entry.id);
+	if (!isFile(join(folder, CANVAS)) && isFile(join(folder, META))) dirty = true;
+	if (byId.size) {
+		const taken = new Set(Object.values(cards).map((l) => l.id));
+		for (const rel of /* @__PURE__ */ new Set([...Object.keys(cards), ...rels])) {
+			const had = cards[rel];
+			const at = (had && byId.get(had.id)) ?? byFile.get(rel);
+			if (!at || !had && taken.has(at.id)) continue;
+			const sized = sizedRel(rel);
+			const next = {
+				...had ?? { id: at.id },
+				x: at.x,
+				y: at.y
+			};
+			if (sized && at.w && at.h) Object.assign(next, {
+				w: at.w,
+				h: at.h
+			});
+			if (had && had.x === next.x && had.y === next.y && had.w === next.w && had.h === next.h) continue;
+			cards[rel] = next;
+			taken.add(next.id);
+			dirty = true;
+		}
 	}
 	const stats = new Map(rels.map((r) => [r, statSync(join(folder, r))]));
 	const hash = (rel) => {
@@ -807,6 +864,7 @@ function writeBox(box, board, o) {
 	const bc = boxCache(o.cache, box.id);
 	const claimed = new Set([...o.locs.values()].filter((l) => l.box === box.id).map((l) => l.rel));
 	const cards = {};
+	const placed = [];
 	for (const kid of childrenOf(board, box.id)) {
 		let loc = o.locs.get(kid.id);
 		const prev = o.prevNodes.get(kid.id);
@@ -846,6 +904,10 @@ function writeBox(box, board, o) {
 			if (bytes !== null) writeIfChanged(join(folder, loc.rel), bytes);
 		}
 		cards[loc.rel] = layoutOf(kid);
+		placed.push({
+			kid,
+			rel: loc.rel
+		});
 	}
 	for (const [id, loc] of o.beforeLocs) {
 		if (loc.box !== box.id || o.liveIds.has(id)) continue;
@@ -854,10 +916,65 @@ function writeBox(box, board, o) {
 		trash(o.cache, box.id, id, folder, loc.rel, o.now);
 	}
 	for (const [id, t] of Object.entries(bc.trashed)) if (o.now - t.at > TRASH_KEEP_MS) delete bc.trashed[id];
+	const before = new Set(Object.values(readMeta(folder).cards).map((l) => l.id));
 	writeIfChanged(join(folder, META), metaJson({
 		title: box.data.title,
 		cards
 	}));
+	writeCanvas(folder, box, placed, before);
+}
+/**
+* The board as JSON Canvas, in pelota/board.canvas: a group for the board, and a node for each
+* card (its file, or a link node for a link), in drawing order. Nodes and edges another app added
+* are kept; ones for cards that are gone are dropped.
+*/
+function writeCanvas(folder, box, placed, before) {
+	const prev = readCanvas(folder);
+	const prevNodes = (prev?.nodes ?? []).filter(isCanvasNode);
+	const group = prevNodes.find((n) => n.id === box.id && n.type === "group");
+	const ox = group ? Math.round(group.x) : 0;
+	const oy = group ? Math.round(group.y) : 0;
+	const nodes = [{
+		...group,
+		id: box.id,
+		type: "group",
+		x: ox,
+		y: oy,
+		width: Math.round(box.width ?? 420),
+		height: Math.round(box.height ?? 260),
+		label: box.data.title
+	}];
+	for (const { kid, rel } of placed) {
+		if (kid.type === "file" && kid.data.guide && !isFile(join(folder, rel))) continue;
+		const size = estimateSize(kid);
+		const link = kid.type === "source" && kid.data.kind === "link";
+		const geo = {
+			x: ox + Math.round(kid.position.x),
+			y: oy + Math.round(kid.position.y),
+			width: Math.round(size.w),
+			height: Math.round(size.h)
+		};
+		const node = {
+			id: kid.id,
+			type: link ? "link" : "file",
+			...geo
+		};
+		Object.assign(node, prevNodes.find((n) => n.id === kid.id), {
+			id: kid.id,
+			type: node.type
+		}, link ? { url: kid.data.url } : { file: rel }, geo, kid.type === "idea" ? { color: "3" } : {});
+		nodes.push(node);
+	}
+	const ours = new Set(nodes.map((n) => n.id));
+	const pelotaFile = (n) => n.type === "file" && typeof n.file === "string" && (n.file.startsWith(`${"pelota"}/`) || GUIDES.includes(n.file));
+	for (const n of prevNodes) if (!ours.has(n.id) && !before.has(n.id) && !pelotaFile(n)) nodes.push(n);
+	const ids = new Set(nodes.map((n) => n.id));
+	const edges = (prev?.edges ?? []).filter((e) => e && ids.has(e.fromNode) && ids.has(e.toNode));
+	writeIfChanged(join(folder, CANVAS), `${JSON.stringify({
+		...prev,
+		nodes,
+		edges
+	}, null, "	")}\n`);
 }
 /** Whether a folder already holds a board's cards (a pelota/ folder with something in it). */
 /**

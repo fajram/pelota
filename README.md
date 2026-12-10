@@ -54,6 +54,11 @@ secrets). Changes from agents, editors, Finder and git show up on the canvas
 right away. Deleting a card moves its file to the Trash, and Undo brings it
 back. `~/.pelota` only remembers which folders are boards and where they sit.
 
+The layout is also saved as `pelota/board.canvas`, in the open
+[JSON Canvas](https://jsoncanvas.org) format, so a board opens in Obsidian (with
+the project as the vault) and other canvas apps. Move cards there and they move
+in Pelota too.
+
 ## Uninstall
 
 ```sh

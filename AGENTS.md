@@ -66,7 +66,13 @@ no content (see Storage). It has:
    isn't running (same file: matched by session).
 
 Positions, sizes and file signatures live in `pelota/.board.json` (with the
-title), so it changes in git only when cards move. **Every card belongs to a
+title), so it changes in git only when cards move. The same layout is also
+written as **JSON Canvas** (jsoncanvas.org), `pelota/board.canvas`, so the board
+opens in Obsidian and other canvas apps: the board is a group, each card a
+`file` node (a link card a `link` node; post-its are color `"3"`). Its
+positions win when read (`canvasPlaces`), so moving cards there moves them here;
+the rest stays in `.board.json`, so nothing depends on another app keeping our
+fields. Nodes and edges another app added are kept (`writeCanvas`). **Every card belongs to a
 board**: the app won't create loose cards, dragging one off its board puts it
 back, and `applyPatch` drops any it gets. Deleting a card moves its file to the
 macOS Trash (`PELOTA_TRASH` in tests); Undo moves it back. Deleting a board

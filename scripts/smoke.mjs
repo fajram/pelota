@@ -206,6 +206,40 @@ try {
   rmSync(join(REPO, 'pelota', 'notes', 'renamed-in-finder.md'))
   check(await until(() => page.locator('.idea', { hasText: 'Edited in an editor' }).count().then((c) => c === 0)), 'deleting the file removes the card')
 
+  // 6c. The board is also JSON Canvas (pelota/board.canvas), so Obsidian can open it and move its cards
+  const canvasFile = join(REPO, 'pelota', 'board.canvas')
+  const readCanvas = () => JSON.parse(readFileSync(canvasFile, 'utf8'))
+  const noteRel = 'pelota/notes/next-set-up-analytics.md'
+  const cv = readCanvas()
+  const cvNote = cv.nodes.find((n) => n.file === noteRel)
+  const diskNote = diskNodes().find((n) => n.id === cvNote?.id)
+  check(
+    cv.nodes[0].type === 'group' && cv.nodes[0].id === 'site' && cv.nodes[0].label === 'Website relaunch' && cv.nodes.some((n) => n.type === 'file' && n.file === 'AGENTS.md') &&
+      cvNote?.color === '3' && diskNote && cvNote.x - cv.nodes[0].x === diskNote.position.x && cvNote.y - cv.nodes[0].y === diskNote.position.y,
+    "pelota/board.canvas has the board as a group, with each card's file where it sits",
+  )
+  // As Obsidian would save it: the board moved, a post-it moved inside it, and a text card and an arrow of its own added.
+  const moved = { x: diskNote.position.x + 40, y: diskNote.position.y + 8 }
+  // (Obsidian moves a group's cards with it.)
+  cv.nodes = cv.nodes.map((n) => ({ ...n, x: n.x + 1000 + (n.id === cvNote.id ? 40 : 0), y: n.y + 500 + (n.id === cvNote.id ? 8 : 0) }))
+  cv.nodes.push({ id: 'obsidian-text', type: 'text', text: 'Added in Obsidian', x: 1000, y: 900, width: 200, height: 60 })
+  cv.edges = [{ id: 'obsidian-edge', fromNode: 'obsidian-text', toNode: cvNote.id }]
+  writeFileSync(canvasFile, JSON.stringify(cv, null, '\t'))
+  const others = diskNodes().filter((n) => n.parentId === 'site' && n.id !== cvNote.id).map((n) => [n.id, n.position.x, n.position.y])
+  check(
+    await until(() => {
+      const n = diskNodes().find((m) => m.id === cvNote.id)
+      return n?.position.x === moved.x && n.position.y === moved.y && others.every(([id, x, y]) => diskNodes().some((m) => m.id === id && m.position.x === x && m.position.y === y))
+    }),
+    'moving a card in board.canvas (as Obsidian does) moves it on the canvas, and moving the whole board there moves nothing',
+  )
+  check(await until(() => { const c = readCanvas(); return c.nodes.some((n) => n.id === 'obsidian-text') && c.edges.some((e) => e.id === 'obsidian-edge') && c.nodes[0].x === cv.nodes[0].x }), "a later save keeps the text card, the arrow and the board's place from the other app")
+  // Put the post-it back, so the tests below find their cards where they expect.
+  const back = readCanvas()
+  back.nodes = back.nodes.map((n) => (n.id === cvNote.id ? { ...n, x: back.nodes[0].x + diskNote.position.x, y: back.nodes[0].y + diskNote.position.y } : n))
+  writeFileSync(canvasFile, JSON.stringify(back, null, '\t'))
+  await until(() => diskNodes().find((m) => m.id === cvNote.id)?.position.x === diskNote.position.x)
+
   // 7. The person edits AGENTS.md and an agent's post-it
   const card = (id) => page.locator(`.react-flow__node[data-id="${id}"]`)
   await card(agentsFile('site').id).dblclick()

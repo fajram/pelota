@@ -6,7 +6,7 @@ const HEADER = 64
 
 /** Post-its are squares, like FigJam's. Keep in step with NOTE_SIZE in src/store.ts. */
 export const NOTE = 160
-const estimateSize = (n: StoredNode) => {
+export const estimateSize = (n: StoredNode) => {
   if (n.type === 'source') return { w: 200, h: 58 }
   if (n.type === 'idea') return { w: NOTE, h: NOTE }
   if (n.type === 'file' || n.type === 'drawing') return { w: n.width ?? 200, h: n.height ?? 132 }

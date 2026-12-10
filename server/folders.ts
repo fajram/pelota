@@ -9,6 +9,7 @@
 //     conversations/*.md                saved sessions (gitignored)
 //     anything else                     text, image or other file cards
 //     .board.json                       the title and where each card sits
+//     board.canvas                      the same layout as JSON Canvas (jsoncanvas.org), for Obsidian and other canvas apps
 //
 // assemble() reads every board into the PrimerState the app and agents use; persist() writes a
 // changed state back. ~/.pelota keeps only the index (canvases, and which folder each board is)
@@ -19,7 +20,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { allBoxes, AGENTS_MD, childrenOf, type Board, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
 import { PrimerError } from './errors.ts'
-import { place } from './place.ts'
+import { estimateSize, place } from './place.ts'
 
 // ---------- Types ----------
 
@@ -40,6 +41,7 @@ type Box = Extract<Node, { type: 'primer' }>
 
 export const DIR = 'pelota'
 const META = `${DIR}/.board.json`
+const CANVAS = `${DIR}/board.canvas`
 const GUIDES = [AGENTS_MD, 'CLAUDE.md']
 const SUBS = ['notes', 'sketches', 'links', 'mcp', 'conversations'] as const
 const ORPHAN_KEEP_MS = 7 * 24 * 60 * 60 * 1000
@@ -310,7 +312,7 @@ function scan(folder: string): string[] {
   const guide = GUIDES.find((g) => isFile(join(folder, g)))
   if (guide) rels.push(guide)
   for (const name of list(join(folder, DIR)).sort()) {
-    if (ignored(name)) continue
+    if (ignored(name) || `${DIR}/${name}` === CANVAS) continue
     const abs = join(folder, DIR, name)
     const st = statOf(abs)
     if (st?.isFile()) rels.push(`${DIR}/${name}`)
@@ -386,6 +388,41 @@ function readMeta(folder: string): Meta {
 /** A folder's board title, if it already has one (a cloned repo, or a board made before). */
 export const existingTitle = (folder: string) => readMeta(folder).title
 
+/** A JSON Canvas node (jsoncanvas.org/spec/1.0). Apps may add fields; they're kept as they are. */
+type CanvasNode = { id: string; type: string; x: number; y: number; width: number; height: number; file?: string; url?: string; label?: string; color?: string; [k: string]: unknown }
+type Canvas = { nodes?: CanvasNode[]; edges?: { id: string; fromNode: string; toNode: string; [k: string]: unknown }[]; [k: string]: unknown }
+const isCanvasNode = (n: unknown): n is CanvasNode =>
+  !!n && typeof n === 'object' && typeof (n as CanvasNode).id === 'string' && typeof (n as CanvasNode).type === 'string' && Number.isFinite((n as CanvasNode).x) && Number.isFinite((n as CanvasNode).y)
+function readCanvas(folder: string): Canvas | null {
+  const c = readJson<Canvas>(join(folder, CANVAS))
+  return c && typeof c === 'object' && !Array.isArray(c) ? c : null
+}
+/** Where board.canvas puts each card, relative to the board (its group node, if it was moved): by card id, and by file. */
+function canvasPlaces(folder: string, boxId: string) {
+  const nodes = (readCanvas(folder)?.nodes ?? []).filter(isCanvasNode)
+  const group = nodes.find((n) => n.id === boxId && n.type === 'group')
+  const ox = group ? Math.round(group.x) : 0
+  const oy = group ? Math.round(group.y) : 0
+  type Place = { id: string; x: number; y: number; w?: number; h?: number }
+  const at = (n: CanvasNode): Place => ({
+    id: n.id,
+    x: Math.round(n.x) - ox,
+    y: Math.round(n.y) - oy,
+    ...(Number.isFinite(n.width) ? { w: Math.round(n.width) } : {}),
+    ...(Number.isFinite(n.height) ? { h: Math.round(n.height) } : {}),
+  })
+  const byId = new Map<string, Place>()
+  const byFile = new Map<string, Place>()
+  for (const n of nodes) {
+    if (n === group) continue
+    byId.set(n.id, at(n))
+    if (n.type === 'file' && typeof n.file === 'string' && !byFile.has(n.file)) byFile.set(n.file, at(n))
+  }
+  return { byId, byFile }
+}
+/** Cards whose size is their own (files, sketches); post-its, links and MCP servers have a fixed one. */
+const sizedRel = (rel: string) => !/^pelota\/(notes|links|mcp)\//.test(rel)
+
 const boxCache = (cache: Cache, id: string): BoxCache => (cache.boxes[id] ??= { files: {}, orphans: [], trashed: {} })
 
 /**
@@ -420,6 +457,26 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     if (g !== guideRel && cards[g] && !cards[guideRel]) {
       cards[guideRel] = cards[g]!
       delete cards[g]
+    }
+  }
+
+  // board.canvas wins for where cards sit and how big they are, so moving them in Obsidian (or any
+  // JSON Canvas app) moves them here. A file it shows that the board doesn't place yet takes its spot.
+  const { byId, byFile } = canvasPlaces(folder, entry.id)
+  if (!isFile(join(folder, CANVAS)) && isFile(join(folder, META))) dirty = true // a board from before board.canvas: write it
+  if (byId.size) {
+    const taken = new Set(Object.values(cards).map((l) => l.id))
+    for (const rel of new Set([...Object.keys(cards), ...rels])) {
+      const had = cards[rel]
+      const at = (had && byId.get(had.id)) ?? byFile.get(rel)
+      if (!at || (!had && taken.has(at.id))) continue
+      const sized = sizedRel(rel)
+      const next: Layout = { ...(had ?? { id: at.id }), x: at.x, y: at.y }
+      if (sized && at.w && at.h) Object.assign(next, { w: at.w, h: at.h })
+      if (had && had.x === next.x && had.y === next.y && had.w === next.w && had.h === next.h) continue
+      cards[rel] = next
+      taken.add(next.id)
+      dirty = true
     }
   }
 
@@ -626,6 +683,7 @@ function writeBox(
   const bc = boxCache(o.cache, box.id)
   const claimed = new Set([...o.locs.values()].filter((l) => l.box === box.id).map((l) => l.rel))
   const cards: Record<string, Layout> = {}
+  const placed: { kid: Node; rel: string }[] = []
   for (const kid of childrenOf(board, box.id)) {
     let loc = o.locs.get(kid.id)
     const prev = o.prevNodes.get(kid.id)
@@ -658,6 +716,7 @@ function writeBox(
       if (bytes !== null) writeIfChanged(join(folder, loc.rel), bytes)
     }
     cards[loc.rel] = layoutOf(kid)
+    placed.push({ kid, rel: loc.rel })
   }
   // Cards deleted from this board go to the Trash (never the guide: it's the project's file).
   for (const [id, loc] of o.beforeLocs) {
@@ -667,7 +726,39 @@ function writeBox(
     trash(o.cache, box.id, id, folder, loc.rel, o.now)
   }
   for (const [id, t] of Object.entries(bc.trashed)) if (o.now - t.at > TRASH_KEEP_MS) delete bc.trashed[id]
+  const before = new Set(Object.values(readMeta(folder).cards).map((l) => l.id))
   writeIfChanged(join(folder, META), metaJson({ title: box.data.title, cards }))
+  writeCanvas(folder, box, placed, before)
+}
+
+/**
+ * The board as JSON Canvas, in pelota/board.canvas: a group for the board, and a node for each
+ * card (its file, or a link node for a link), in drawing order. Nodes and edges another app added
+ * are kept; ones for cards that are gone are dropped.
+ */
+function writeCanvas(folder: string, box: Box, placed: { kid: Node; rel: string }[], before: Set<string>) {
+  const prev = readCanvas(folder)
+  const prevNodes = (prev?.nodes ?? []).filter(isCanvasNode)
+  const group = prevNodes.find((n) => n.id === box.id && n.type === 'group')
+  const ox = group ? Math.round(group.x) : 0
+  const oy = group ? Math.round(group.y) : 0
+  const nodes: CanvasNode[] = [{ ...group, id: box.id, type: 'group', x: ox, y: oy, width: Math.round(box.width ?? 420), height: Math.round(box.height ?? 260), label: box.data.title }]
+  for (const { kid, rel } of placed) {
+    if (kid.type === 'file' && kid.data.guide && !isFile(join(folder, rel))) continue // a blank AGENTS.md has no file yet
+    const size = estimateSize(kid)
+    const link = kid.type === 'source' && kid.data.kind === 'link'
+    const geo = { x: ox + Math.round(kid.position.x), y: oy + Math.round(kid.position.y), width: Math.round(size.w), height: Math.round(size.h) }
+    // id and type first, then anything another app added to the node, then what Pelota knows now.
+    const node: CanvasNode = { id: kid.id, type: link ? 'link' : 'file', ...geo }
+    Object.assign(node, prevNodes.find((n) => n.id === kid.id), { id: kid.id, type: node.type }, link ? { url: kid.data.url } : { file: rel }, geo, kid.type === 'idea' ? { color: '3' } : {})
+    nodes.push(node)
+  }
+  const ours = new Set(nodes.map((n) => n.id))
+  const pelotaFile = (n: CanvasNode) => n.type === 'file' && typeof n.file === 'string' && (n.file.startsWith(`${DIR}/`) || GUIDES.includes(n.file))
+  for (const n of prevNodes) if (!ours.has(n.id) && !before.has(n.id) && !pelotaFile(n)) nodes.push(n)
+  const ids = new Set(nodes.map((n) => n.id))
+  const edges = (prev?.edges ?? []).filter((e) => e && ids.has(e.fromNode) && ids.has(e.toNode))
+  writeIfChanged(join(folder, CANVAS), `${JSON.stringify({ ...prev, nodes, edges }, null, '\t')}\n`)
 }
 
 /** Move a board to another folder: its pelota/ folder goes along. */
