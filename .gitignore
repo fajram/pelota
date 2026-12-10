@@ -32,7 +32,7 @@ shots/
 *Trial*.otf
 *Trial*.woff*
 
-# Original font files (the site and app use their own copies in site/fonts and public/fonts)
+# Original font files, kept out of the repo
 /fonts/
 
 # Launch videos and stills (large; made by scripts in the scratchpad)

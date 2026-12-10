@@ -20,8 +20,7 @@ it's always running and you can close Terminal. Enter means yes.
 opens on an empty canvas: drop a project folder on it (or double-click for a
 board), then drag Claude Code or Codex onto the board.
 
-The website (home, docs and changelog) is in `site/`: plain HTML, no build
-step. Release notes go at the top of `site/changelog.md`.
+Release notes are on the [changelog](https://pelota-navy.vercel.app/changelog).
 
 ## Connect your agents
 
