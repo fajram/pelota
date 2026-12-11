@@ -24,7 +24,7 @@ import {
 } from './ops.ts'
 
 const server = new McpServer(
-  { name: 'pelota', version: '0.1.8' },
+  { name: 'pelota', version: '0.1.9' },
   {
     instructions: [
       'Pelota stores the person\'s projects as "boards" on a canvas, like desktops. A board is a project folder: its AGENTS.md holds standing instructions, and its pelota/ subfolder holds the post-its, text files, images, sketches, sources and saved past conversations, each a plain file. Claude Code and Codex share these boards, so either can pick up where the other stopped.',
