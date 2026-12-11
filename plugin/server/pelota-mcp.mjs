@@ -21902,6 +21902,59 @@ function boxToMarkdown({ board, box }, files, opts = {}) {
 /** An error worth showing the person or the agent as it is (not a crash). */
 var PrimerError = class extends Error {};
 
+// src/tidy.ts
+const TIDY_GAP = 16;
+/** The cards' own positions if they already are a masonry of `cols` columns from (left, top), else null. */
+function masonryAsIs(cards, left, top, cols, first, gap = 16) {
+	const placed = [...cards].sort((a, b) => a.y - b.y || a.x - b.x);
+	if (first && placed[0].id !== first) return null;
+	const same = masonry(placed, left, top, cols, gap);
+	return cards.every((c) => same.get(c.id).x === c.x && same.get(c.id).y === c.y) ? same : null;
+}
+/**
+* Masonry for `cards` in reading order (`first` leading, if given), unless they already are one:
+* then where they are, so tidying twice changes nothing. (Masonry places each card no higher than
+* the one before, leftmost first, so sorting by top then left gives back its order.)
+*/
+function pack(cards, left, top, cols, first, gap = 16) {
+	const same = masonryAsIs(cards, left, top, cols, first, gap);
+	if (same) return same;
+	const order = readingOrder(cards);
+	const at = order.findIndex((c) => c.id === first);
+	if (at > 0) order.unshift(...order.splice(at, 1));
+	return masonry(order, left, top, cols, gap);
+}
+/** Top to bottom, then left to right: cards whose tops are within half the shortest card share a row. */
+function readingOrder(cards) {
+	const minH = Math.min(...cards.map((c) => c.h));
+	const rows = [];
+	for (const c of [...cards].sort((a, b) => a.y - b.y)) {
+		const row = rows.at(-1);
+		if (row && c.y - row[0].y < minH / 2) row.push(c);
+		else rows.push([c]);
+	}
+	return rows.flatMap((r) => r.sort((a, b) => a.x - b.x));
+}
+/**
+* Masonry: each card in turn goes to the shortest column (leftmost first), columns as wide as the
+* widest card, from (left, top). Used by Tidy and by agents' arrange_board.
+*/
+function masonry(order, left, top, cols, gap = 16) {
+	const out = /* @__PURE__ */ new Map();
+	const n = Math.max(1, Math.min(order.length, cols));
+	const colW = Math.max(...order.map((c) => c.w));
+	const heights = Array(n).fill(top);
+	for (const c of order) {
+		const col = heights.indexOf(Math.min(...heights));
+		out.set(c.id, {
+			x: left + col * (colW + gap),
+			y: heights[col]
+		});
+		heights[col] += c.h + gap;
+	}
+	return out;
+}
+
 // server/place.ts
 const PAD = 24;
 const HEADER = 64;
@@ -21962,52 +22015,37 @@ const GAP = 16;
 const MIN_W = 420;
 const MIN_H = 260;
 /**
-* Tidy up, like Figma's: lay a board's cards out in an even grid, keeping their reading order
-* (top to bottom, then left to right) with AGENTS.md first. Columns fit the board's width; each
-* column is as wide as its widest card and each row as tall as its tallest. The board grows to fit
-* and its height fits them. Returns how many cards moved.
+* Tidy a whole board: the same masonry as Tidy on the canvas (src/tidy.ts), in reading order with
+* AGENTS.md first, as many columns as fit the board's width. The board grows to fit, and its height
+* fits them. Returns how many cards moved.
 */
 function arrange(board, boxId) {
 	const box = board.nodes.find((n) => n.id === boxId);
 	const cards = childrenOf(board, boxId);
 	if (!cards.length) return 0;
-	const size = (n) => estimateSize(n);
-	const byY = [...cards].sort((a, b) => a.position.y - b.position.y);
-	const rows = [];
-	for (const n of byY) {
-		const row = rows.at(-1);
-		if (row && n.position.y - row[0].position.y < 160 / 2) row.push(n);
-		else rows.push([n]);
-	}
-	const order = rows.flatMap((r) => r.sort((a, b) => a.position.x - b.position.x));
-	const guide = order.findIndex((n) => n.type === "file" && n.data.guide);
-	if (guide > 0) order.unshift(...order.splice(guide, 1));
+	const rects = cards.map((n) => ({
+		id: n.id,
+		x: n.position.x,
+		y: n.position.y,
+		...estimateSize(n)
+	}));
+	const colW = Math.max(...rects.map((r) => r.w));
 	const inner = (box.width ?? 420) - 48;
-	const widths = (cols) => {
-		const w = Array(cols).fill(0);
-		order.forEach((n, i) => w[i % cols] = Math.max(w[i % cols], size(n).w));
-		return w;
-	};
-	let cols = order.length;
-	while (cols > 1 && widths(cols).reduce((a, b) => a + b, 0) + GAP * (cols - 1) > inner) cols--;
-	const colW = widths(cols);
-	const colX = colW.map((_, c) => PAD + colW.slice(0, c).reduce((a, b) => a + b + GAP, 0));
+	const guide = cards.find((n) => n.type === "file" && n.data.guide)?.id;
+	const at = pack(rects, PAD, HEADER, Math.floor((inner + GAP) / (colW + GAP)), guide);
 	let moved = 0;
-	let y = HEADER;
-	for (let r = 0; r * cols < order.length; r++) {
-		const row = order.slice(r * cols, r * cols + cols);
-		row.forEach((n, c) => {
-			const p = {
-				x: colX[c],
-				y
-			};
-			if (n.position.x !== p.x || n.position.y !== p.y) moved++;
-			n.position = p;
-		});
-		y += Math.max(...row.map((n) => size(n).h)) + GAP;
+	let right = 0;
+	let bottom = HEADER;
+	for (const n of cards) {
+		const p = at.get(n.id);
+		if (n.position.x !== p.x || n.position.y !== p.y) moved++;
+		n.position = p;
+		const { w, h } = estimateSize(n);
+		right = Math.max(right, p.x + w);
+		bottom = Math.max(bottom, p.y + h);
 	}
-	box.width = Math.max(box.width ?? 420, colX.at(-1) + colW.at(-1) + PAD);
-	box.height = Math.max(MIN_H, y - GAP + PAD);
+	box.width = Math.max(box.width ?? 420, right + PAD);
+	box.height = Math.max(MIN_H, bottom + PAD);
 	return moved;
 }
 /** Where each post-it lands in a messy pile, as if dropped by hand: never two in a row alike. */
@@ -23888,7 +23926,7 @@ server.registerTool("tidy_board", {
 }));
 server.registerTool("arrange_board", {
 	title: "Arrange a board",
-	description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in an even grid, keeping their reading order, with AGENTS.md first. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
+	description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in tidy columns (masonry, the same as Tidy on the canvas), keeping their reading order, with AGENTS.md first. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
 	inputSchema: { board: boxArg },
 	annotations: { idempotentHint: true }
 }, tool(({ board }) => {
@@ -23899,7 +23937,7 @@ server.registerTool("arrange_board", {
 			moved: arrange(ref.board, ref.box.id)
 		};
 	});
-	return result.moved ? `Arranged "${result.title}" in a grid (${result.moved} ${result.moved === 1 ? "card" : "cards"} moved).` : `"${result.title}" was already tidy.`;
+	return result.moved ? `Arranged "${result.title}" in columns (${result.moved} ${result.moved === 1 ? "card" : "cards"} moved).` : `"${result.title}" was already tidy.`;
 }));
 server.registerTool("pile_board", {
 	title: "Pile up a board",

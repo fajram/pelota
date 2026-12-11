@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { AppNode, DrawingNode, IdeaNode, PrimerData, PrimerNode, SourceData, SourceNode } from './types'
 import { newId } from './util'
 import { loadSeen, saveSeen, snapshot, type Seen } from './seen'
+import { BOARD_GAP, TIDY_GAP, tidy } from './tidy'
 
 
 export type Toast = { id: string; message: string; undo?: AppNode[]; tone?: 'error' }
@@ -58,12 +59,26 @@ type Store = {
   removeNode: (id: string) => void
   /** The last card or box clicked or dragged draws above the rest. */
   bringToFront: (id: string) => void
+  /** Tidy the selected cards (two or more, on one board) or boards; Undo puts them back. */
+  tidySelection: () => boolean
 }
 
 /** Layers per box: its own, then one per card inside (selection lifts by 1000). */
 export const LAYER_BAND = 10_000
 
 const clean = (nodes: AppNode[]) => nodes.map((n) => ({ ...n, selected: false }))
+
+/** What Tidy can arrange: two or more selected cards on one board, or two or more boards (not both). */
+export function tidyable(nodes: AppNode[]): AppNode[] | null {
+  const sel = nodes.filter((n) => n.selected)
+  if (sel.length < 2) return null
+  // Boards (with any of their own cards, which a selection box around them also catches)
+  const boards = sel.filter((n) => n.type === 'primer')
+  const ids = new Set(boards.map((n) => n.id))
+  if (boards.length) return boards.length >= 2 && sel.every((n) => n.type === 'primer' || ids.has(n.parentId ?? '')) ? boards : null
+  if (sel.some((n) => n.type === 'primer' || !n.parentId || n.parentId !== sel[0]!.parentId)) return null
+  return sel
+}
 
 export const primerOf = (nodes: AppNode[], id: string) =>
   nodes.find((n): n is PrimerNode => n.id === id && n.type === 'primer')
@@ -156,6 +171,31 @@ export const useStore = create<Store>()((set, get) => ({
   undoToast: () => {
     const undo = get().toast?.undo
     if (undo) set({ nodes: clean(undo), toast: null, editingId: null })
+  },
+  tidySelection: () => {
+    const before = get().nodes
+    const cards = tidyable(before)
+    if (!cards) return false
+    const boards = cards[0]!.type === 'primer'
+    const at = tidy(
+      cards.map((n) => {
+        const d = n.type === 'primer' ? { w: 420, h: 260 } : DEFAULT_SIZE[n.type]
+        return { id: n.id, x: n.position.x, y: n.position.y, w: n.measured?.width ?? n.width ?? d.w, h: n.measured?.height ?? n.height ?? d.h }
+      }),
+      boards ? BOARD_GAP : TIDY_GAP,
+    )
+    let moved = 0
+    let nodes = before.map((n) => {
+      const p = at.get(n.id)
+      if (!p || (p.x === n.position.x && p.y === n.position.y)) return n
+      moved++
+      return { ...n, position: p }
+    })
+    if (!moved) return true
+    if (!boards) nodes = fitBoxes(nodes, [cards[0]!.parentId!])
+    set({ nodes })
+    get().showToast(`Tidied ${cards.length} ${boards ? 'boards' : 'cards'}`, { undo: before })
+    return true
   },
   markSeen: (boxId, ids) => {
     const { seen, nodes } = get()

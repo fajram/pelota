@@ -89,6 +89,13 @@ cards its header offers **Choose folder…** or **Keep in ~/Pelota**
 (remembered in localStorage, `keepInHome`). Choosing moves its files into the
 project and removes the empty workspace folder.
 
+**Tidy** (`src/tidy.ts`, `TidyBar`): select two or more cards on one board (⌘-click, or drag a
+box from outside it) and a small **Tidy** button sits above them (⌃⌥T too). Cards roughly in a row
+or a column are lined up and evenly spaced; anything else is packed into masonry columns where the
+selection is, in reading order. Select two or more boards instead and it tidies the boards the
+same way, 40px apart (`BOARD_GAP`; cards inside selected boards go with them). Undo is on the toast. A multiple selection shows only each card's
+own highlight, no box around them all.
+
 **Renames keep a card's place** (`readBox` in `server/folders.ts`): a file
 without a layout entry is matched to a card that lost its file by name, then
 inode (Finder, `mv`), then content hash (git, another disk). Cards that lose
@@ -168,7 +175,7 @@ It's meant to be used by other people, so it's a product. Individuals first.
   and authors), `add_note`, `update_note`, `remove_note`, `add_source`,
   `update_agents_md`, `link_folder`, `create_board`, `search` (every word; also the full text of
   text files and conversations, with path, line and speaker), `tidy_board`,
-  `arrange_board` (grid layout in reading order, AGENTS.md first) and
+  `arrange_board` (masonry columns in reading order, AGENTS.md first, the same as Tidy: `masonry` in `src/tidy.ts`) and
   `pile_board` (a messy pile of post-its, a neat stack per other kind; a
   post-it lying on another is `is-piled` and doesn't fade). Both only when
   the person asks. Its
@@ -222,7 +229,8 @@ src/store.ts          UI state (Zustand), fitBoxes
 src/App.tsx           canvas, keyboard, paste/drop, drag-to-reparent
 src/nodes/            IdeaNode, SourceNode, PrimerNode (the box)
 src/nodes/            … FileNode (text, images, conversations), DrawingNode (sketches)
-src/components/       BoardBar, FileViewer, PencilLayer, AgentDock, ChangedMark, Diagram, FloatingTip
+src/components/       BoardBar, FileViewer, PencilLayer, AgentDock, ChangedMark, Diagram, FloatingTip, TidyBar
+src/tidy.ts           Tidy for selected cards: line up, or masonry columns
 src/seen.ts           what changed since you last looked (per board, in localStorage)
 server/folders.ts     boards as folders: assemble, persist, renames, migration, moveBoard
 server/watch.ts       watches board folders while Pelota runs

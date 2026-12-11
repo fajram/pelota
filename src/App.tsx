@@ -12,6 +12,7 @@ import { BoardBar } from './components/BoardBar'
 import { FileViewer } from './components/FileViewer'
 import { ZoomControl } from './components/ZoomControl'
 import { PencilLayer } from './components/PencilLayer'
+import { TidyBar } from './components/TidyBar'
 import { pathOf } from './sketch'
 import { DrawingNode } from './nodes/DrawingNode'
 import { DocIcon, FileNode, ImageIcon, PencilIcon, PlugIcon } from './nodes/FileNode'
@@ -354,6 +355,11 @@ function Board() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return
+      // ⌃⌥T: tidy the selected cards (Figma's shortcut; ⌥ changes e.key, so by the key's place)
+      if (e.ctrlKey && e.altKey && !e.metaKey && e.code === 'KeyT') {
+        if (useStore.getState().tidySelection()) e.preventDefault()
+        return
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const store = useStore.getState()
       if (e.key === 'Escape' && store.tool === 'pencil') return store.setTool('select')
@@ -469,7 +475,9 @@ function Board() {
         maxZoom={1} // 100% at most: cards are made for their real size
         fitView
         fitViewOptions={{ padding: 0.3, maxZoom: 1 }}
-      />
+      >
+        <TidyBar />
+      </ReactFlow>
       {pencil && <PencilLayer onDone={commitSketch} />}
       {nodes.length === 0 && <p className="board-empty">Drop a project folder here, or double-click to add a board</p>}
     </div>

@@ -194,7 +194,7 @@ server.registerTool(
   'arrange_board',
   {
     title: 'Arrange a board',
-    description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in an even grid, keeping their reading order, with AGENTS.md first. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
+    description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in tidy columns (masonry, the same as Tidy on the canvas), keeping their reading order, with AGENTS.md first. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
     inputSchema: { board: boxArg },
     annotations: { idempotentHint: true },
   },
@@ -203,7 +203,7 @@ server.registerTool(
       const ref = findBox(s, board)
       return { title: ref.box.data.title, moved: arrange(ref.board, ref.box.id) }
     })
-    return result.moved ? `Arranged "${result.title}" in a grid (${result.moved} ${result.moved === 1 ? 'card' : 'cards'} moved).` : `"${result.title}" was already tidy.`
+    return result.moved ? `Arranged "${result.title}" in columns (${result.moved} ${result.moved === 1 ? 'card' : 'cards'} moved).` : `"${result.title}" was already tidy.`
   }),
 )
 

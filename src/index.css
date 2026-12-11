@@ -80,6 +80,19 @@ button { cursor: pointer; }
   --xy-node-boxshadow-selected: none;
 }
 .react-flow__node { font-size: 14px; }
+/* Several cards selected: each keeps its own highlight, with no box drawn around them all */
+.react-flow__nodesselection-rect { display: none; }
+
+/* ---------- Tidy (above two or more selected cards) ---------- */
+.tidy-button {
+  height: 22px; padding: 0 9px;
+  border: 1px solid var(--line); border-radius: 99px; color: var(--ink-2);
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+  backdrop-filter: blur(16px) saturate(160%); -webkit-backdrop-filter: blur(16px) saturate(160%);
+  font: inherit; font-size: 10.5px; font-weight: 500; /* like a post-it's signature */
+  transition: color 120ms, border-color 120ms;
+}
+.tidy-button:hover { color: var(--ink); border-color: var(--line-2); }
 .react-flow__attribution { background: transparent; opacity: 0.5; }
 
 /* ---------- Idea (post-it) ---------- */
@@ -212,8 +225,8 @@ form.source .button { justify-self: end; }
 .chip:hover { background: var(--accent-soft); color: var(--accent); }
 .frame-resize-line { border-color: transparent !important; }
 .frame-resize-handle {
-  width: 9px !important;
-  height: 9px !important;
+  width: 7px !important;
+  height: 7px !important;
   border-radius: 3px;
   background: var(--card) !important;
   border: 1.5px solid var(--accent) !important;
@@ -800,7 +813,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 
 /* Boxes: like tldraw frames — a crisp 1px outline, small radius, no drop shadow */
 .primer { border-radius: var(--r-shape); border: 1px solid var(--line-2); box-shadow: none; background: var(--idea-bg); }
-.primer.is-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.primer.is-selected { border-color: var(--accent); box-shadow: 0 0 0 0.5px var(--accent); } /* 1.5px in all, like a selected card */
 .primer-title, .primer-title-input { font-size: 13px; font-weight: 600; }
 
 /* Post-its: tldraw notes — square, tiny radius, soft lift, handwritten text */

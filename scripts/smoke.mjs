@@ -315,6 +315,52 @@ try {
   check(await until(() => page.locator('.idea .idea-by', { hasText: 'ChatGPT' }).count().then((c) => c === 1)), 'agents can sign as another tool')
   await call('remove_note', { id: (await call('search', { query: 'logo files' })).text.match(/post-it ([\w-]+)/)[1] })
   check(await until(() => page.locator('.idea', { hasText: 'Collected the logo' }).count().then((c) => c === 0)), 'an agent removes a post-it that is done')
+  // Tidy: select a few scattered post-its, one button lines them up (masonry); Undo puts them back
+  for (const t of ['Tidy one', 'Tidy two', 'Tidy three']) await call('add_note', { board: 'Brand refresh', text: t })
+  const tidyNote = (t) => page.locator('.react-flow__node', { has: page.locator('.idea', { hasText: t }) })
+  await until(() => tidyNote('Tidy three').count().then((c) => c === 1))
+  const three = await tidyNote('Tidy three').boundingBox()
+  await page.mouse.move(three.x + 20, three.y + 20)
+  await page.mouse.down()
+  await page.mouse.move(three.x + 60, three.y + 70, { steps: 10 }) // scattered: off the grid, still on its board
+  await page.mouse.up()
+  // Positions on disk (relative to the board), so the canvas scrolling doesn't matter
+  const diskTidy = () => Object.fromEntries(disk().boards.flatMap((b) => b.nodes).filter((n) => /^Tidy /.test(n.data?.text ?? '')).map((n) => [n.data.text, n.position]))
+  check(await until(() => diskTidy()['Tidy three'].x !== diskTidy()['Tidy one'].x), 'the post-it was dragged off the grid')
+  await tidyNote('Tidy one').click()
+  check((await page.locator('.tidy-button').count()) === 0, 'Tidy is not offered for a single card')
+  await tidyNote('Tidy two').click({ modifiers: ['Meta'] })
+  await tidyNote('Tidy three').click({ modifiers: ['Meta'] })
+  check(await until(() => page.locator('.tidy-button').isVisible()), 'selecting several cards on a board offers Tidy above them')
+  check(!(await page.locator('.react-flow__nodesselection-rect').isVisible().catch(() => false)), 'several selected cards keep their own highlight, with no box drawn around them all')
+  const scattered = JSON.stringify(diskTidy())
+  await page.locator('.tidy-button').click()
+  check(await until(() => JSON.stringify(diskTidy()) !== scattered), 'Tidy moves them, and saves')
+  const t = diskTidy(), rs = Object.values(t).map((p) => ({ ...p, w: 160, h: 160 }))
+  const overlaps = rs.some((a, i) => rs.some((b, j) => i < j && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h))
+  check(!overlaps && t['Tidy three'].x === t['Tidy one'].x && t['Tidy three'].y > t['Tidy one'].y && t['Tidy two'].y === t['Tidy one'].y, 'into masonry columns in reading order, without overlaps')
+  await page.locator('.toast button', { hasText: 'Undo' }).click()
+  check(await until(() => JSON.stringify(diskTidy()) === scattered), 'Undo puts the tidied cards back where they were')
+  await tidyNote('Tidy one').click()
+  await tidyNote('Tidy three').click({ modifiers: ['Meta'] })
+  await page.keyboard.press('Control+Alt+KeyT')
+  check(await until(() => page.locator('.toast', { hasText: 'Tidied 2 cards' }).count().then((c) => c === 1)) && (await until(() => diskTidy()['Tidy three'].y === diskTidy()['Tidy one'].y || diskTidy()['Tidy three'].x === diskTidy()['Tidy one'].x)), '⌃⌥T tidies the selected cards too (two nearly in line: lined up)')
+  // Tidy boards: select two boards (⌘-click), Tidy lines them up; Undo puts them back
+  await call('create_board', { title: 'Tidy board', canvas: 'Client work' })
+  await until(() => page.locator('.primer', { hasText: 'Tidy board' }).count().then((c) => c === 1))
+  const boardsAt = () => JSON.stringify(disk().boards.find((b) => b.name === 'Client work').nodes.filter((n) => n.type === 'primer').map((n) => n.position))
+  await page.keyboard.press('Escape')
+  await page.locator('.primer', { hasText: 'Brand refresh' }).locator('.primer-title').first().click()
+  await page.locator('.primer', { hasText: 'Tidy board' }).locator('.primer-title').first().click({ modifiers: ['Meta'] })
+  check(await until(() => page.locator('.tidy-button').isVisible()), 'selecting two boards offers Tidy above them')
+  const boardsBefore = boardsAt()
+  await page.locator('.tidy-button').click()
+  check(await until(() => page.locator('.toast', { hasText: 'Tidied 2 boards' }).count().then((c) => c === 1)) && (await until(() => boardsAt() !== boardsBefore)), 'Tidy arranges the boards, and saves')
+  const [tb1, tb2] = disk().boards.find((b) => b.name === 'Client work').nodes.filter((n) => n.type === 'primer')
+  const apart = (a, b) => a.position.x + (a.width ?? 420) <= b.position.x || b.position.x + (b.width ?? 420) <= a.position.x || a.position.y + (a.height ?? 260) <= b.position.y || b.position.y + (b.height ?? 260) <= a.position.y
+  check(apart(tb1, tb2), 'tidied boards don\'t overlap')
+  await page.locator('.toast button', { hasText: 'Undo' }).click()
+  check(await until(() => boardsAt() === boardsBefore), 'Undo puts the boards back')
 
   await page.locator('.board-switch').click()
   await page.locator('.board-menu button', { hasText: 'Side projects' }).click()
@@ -489,14 +535,14 @@ try {
   check(!!oldId && tidy.includes('## How to tidy') && tidy.includes('Merge post-its that say the same thing'), 'tidy_board lists each post-it with its age, and how to clean up')
   await call('remove_note', { id: oldId })
   check(await until(() => oldIdea.count().then((c) => c === 0)), 'an agent tidying removes it from the canvas')
-  // Arrange, like Figma's Tidy up: an even grid in reading order, AGENTS.md first.
+  // Arrange: the same masonry as Tidy on the canvas, in reading order, AGENTS.md first.
   for (const t of ['Arrange test one', 'Arrange test two', 'Arrange test three']) await call('add_note', { board: 'app', text: t })
   const appCards = () => disk().boards.flatMap((b) => b.nodes).filter((n) => n.parentId === 'app')
   check(await until(() => page.locator('.idea', { hasText: 'Arrange test three' }).count().then((c) => c === 1)), 'new post-its for arranging reach the canvas')
   const arranged = (await call('arrange_board', { board: 'Mobile app' })).text
   const cards = appCards()
   const guideCard = cards.find((n) => n.data.guide)
-  check(arranged.startsWith('Arranged "Mobile app" in a grid') && guideCard.position.x === 24 && guideCard.position.y === 64, 'arrange_board lays the board out in a grid, AGENTS.md first')
+  check(arranged.startsWith('Arranged "Mobile app" in columns') && guideCard.position.x === 24 && guideCard.position.y === 64, 'arrange_board lays the board out in masonry columns, AGENTS.md first')
   const rects = async () => {
     await page.waitForTimeout(300)
     return Promise.all(appCards().map((n) => page.locator(`.react-flow__node[data-id="${n.id}"]`).boundingBox()))
@@ -507,7 +553,7 @@ try {
     const overlap = r.some((a, i) => r.some((b, j) => i < j && a.x < b.x + b.width - 1 && b.x < a.x + a.width - 1 && a.y < b.y + b.height - 1 && b.y < a.y + a.height - 1))
     const tops = new Set(r.map((x) => Math.round(x.y)))
     return !overlap && tops.size < r.length
-  }), 'on the canvas the cards sit in rows, none overlapping')
+  }), 'on the canvas the cards sit in columns, none overlapping')
   check((await call('arrange_board', { board: 'app' })).text.includes('already tidy'), 'arranging again changes nothing')
   // Consolidate: one messy pile of post-its, a neat stack for each other kind.
   const piledText = (await call('pile_board', { board: 'app' })).text
