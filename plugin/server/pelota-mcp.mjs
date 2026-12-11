@@ -23835,7 +23835,7 @@ function readBytes(state, id) {
 // server/mcp.ts
 const server = new McpServer({
 	name: "pelota",
-	version: "0.1.12"
+	version: "0.1.13"
 }, { instructions: [
 	"Pelota stores the person's projects as \"boards\" on a canvas, like desktops. A board is a project folder: its AGENTS.md holds standing instructions, and its pelota/ subfolder holds the post-its, text files, images, sketches, sources and saved past conversations, each a plain file. Claude Code and Codex share these boards, so either can pick up where the other stopped.",
 	"When you start work on a project, call get_board (with the board, or the folder you're working in) and follow its AGENTS.md. The post-its are the project's current state.",
