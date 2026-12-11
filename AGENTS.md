@@ -11,8 +11,9 @@ the person's view of that memory. There is no in-app chat; don't add one.
 
 **First run.** A fresh install has one empty canvas and no welcome screen or
 tips: one line in the middle (`.board-empty`) says to drop a project folder or
-double-click for a board, and dragging an agent onto a board connects it.
-Keep it that way: minimal copy, the canvas explains itself. Once there's a board, a grey **Feedback** link sits at the bottom left: a new GitHub issue with the version filled in (`__PELOTA_VERSION__`, from `package.json` in `vite.config.ts`).
+double-click for a board, ending with **Try a sample board** (`server/sample.ts`, `/api/sample`: `~/Pelota/Tip calculator`,
+a tiny tested project in git with your post-it, Claude Code's next step, its conversation and a CC0 photo of a Casio calculator, `public/sample/casio.jpg`; asked again, it shows the same board), and dragging an agent onto a board connects it.
+A canvas's first board, however it's made, is centred in view (`useNodesInitialized`, then `fitView`). Keep it that way: minimal copy, the canvas explains itself. Except on a fresh install (one empty canvas), a grey **Feedback** link sits at the bottom left: a new GitHub issue with the version filled in (`__PELOTA_VERSION__`, from `package.json` in `vite.config.ts`).
 
 **Serving.** `npm run dev` mounts the API into Vite. `bin/pelota.mjs` (bundled
 from `server/serve.ts` by `npm run build`) serves `dist/` and the same API on

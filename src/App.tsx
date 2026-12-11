@@ -2,6 +2,7 @@ import { NoteIcon, ProjectIcon, SmileyIcon, XIcon } from '@primer/octicons-react
 import {
   ReactFlow,
   ReactFlowProvider,
+  useNodesInitialized,
   useReactFlow,
   type NodeTypes,
   type OnNodeDrag,
@@ -22,7 +23,7 @@ import { PrimerNode } from './nodes/PrimerNode'
 import { SourceNode } from './nodes/SourceNode'
 import { isChanged } from './seen'
 import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, fitBoxes, useStore } from './store'
-import { addFile, dropFolder, startSync } from './sync'
+import { addFile, dropFolder, startSync, trySample } from './sync'
 import type { AppNode, PrimerNode as PrimerNodeType } from './types'
 
 const nodeTypes: NodeTypes = { idea: IdeaNode, source: SourceNode, primer: PrimerNode, file: FileNode, drawing: DrawingNode }
@@ -89,9 +90,23 @@ export default function App() {
 function Board() {
   const nodes = useStore((s) => s.nodes)
   const boardId = useStore((s) => s.boardId)
+  // A fresh install (one canvas, nothing on it) shows only its one line; any other canvas has Feedback.
+  const fresh = useStore((s) => s.boards.length <= 1) && nodes.length === 0
   const onNodesChange = useStore((s) => s.onNodesChange)
-  const { screenToFlowPosition, getInternalNode } = useReactFlow<AppNode>()
+  const { screenToFlowPosition, getInternalNode, fitView } = useReactFlow<AppNode>()
   const pointer = useRef({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+
+  // A canvas's first board is centred in view, however it came (double-click, the sample, a dropped
+  // folder, an agent), once React Flow has measured it.
+  const measured = useNodesInitialized()
+  const wasEmpty = useRef(false)
+  useEffect(() => {
+    if (nodes.length === 0) wasEmpty.current = true
+    else if (wasEmpty.current && measured) {
+      wasEmpty.current = false
+      requestAnimationFrame(() => void fitView({ padding: 0.3, maxZoom: 1 }))
+    }
+  }, [nodes.length, measured, fitView])
 
   /** Absolute rect of a box on the canvas. */
   const boxRect = useCallback(
@@ -176,6 +191,20 @@ function Board() {
     },
     [screenToFlowPosition, boxAt],
   )
+
+  /** Try a sample board: made in the middle of the screen, then selected. */
+  const sample = useCallback(async () => {
+    const store = useStore.getState()
+    const at = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+    try {
+      const r = await trySample(at)
+      const st = useStore.getState()
+      st.setNodes(st.nodes.map((n) => (n.selected === (n.id === r.box) ? n : { ...n, selected: n.id === r.box })))
+      st.bringToFront(r.box)
+    } catch (err) {
+      store.showToast(err instanceof Error ? err.message : "Couldn't make the sample board", { tone: 'error' })
+    }
+  }, [screenToFlowPosition])
 
   /** Images and text files (dropped, pasted or picked) become cards in a box. */
   const addFoldersAt = useCallback(
@@ -481,9 +510,15 @@ function Board() {
         <TidyBar />
       </ReactFlow>
       {pencil && <PencilLayer onDone={commitSketch} />}
-      {nodes.length === 0 && <p className="board-empty">Drop a project folder here, or double-click to add a board</p>}
-      {nodes.length > 0 && (
-        // Not in an empty canvas: a fresh install shows only its one line.
+      {nodes.length === 0 && (
+        <p className="board-empty">
+          Drop a project folder here, or double-click to add a board.{' '}
+          <button className="sample-link" onClick={sample}>
+            Try a sample board
+          </button>
+        </p>
+      )}
+      {!fresh && (
         <a className="feedback" href={FEEDBACK} target="_blank" rel="noreferrer">
           <SmileyIcon size={16} />
           Feedback

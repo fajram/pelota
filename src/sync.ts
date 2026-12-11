@@ -322,6 +322,14 @@ export async function dropFolder(name: string, entries: string[], at: { x: numbe
   return dropped
 }
 
+/** Try a sample board: a tiny project with a task left on its board (server/sample.ts), centred on `at`. */
+export async function trySample(at: { x: number; y: number }) {
+  await flush()
+  const r = await api<{ box: string; existed: boolean }>('/sample', { canvas: useStore.getState().boardId, ...at })
+  await refresh()
+  return r
+}
+
 export const revealFolder = (box: string) => api('/box', { op: 'reveal-folder', box })
 /** Open a file card in its own app. */
 export const openFile = (id: string) => api('/open', { id })

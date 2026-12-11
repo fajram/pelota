@@ -5340,9 +5340,9 @@ function superRefine(fn, params) {
 }
 
 // server/connect.ts
-const ROOT$3 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
-const RUN$1 = join(ROOT$3, "plugin/server/run.sh");
-const MCP$1 = join(ROOT$3, "plugin/server/pelota-mcp.mjs");
+const ROOT$4 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const RUN$1 = join(ROOT$4, "plugin/server/run.sh");
+const MCP$1 = join(ROOT$4, "plugin/server/pelota-mcp.mjs");
 const run$2 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e4 }, (err, stdout, stderr) => resolve({
 	ok: !err,
 	out: `${stdout}${stderr}`
@@ -5396,7 +5396,7 @@ When the \`pelota\` MCP tools are available:
 * agents do it the same way.
 */
 function codexSkillText(command) {
-	const file = read(join(ROOT$3, "plugin", "commands", `${command}.md`));
+	const file = read(join(ROOT$4, "plugin", "commands", `${command}.md`));
 	const description = /^description: (.+)$/m.exec(file)?.[1] ?? "";
 	const body = file.replace(/^---[\s\S]*?---\s*/, "").replace(" (\"$ARGUMENTS\")", "").trim();
 	return `---\nname: pelota-${command}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`;
@@ -5418,7 +5418,7 @@ const tomlTools = `tools = { ${[
 const tomlSection = `[mcp_servers.pelota]\ncommand = "sh"\nargs = [${JSON.stringify(RUN$1)}, ${JSON.stringify(MCP$1)}]\n${tomlTools}\n`;
 const withoutSection = (toml) => toml.replace(/^\[mcp_servers\.(?:pelota|primer)\][\s\S]*?(?=^\[|(?![\s\S]))/gm, "").trimEnd();
 const withoutGuide = (md) => md.replace(/\n*<!-- (?:pelota|primer):begin -->[\s\S]*?<!-- (?:pelota|primer):end -->\n*/g, "\n").trim();
-const hookCommand = (script) => `sh ${JSON.stringify(RUN$1)} ${JSON.stringify(join(ROOT$3, "plugin/server", script))}`;
+const hookCommand = (script) => `sh ${JSON.stringify(RUN$1)} ${JSON.stringify(join(ROOT$4, "plugin/server", script))}`;
 const CODEX_HOOKS = {
 	SessionStart: { hooks: [{
 		type: "command",
@@ -5518,7 +5518,7 @@ async function connectAgent(id) {
 			"plugin",
 			"marketplace",
 			"add",
-			ROOT$3
+			ROOT$4
 		]);
 		let r = add.ok || /already/i.test(add.out) ? await run$2("claude", [
 			"plugin",
@@ -5676,10 +5676,10 @@ function refreshClaudePlugin() {
 		const copy = pluginCopy();
 		if (!copy) return false;
 		const known = marketplacePath();
-		const moved = !!known && !samePath(known, ROOT$3);
-		if (!moved && sameFiles(join(ROOT$3, "plugin"), copy)) return false;
+		const moved = !!known && !samePath(known, ROOT$4);
+		if (!moved && sameFiles(join(ROOT$4, "plugin"), copy)) return false;
 		const from = (await listedPlugin())?.readFromFolder;
-		if (!moved && from && samePath(from, join(ROOT$3, "plugin"))) return false;
+		if (!moved && from && samePath(from, join(ROOT$4, "plugin"))) return false;
 		await run$2("claude", [
 			"plugin",
 			"uninstall",
@@ -5695,7 +5695,7 @@ function refreshClaudePlugin() {
 			"plugin",
 			"marketplace",
 			"add",
-			ROOT$3
+			ROOT$4
 		], [
 			"plugin",
 			"install",
@@ -5747,6 +5747,59 @@ function boxSources(board, boxId) {
 // server/errors.ts
 /** An error worth showing the person or the agent as it is (not a crash). */
 var PrimerError = class extends Error {};
+
+// src/tidy.ts
+const TIDY_GAP = 16;
+/** The cards' own positions if they already are a masonry of `cols` columns from (left, top), else null. */
+function masonryAsIs(cards, left, top, cols, first, gap = 16) {
+	const placed = [...cards].sort((a, b) => a.y - b.y || a.x - b.x);
+	if (first && placed[0].id !== first) return null;
+	const same = masonry(placed, left, top, cols, gap);
+	return cards.every((c) => same.get(c.id).x === c.x && same.get(c.id).y === c.y) ? same : null;
+}
+/**
+* Masonry for `cards` in reading order (`first` leading, if given), unless they already are one:
+* then where they are, so tidying twice changes nothing. (Masonry places each card no higher than
+* the one before, leftmost first, so sorting by top then left gives back its order.)
+*/
+function pack(cards, left, top, cols, first, gap = 16) {
+	const same = masonryAsIs(cards, left, top, cols, first, gap);
+	if (same) return same;
+	const order = readingOrder(cards);
+	const at = order.findIndex((c) => c.id === first);
+	if (at > 0) order.unshift(...order.splice(at, 1));
+	return masonry(order, left, top, cols, gap);
+}
+/** Top to bottom, then left to right: cards whose tops are within half the shortest card share a row. */
+function readingOrder(cards) {
+	const minH = Math.min(...cards.map((c) => c.h));
+	const rows = [];
+	for (const c of [...cards].sort((a, b) => a.y - b.y)) {
+		const row = rows.at(-1);
+		if (row && c.y - row[0].y < minH / 2) row.push(c);
+		else rows.push([c]);
+	}
+	return rows.flatMap((r) => r.sort((a, b) => a.x - b.x));
+}
+/**
+* Masonry: each card in turn goes to the shortest column (leftmost first), columns as wide as the
+* widest card, from (left, top). Used by Tidy and by agents' arrange_board.
+*/
+function masonry(order, left, top, cols, gap = 16) {
+	const out = /* @__PURE__ */ new Map();
+	const n = Math.max(1, Math.min(order.length, cols));
+	const colW = Math.max(...order.map((c) => c.w));
+	const heights = Array(n).fill(top);
+	for (const c of order) {
+		const col = heights.indexOf(Math.min(...heights));
+		out.set(c.id, {
+			x: left + col * (colW + gap),
+			y: heights[col]
+		});
+		heights[col] += c.h + gap;
+	}
+	return out;
+}
 
 // server/place.ts
 const PAD = 24;
@@ -5803,6 +5856,42 @@ function place(board, boxId, node) {
 		parentId: boxId,
 		position
 	};
+}
+const GAP = 16;
+const MIN_H = 260;
+/**
+* Tidy a whole board: the same masonry as Tidy on the canvas (src/tidy.ts), in reading order with
+* AGENTS.md first, as many columns as fit the board's width. The board grows to fit, and its height
+* fits them. Returns how many cards moved.
+*/
+function arrange(board, boxId) {
+	const box = board.nodes.find((n) => n.id === boxId);
+	const cards = childrenOf(board, boxId);
+	if (!cards.length) return 0;
+	const rects = cards.map((n) => ({
+		id: n.id,
+		x: n.position.x,
+		y: n.position.y,
+		...estimateSize(n)
+	}));
+	const colW = Math.max(...rects.map((r) => r.w));
+	const inner = (box.width ?? 420) - 48;
+	const guide = cards.find((n) => n.type === "file" && n.data.guide)?.id;
+	const at = pack(rects, PAD, HEADER, Math.floor((inner + GAP) / (colW + GAP)), guide);
+	let moved = 0;
+	let right = 0;
+	let bottom = HEADER;
+	for (const n of cards) {
+		const p = at.get(n.id);
+		if (n.position.x !== p.x || n.position.y !== p.y) moved++;
+		n.position = p;
+		const { w, h } = estimateSize(n);
+		right = Math.max(right, p.x + w);
+		bottom = Math.max(bottom, p.y + h);
+	}
+	box.width = Math.max(box.width ?? 420, right + PAD);
+	box.height = Math.max(MIN_H, bottom + PAD);
+	return moved;
 }
 
 // server/folders.ts
@@ -7043,6 +7132,30 @@ function boxForFolder(state, dir) {
 	}
 	return best?.ref ?? null;
 }
+const stamp = (by) => ({
+	by: by.trim() || "Agent",
+	at: (/* @__PURE__ */ new Date()).toISOString()
+});
+function addNote(state, boxRef, text, by) {
+	const ref = findBox(state, boxRef);
+	const node = place(ref.board, ref.box.id, {
+		id: randomUUID(),
+		type: "idea",
+		position: {
+			x: 0,
+			y: 0
+		},
+		data: {
+			text: text.trim(),
+			...stamp(by)
+		}
+	});
+	ref.board.nodes.push(node);
+	return {
+		ref,
+		id: node.id
+	};
+}
 /** Files from before post-its replaced the handoff log: turn recent entries into signed post-its. */
 function migrateLogs(state) {
 	let changed = false;
@@ -7545,10 +7658,10 @@ function endWithPelota() {
 }
 
 // server/launch.ts
-const ROOT$2 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
-const RUN = join(ROOT$2, "plugin/server/run.sh");
-const MCP = join(ROOT$2, "plugin/server/pelota-mcp.mjs");
-const IMPORTER = join(ROOT$2, "plugin/server/pelota-codex-import.mjs");
+const ROOT$3 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const RUN = join(ROOT$3, "plugin/server/run.sh");
+const MCP = join(ROOT$3, "plugin/server/pelota-mcp.mjs");
+const IMPORTER = join(ROOT$3, "plugin/server/pelota-codex-import.mjs");
 const run$1 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e5 }, (err, stdout) => resolve({
 	ok: !err,
 	out: stdout.trim()
@@ -7870,6 +7983,297 @@ async function dropFolder(o) {
 	};
 }
 
+// server/files.ts
+const PREVIEW = 400;
+const previewOf = (text) => text.slice(0, PREVIEW);
+/** Absolute path of a card's file (a sketch's SVG too). */
+function pathOf(state, id) {
+	const p = pathOfCard(state, id);
+	if (!p) throw new PrimerError("That card isn't saved yet.");
+	return p;
+}
+const SIZE = {
+	text: {
+		w: 200,
+		h: 132
+	},
+	conversation: {
+		w: 200,
+		h: 132
+	},
+	other: {
+		w: 200,
+		h: 96
+	}
+};
+/**
+* Add a file to a box, or update the one with the same name (or, for conversations, the same
+* session). Writes the bytes into the box's folder. Returns the node.
+*/
+function putFile(state, boxRef, file, bytes, opts = {}) {
+	const ref = findBox(state, boxRef);
+	if (ref.box.data.missing) throw new PrimerError(`The folder of "${ref.box.data.title}" is missing. Choose it again on the board first.`);
+	const size = Buffer.byteLength(bytes);
+	if (size > 2e7) throw new PrimerError("That file is too big (20 MB at most).");
+	const name = safeName(file.name, file.kind === "image" ? "Image.png" : "Untitled.md");
+	const kind = file.kind === "conversation" ? "conversation" : file.kind ?? kindOf(name);
+	const at = (/* @__PURE__ */ new Date()).toISOString();
+	const existing = childrenOf(ref.board, ref.box.id).find((n) => n.type === "file" && (file.session ? n.data.session === file.session : opts.replace === true && n.data.name === name && n.data.kind === kind && !n.data.guide));
+	const data = {
+		name: existing?.data.name ?? name,
+		kind,
+		...kind === "text" || kind === "conversation" ? { preview: previewOf(bytes.toString()) } : {},
+		size,
+		at,
+		...file.by ? { by: file.by } : {},
+		...file.session ? { session: file.session } : {}
+	};
+	let node;
+	if (existing) {
+		existing.data = data;
+		node = existing;
+	} else {
+		const diagram = kind === "text" && diagramIn(bytes.toString(), extOf(name));
+		const dims = opts.size ?? (kind === "image" ? imageCardSize(Buffer.from(bytes), name) : diagram ? DIAGRAM_SIZE : SIZE[kind] ?? SIZE.text);
+		const fresh = {
+			id: randomUUID(),
+			type: "file",
+			position: {
+				x: 0,
+				y: 0
+			},
+			width: dims.w,
+			height: dims.h,
+			data
+		};
+		node = place(ref.board, ref.box.id, fresh);
+		ref.board.nodes.push(node);
+	}
+	const path = pathOfCard(state, node.id) ?? claimPath(state, ref.box.id, node);
+	node.data = {
+		...node.data,
+		name: basename(path)
+	};
+	writeIfChanged(path, bytes);
+	return {
+		ref,
+		node,
+		created: !existing
+	};
+}
+function findFile(state, id) {
+	for (const b of state.boards) {
+		const n = b.nodes.find((x) => x.id === id);
+		if (n?.type === "file") return n;
+	}
+	throw new PrimerError(`No file with id "${id}". Call get_board to see the board's files and their ids.`);
+}
+/** Replace a text file's contents (the app's editor, or an agent). */
+function writeText(state, id, text, by) {
+	const node = findFile(state, id);
+	if (node.data.kind !== "text" && node.data.kind !== "conversation") throw new PrimerError(`${node.data.name} isn't a text file.`);
+	const path = pathOf(state, id);
+	if (!(node.data.guide && !text.trim() && !existsSync(path))) writeIfChanged(path, text);
+	node.data = {
+		...node.data,
+		preview: previewOf(text),
+		size: Buffer.byteLength(text),
+		at: (/* @__PURE__ */ new Date()).toISOString(),
+		...by ? { by } : {}
+	};
+	if (!by) delete node.data.by;
+	return node;
+}
+function renameFile(state, id, name) {
+	const node = findFile(state, id);
+	if (node.data.guide) throw new PrimerError(`${node.data.name} is the board's instructions; it keeps its name.`);
+	const next = safeName(name, node.data.name);
+	if (next === node.data.name) return node;
+	const from = pathOf(state, id);
+	const to = join(dirname(from), next);
+	if (existsSync(to)) throw new PrimerError(`There's already a file called ${next}.`);
+	if (existsSync(from)) renameSync(from, to);
+	relocate(state, id, join(dirname(locsOf(state).get(id).rel), next));
+	node.data = {
+		...node.data,
+		name: next
+	};
+	return node;
+}
+/** A card's bytes for serving or an agent (null if missing). */
+function readBytes(state, id) {
+	const node = findFile(state, id);
+	try {
+		return {
+			node,
+			bytes: readFileSync(pathOf(state, id))
+		};
+	} catch {
+		return null;
+	}
+}
+
+// server/sample.ts
+const TITLE = "Tip calculator";
+/** Pelota's own folder: the repo (server/sample.ts) or the package (bin/pelota.mjs). */
+const ROOT$2 = fileURLToPath(new URL("..", import.meta.url));
+/** The photo, from public/ (the repo) or dist/ (the built app, which the build copies it into). */
+function photo() {
+	for (const dir of ["public", "dist"]) {
+		const p = join(ROOT$2, dir, "sample", "casio.jpg");
+		if (existsSync(p)) return readFileSync(p);
+	}
+	return null;
+}
+const FILES = {
+	"AGENTS.md": `# Tip calculator
+
+Pelota's sample project: a tiny tip calculator in plain JavaScript.
+
+- Keep it dependency-free.
+- Run the tests with \`node --test\` before you finish.
+- Keep the Pelota board current: when you finish a task, update its post-it with what's next.
+`,
+	"package.json": `${JSON.stringify({
+		name: "tip-calculator",
+		private: true,
+		type: "module",
+		scripts: { test: "node --test" }
+	}, null, 2)}\n`,
+	"tip.js": `// The tip on a bill, and the total with it, rounded to the cent.
+
+export function tip(bill, percent) {
+  if (bill < 0 || percent < 0) throw new RangeError('The bill and the percentage must not be negative')
+  return Math.round(bill * percent) / 100
+}
+
+export function total(bill, percent) {
+  return Math.round((bill + tip(bill, percent)) * 100) / 100
+}
+`,
+	"tip.test.js": `import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { tip, total } from './tip.js'
+
+test('18% of $50 is $9', () => assert.equal(tip(50, 18), 9))
+test('20% of $80 is $16', () => assert.equal(tip(80, 20), 16))
+test('the total includes the tip', () => assert.equal(total(50, 18), 59))
+test('a negative bill is refused', () => assert.throws(() => tip(-1, 18), RangeError))
+`
+};
+/** The conversation that left the next step on the board, as Pelota saves Claude Code's. */
+function conversation(at) {
+	return `# Claude Code — ${at.toLocaleString("en-US", {
+		month: "short",
+		day: "numeric",
+		year: "numeric",
+		hour: "numeric",
+		minute: "2-digit"
+	})}
+
+**You:** make a tip calculator: the tip and the total, rounded to the cent
+
+**Claude Code:** Added \`tip()\` and \`total()\` in tip.js, with 4 tests. They pass with \`node --test\`, and there are no dependencies.
+
+**You:** what's next?
+
+**Claude Code:** Splitting the bill between people. The catch is the cents: $100 split 3 ways is $33.34 + $33.33 + $33.33, so the shares have to add up to the total. I've left it on the board as the next step for whoever picks it up.
+`;
+}
+const pad = (n) => String(n).padStart(2, "0");
+/** A folder for the sample that isn't something else: the sample's own, or a new one. */
+function folderFor() {
+	for (let i = 1;; i++) {
+		const folder = join(workspaceRoot(), i === 1 ? TITLE : `${TITLE} ${i}`);
+		if (!existsSync(folder) || readdirSync(folder).length === 0 || existsSync(join(folder, "pelota", ".board.json"))) return folder;
+	}
+}
+/** Make the sample board on a canvas, centred on `at`, or find the one already made. */
+function makeSample(o) {
+	const state = readState();
+	const made = allBoxes(state).find((b) => b.box.data.folder.startsWith(join(workspaceRoot(), TITLE)) && existsSync(join(b.box.data.folder, "tip.js")));
+	if (made) return {
+		box: made.box.id,
+		existed: true
+	};
+	const folder = folderFor();
+	const fresh = !existsSync(join(folder, "pelota", ".board.json"));
+	if (fresh) {
+		mkdirSync(folder, { recursive: true });
+		for (const [name, text] of Object.entries(FILES)) writeFileSync(join(folder, name), text);
+		try {
+			const git = (...args) => execFileSync("git", args, {
+				cwd: folder,
+				stdio: "ignore"
+			});
+			git("init", "-q");
+			git("add", "AGENTS.md", "package.json", "tip.js", "tip.test.js");
+			git("-c", "user.name=Pelota", "-c", "user.email=sample@pelota.dev", "commit", "-q", "-m", "Tip and total, rounded to the cent");
+		} catch {}
+	}
+	const { result } = mutate((s) => {
+		const ref = createBox(s, {
+			title: TITLE,
+			board: o.canvas,
+			folder
+		}).ref;
+		if (fresh) {
+			const mine = addNote(s, ref.box.id, "Keep it dependency-free", "You");
+			const note = ref.board.nodes.find((n) => n.id === mine.id);
+			if (note) note.data = { text: "Keep it dependency-free" };
+			addNote(s, ref.box.id, "Rounding is in, 4 tests pass. Next: split the bill between people, with shares that add up to the total", "Claude Code");
+			const at = /* @__PURE__ */ new Date(Date.now() - 36e5);
+			const name = `Claude Code ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`;
+			putFile(s, ref.box.id, {
+				name,
+				kind: "conversation",
+				by: "Claude Code"
+			}, conversation(at));
+		}
+		return ref.box.id;
+	});
+	mutate((s) => {
+		const { board, box } = findBox(s, result);
+		if (fresh) {
+			box.width = 2 * Math.max(...childrenOf(board, box.id).map((n) => estimateSize(n).w)) + 16 + 48;
+			arrange(board, box.id);
+			const jpg = photo();
+			if (jpg) {
+				const cards = childrenOf(board, box.id);
+				const top = Math.min(...cards.map((n) => n.position.y));
+				const left = Math.min(...cards.map((n) => n.position.x));
+				const { node: pic } = putFile(s, box.id, {
+					name: "Casio calculator.jpg",
+					kind: "image"
+				}, jpg, { size: {
+					w: 200,
+					h: 352
+				} });
+				const shift = (pic.width ?? 200) + 16;
+				for (const n of cards) n.position = {
+					x: n.position.x + shift,
+					y: n.position.y
+				};
+				pic.position = {
+					x: left,
+					y: top
+				};
+				const all = [...cards, pic];
+				box.width = Math.max(...all.map((n) => n.position.x + estimateSize(n).w)) + 24;
+				box.height = Math.max(...all.map((n) => n.position.y + estimateSize(n).h)) + 24;
+			}
+		}
+		box.position = {
+			x: Math.round(o.x - (box.width ?? 420) / 2),
+			y: Math.round(o.y - (box.height ?? 260) / 2)
+		};
+	});
+	return {
+		box: result,
+		existed: false
+	};
+}
+
 // server/login.ts
 const LOGIN_LABEL = "dev.pelota.server";
 const ROOT$1 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
@@ -8162,136 +8566,6 @@ async function handOffToLoginItem(url) {
 		await new Promise((r) => setTimeout(r, 100));
 	}
 	return false;
-}
-
-// server/files.ts
-const PREVIEW = 400;
-const previewOf = (text) => text.slice(0, PREVIEW);
-/** Absolute path of a card's file (a sketch's SVG too). */
-function pathOf(state, id) {
-	const p = pathOfCard(state, id);
-	if (!p) throw new PrimerError("That card isn't saved yet.");
-	return p;
-}
-const SIZE = {
-	text: {
-		w: 200,
-		h: 132
-	},
-	conversation: {
-		w: 200,
-		h: 132
-	},
-	other: {
-		w: 200,
-		h: 96
-	}
-};
-/**
-* Add a file to a box, or update the one with the same name (or, for conversations, the same
-* session). Writes the bytes into the box's folder. Returns the node.
-*/
-function putFile(state, boxRef, file, bytes, opts = {}) {
-	const ref = findBox(state, boxRef);
-	if (ref.box.data.missing) throw new PrimerError(`The folder of "${ref.box.data.title}" is missing. Choose it again on the board first.`);
-	const size = Buffer.byteLength(bytes);
-	if (size > 2e7) throw new PrimerError("That file is too big (20 MB at most).");
-	const name = safeName(file.name, file.kind === "image" ? "Image.png" : "Untitled.md");
-	const kind = file.kind === "conversation" ? "conversation" : file.kind ?? kindOf(name);
-	const at = (/* @__PURE__ */ new Date()).toISOString();
-	const existing = childrenOf(ref.board, ref.box.id).find((n) => n.type === "file" && (file.session ? n.data.session === file.session : opts.replace === true && n.data.name === name && n.data.kind === kind && !n.data.guide));
-	const data = {
-		name: existing?.data.name ?? name,
-		kind,
-		...kind === "text" || kind === "conversation" ? { preview: previewOf(bytes.toString()) } : {},
-		size,
-		at,
-		...file.by ? { by: file.by } : {},
-		...file.session ? { session: file.session } : {}
-	};
-	let node;
-	if (existing) {
-		existing.data = data;
-		node = existing;
-	} else {
-		const diagram = kind === "text" && diagramIn(bytes.toString(), extOf(name));
-		const dims = opts.size ?? (kind === "image" ? imageCardSize(Buffer.from(bytes), name) : diagram ? DIAGRAM_SIZE : SIZE[kind] ?? SIZE.text);
-		const fresh = {
-			id: randomUUID(),
-			type: "file",
-			position: {
-				x: 0,
-				y: 0
-			},
-			width: dims.w,
-			height: dims.h,
-			data
-		};
-		node = place(ref.board, ref.box.id, fresh);
-		ref.board.nodes.push(node);
-	}
-	const path = pathOfCard(state, node.id) ?? claimPath(state, ref.box.id, node);
-	node.data = {
-		...node.data,
-		name: basename(path)
-	};
-	writeIfChanged(path, bytes);
-	return {
-		ref,
-		node,
-		created: !existing
-	};
-}
-function findFile(state, id) {
-	for (const b of state.boards) {
-		const n = b.nodes.find((x) => x.id === id);
-		if (n?.type === "file") return n;
-	}
-	throw new PrimerError(`No file with id "${id}". Call get_board to see the board's files and their ids.`);
-}
-/** Replace a text file's contents (the app's editor, or an agent). */
-function writeText(state, id, text, by) {
-	const node = findFile(state, id);
-	if (node.data.kind !== "text" && node.data.kind !== "conversation") throw new PrimerError(`${node.data.name} isn't a text file.`);
-	const path = pathOf(state, id);
-	if (!(node.data.guide && !text.trim() && !existsSync(path))) writeIfChanged(path, text);
-	node.data = {
-		...node.data,
-		preview: previewOf(text),
-		size: Buffer.byteLength(text),
-		at: (/* @__PURE__ */ new Date()).toISOString(),
-		...by ? { by } : {}
-	};
-	if (!by) delete node.data.by;
-	return node;
-}
-function renameFile(state, id, name) {
-	const node = findFile(state, id);
-	if (node.data.guide) throw new PrimerError(`${node.data.name} is the board's instructions; it keeps its name.`);
-	const next = safeName(name, node.data.name);
-	if (next === node.data.name) return node;
-	const from = pathOf(state, id);
-	const to = join(dirname(from), next);
-	if (existsSync(to)) throw new PrimerError(`There's already a file called ${next}.`);
-	if (existsSync(from)) renameSync(from, to);
-	relocate(state, id, join(dirname(locsOf(state).get(id).rel), next));
-	node.data = {
-		...node.data,
-		name: next
-	};
-	return node;
-}
-/** A card's bytes for serving or an agent (null if missing). */
-function readBytes(state, id) {
-	const node = findFile(state, id);
-	try {
-		return {
-			node,
-			bytes: readFileSync(pathOf(state, id))
-		};
-	} catch {
-		return null;
-	}
 }
 
 // server/running.ts
@@ -8868,6 +9142,14 @@ const handler = async (req, res, next) => {
 				const { id } = object({ id: string() }).parse(body);
 				closeTerm(id);
 				return send(res, 200, { terms: listTerms() });
+			}
+			if (path === "/sample") {
+				const o = object({
+					canvas: string().optional(),
+					x: number(),
+					y: number()
+				}).parse(body);
+				return send(res, 200, makeSample(o));
 			}
 			if (path === "/drop-folder") {
 				const o = object({

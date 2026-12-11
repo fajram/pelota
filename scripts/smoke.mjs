@@ -304,13 +304,19 @@ try {
   await page.locator('.board-menu .board-new').click()
   await page.waitForSelector('input.board-name:focus')
   check((await page.locator('input.board-name').inputValue()) === 'Canvas #2', 'a new canvas is numbered (Canvas #2), ready to rename')
-  check((await page.locator('.board-empty').textContent()) === 'Drop a project folder here, or double-click to add a board' && (await page.locator('[role="dialog"]').count()) === 0, 'an empty canvas says how to start in one line, with no welcome screen or tips')
-  check((await page.locator('.feedback').count()) === 0, 'an empty canvas shows no Feedback link')
+  check((await page.locator('.board-empty').textContent()) === 'Drop a project folder here, or double-click to add a board. Try a sample board' && (await page.locator('.board-empty .sample-link').textContent()) === 'Try a sample board' && (await page.locator('[role="dialog"]').count()) === 0, 'an empty canvas says how to start in one line, ending with a sample board to try, and no welcome screen or tips')
+  check((await page.locator('.feedback').count()) === 1, 'a second canvas has the Feedback link even while empty (only a fresh install hides it)')
   await page.keyboard.type('Client work')
   await page.keyboard.press('Enter')
   check(await until(() => disk().boards.some((x) => x.name === 'Client work' && x.nodes.length === 0)), 'a new board is created and named on disk')
   const created = await call('create_board', { title: 'Brand refresh', canvas: 'Client work' })
   check(!created.error && (await until(() => page.locator('.primer', { hasText: 'Brand refresh' }).count().then((c) => c === 1))), 'an agent can create a box on the open board')
+  const offCentre = async (title) => {
+    const box = await page.locator('.primer', { hasText: title }).boundingBox()
+    const pane = await page.locator('.react-flow').boundingBox()
+    return Math.max(Math.abs(box.x + box.width / 2 - (pane.x + pane.width / 2)), Math.abs(box.y + box.height / 2 - (pane.y + pane.height / 2)))
+  }
+  check(await until(async () => (await offCentre('Brand refresh')) < 4), "a canvas's first board is centred in view, even one an agent made")
   {
     const href = await page.locator('a.feedback').getAttribute('href')
     const version = JSON.parse(readFileSync('package.json', 'utf8')).version
@@ -1417,6 +1423,26 @@ try {
     closeTerm(t.id)
     check(existsSync(sized) && readFileSync(sized, 'utf8').trim() === '37 61', `the panel's size reaches the agent even when sent as it starts (${existsSync(sized) ? readFileSync(sized, 'utf8').trim() : 'none'})`)
   }
+  // Try a sample board: a tiny project with one task left on its board, ready for an agent.
+  {
+    await page.locator('.board-switch').click()
+    await page.locator('.board-menu .board-new').click()
+    await page.waitForSelector('input.board-name:focus')
+    await page.keyboard.type('Try it')
+    await page.keyboard.press('Enter')
+    await page.locator('.board-empty .sample-link').click()
+    const sampleBox = page.locator('.primer', { hasText: 'Tip calculator' })
+    check(await until(() => sampleBox.count().then((c) => c === 1)), 'pressing it makes the sample board on the empty canvas')
+    check(await until(async () => (await offCentre('Tip calculator')) < 4), 'centred in view')
+    const SAMPLE = join(WORKSPACES, 'Tip calculator')
+    check(await until(() => page.locator('.idea .idea-by', { hasText: 'Claude' }).count().then((c) => c >= 1)) && (await page.locator('.idea', { hasText: 'Keep it dependency-free' }).count()) === 1 && (await page.locator('.file-card', { hasText: 'Claude Code' }).count()) >= 1 && (await until(() => page.locator('.kind-image img[alt="Casio calculator.jpg"]').evaluate((i) => i.complete && i.naturalWidth > 0).catch(() => false))), "with the person's post-it, Claude Code's next step, the conversation that left it, and a photo of an old calculator")
+    const tests = spawnSync('node', ['--test'], { cwd: SAMPLE, encoding: 'utf8' })
+    const log = spawnSync('git', ['log', '--oneline'], { cwd: SAMPLE, encoding: 'utf8' })
+    check(['AGENTS.md', 'tip.js', 'tip.test.js', 'package.json'].every((f) => existsSync(join(SAMPLE, f))) && tests.status === 0 && /pass 4/.test(tests.stdout) && log.stdout.trim().split('\n').length === 1, `its folder in ~/Pelota is a real project: its 4 tests pass and git has one commit${tests.status ? ` (${tests.stdout.slice(-300)})` : ''}`)
+    const again = await page.evaluate(async () => (await fetch('/api/sample', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ x: 0, y: 0 }) })).json())
+    check(again.existed && (await sampleBox.count()) === 1, 'asking again shows the same sample board instead of making another')
+  }
+
   // `pelota --uninstall` removes everything Pelota installed, in one go, and leaves the boards.
   {
     const H = realpathSync(mkdtempSync(join(tmpdir(), 'pelota-uninstall-')))

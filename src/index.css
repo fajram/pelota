@@ -327,6 +327,20 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
   color: var(--ink-3);
   pointer-events: none;
 }
+/* After the one line, as quiet as it: a sample board to try before linking a project. */
+.board-empty .sample-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--ink-3);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.board-empty .sample-link:hover { color: var(--ink); }
 
 /* ---------- Toolbar ---------- */
 .toolbar {
@@ -690,7 +704,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .file-card footer .avatar.tiny { width: 14px; height: 14px; font-size: 6.5px; }
 .file-card.kind-image { padding: 0; background: none; border: 0; box-shadow: none; overflow: visible; }
 .file-card.kind-image:hover { box-shadow: none; }
-.file-card.kind-image img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+.file-card.kind-image img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; border-radius: var(--r-card); }
 .file-card.kind-image.is-selected { box-shadow: 0 0 0 1.5px var(--accent); }
 .resize-line { border-color: var(--accent) !important; }
 .resize-handle { width: 9px !important; height: 9px !important; border-radius: 3px; background: var(--card) !important; border: 1.5px solid var(--accent) !important; }
@@ -924,14 +938,14 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 /* ---------- Agents panel (beside the canvas) ---------- */
 /* Light with the app, dark with the app (TermView picks the terminal's matching colours). */
 .term-panel {
-  --t-bg: #ffffff; --t-line: #e4e4e7; --t-tab: #f4f4f5; --t-ink: #18181b; --t-ink-2: #52525b; --t-ink-3: #a1a1aa; --t-hover: #e4e4e7;
+  --t-bg: #ffffff; --t-line: #e4e4e7; --t-tab: var(--bg); /* the active tab: the canvas's colour */ --t-ink: #18181b; --t-ink-2: #52525b; --t-ink-3: #a1a1aa; --t-hover: #e4e4e7;
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 20;
   display: flex; flex-direction: column;
   background: var(--t-bg); color: var(--t-ink);
   border-left: 1px solid var(--t-line);
 }
 @media (prefers-color-scheme: dark) {
-  .term-panel { --t-bg: #18181b; --t-line: #27272a; --t-tab: #27272a; --t-ink: #fafafa; --t-ink-2: #a1a1aa; --t-ink-3: #71717a; --t-hover: #3f3f46; }
+  .term-panel { --t-bg: #18181b; --t-line: #27272a; --t-tab: var(--bg); --t-ink: #fafafa; --t-ink-2: #a1a1aa; --t-ink-3: #71717a; --t-hover: #3f3f46; }
 }
 .term-resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 1; }
 .term-tabs {

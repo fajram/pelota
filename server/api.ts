@@ -16,6 +16,7 @@
 //   GET  /api/files/text?id= → { text };  GET /api/file/<id> → the file's bytes (images)
 //   POST /api/box      → { op: choose-folder | reveal-folder, box }
 //   POST /api/drop-folder → { name, entries, canvas?, x, y } → { box, folder, existed } | null   (a folder dropped on the canvas)
+//   POST /api/sample → { canvas?, x, y } → { box, existed }   (Try a sample board: server/sample.ts)
 //   POST /api/start    → { pick, canvas? } → { box, title, imported } | null   (first board, from a project folder)
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
@@ -24,6 +25,7 @@ import { z } from 'zod'
 import { agentStatuses, connectAgent, disconnectAgent, agentsFromPrimer, refreshClaudePlugin } from './connect.ts'
 import { dataFile, mutate, readState, readVersion } from './db.ts'
 import { chooseFolder, dockAgents, dropFolder, launch, openFile, revealFolder, showTerminal } from './launch.ts'
+import { makeSample } from './sample.ts'
 import { startsAtLogin, takeAutoNotice } from './login.ts'
 import { pathOf, putFile, readBytes, renameFile, writeText } from './files.ts'
 import { extOf, IMAGE_MIME } from './folders.ts'
@@ -219,6 +221,10 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         const { id } = z.object({ id: z.string() }).parse(body)
         closeTerm(id)
         return send(res, 200, { terms: listTerms() })
+      }
+      if (path === '/sample') {
+        const o = z.object({ canvas: z.string().optional(), x: z.number(), y: z.number() }).parse(body)
+        return send(res, 200, makeSample(o))
       }
       if (path === '/drop-folder') {
         const o = z.object({ name: z.string().min(1).max(255), entries: z.array(z.string().max(255)).max(2000), canvas: z.string().optional(), x: z.number(), y: z.number() }).parse(body)
