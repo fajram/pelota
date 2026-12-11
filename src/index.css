@@ -730,6 +730,22 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .image-view img { max-width: 100%; max-height: calc(100vh - 160px); border-radius: 8px; }
 
 /* ---------- Zoom ---------- */
+.feedback {
+  position: fixed;
+  left: 20px;
+  bottom: 21px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px; /* the icon's own size, so it lands on whole pixels and stays sharp */
+  font-weight: 500;
+  color: var(--ink-3);
+  text-decoration: none;
+  z-index: 10;
+}
+.feedback:hover { color: var(--ink); }
+.feedback svg { flex: none; display: block; }
 .zoom {
   position: fixed;
   right: calc(16px + var(--panel-w, 0px));

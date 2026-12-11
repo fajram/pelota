@@ -1,4 +1,4 @@
-import { NoteIcon, ProjectIcon, XIcon } from '@primer/octicons-react'
+import { NoteIcon, ProjectIcon, SmileyIcon, XIcon } from '@primer/octicons-react'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -482,9 +482,19 @@ function Board() {
       </ReactFlow>
       {pencil && <PencilLayer onDone={commitSketch} />}
       {nodes.length === 0 && <p className="board-empty">Drop a project folder here, or double-click to add a board</p>}
+      {nodes.length > 0 && (
+        // Not in an empty canvas: a fresh install shows only its one line.
+        <a className="feedback" href={FEEDBACK} target="_blank" rel="noreferrer">
+          <SmileyIcon size={16} />
+          Feedback
+        </a>
+      )}
     </div>
   )
 }
+
+/** A new GitHub issue on Pelota, with the version filled in. */
+const FEEDBACK = `https://github.com/fajram/pelota/issues/new?body=${encodeURIComponent(`\n\n---\nPelota ${__PELOTA_VERSION__}`)}`
 
 /** An icon-only toolbar button with a dark tooltip (name and shortcut), like tldraw's. */
 function ToolButton({ label, keys, on, onClick, children }: { label: string; keys?: string; on?: boolean; onClick: () => void; children: ReactNode }) {

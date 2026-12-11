@@ -305,11 +305,17 @@ try {
   await page.waitForSelector('input.board-name:focus')
   check((await page.locator('input.board-name').inputValue()) === 'Canvas #2', 'a new canvas is numbered (Canvas #2), ready to rename')
   check((await page.locator('.board-empty').textContent()) === 'Drop a project folder here, or double-click to add a board' && (await page.locator('[role="dialog"]').count()) === 0, 'an empty canvas says how to start in one line, with no welcome screen or tips')
+  check((await page.locator('.feedback').count()) === 0, 'an empty canvas shows no Feedback link')
   await page.keyboard.type('Client work')
   await page.keyboard.press('Enter')
   check(await until(() => disk().boards.some((x) => x.name === 'Client work' && x.nodes.length === 0)), 'a new board is created and named on disk')
   const created = await call('create_board', { title: 'Brand refresh', canvas: 'Client work' })
   check(!created.error && (await until(() => page.locator('.primer', { hasText: 'Brand refresh' }).count().then((c) => c === 1))), 'an agent can create a box on the open board')
+  {
+    const href = await page.locator('a.feedback').getAttribute('href')
+    const version = JSON.parse(readFileSync('package.json', 'utf8')).version
+    check(href?.startsWith('https://github.com/fajram/pelota/issues/new?') && decodeURIComponent(href).includes(`Pelota ${version}`) && (await page.locator('a.feedback').getAttribute('target')) === '_blank', 'with a board, a Feedback link opens a new GitHub issue with the version filled in')
+  }
   check(existsSync(join(WORKSPACES, 'Brand refresh', 'pelota', '.board.json')) && readFileSync(join(WORKSPACES, 'Brand refresh', 'pelota', '.gitignore'), 'utf8').includes('conversations/'), 'a board made without a folder gets ~/Pelota/<title>, with conversations kept out of git')
   await call('add_note', { board: 'Brand refresh', text: 'Collected the logo files', agent: 'ChatGPT' })
   check(await until(() => page.locator('.idea .idea-by', { hasText: 'ChatGPT' }).count().then((c) => c === 1)), 'agents can sign as another tool')

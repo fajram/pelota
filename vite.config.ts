@@ -1,5 +1,5 @@
 import react from '@vitejs/plugin-react'
-import { readdirSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { defineConfig } from 'vite'
 import { apiPlugin } from './server/api.ts'
@@ -24,4 +24,6 @@ export default defineConfig({
   // Pre-bundle the icon set with React from the start, so a dev server never loads two copies of React.
   optimizeDeps: { include: ['@primer/octicons-react'], rolldownOptions: { plugins: [mermaidWithoutElk()] } },
   resolve: { dedupe: ['react', 'react-dom'] },
+  // The version the feedback link fills in.
+  define: { __PELOTA_VERSION__: JSON.stringify(JSON.parse(readFileSync('package.json', 'utf8')).version) },
 })
