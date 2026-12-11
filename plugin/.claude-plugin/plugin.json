@@ -1,6 +1,6 @@
 {
   "name": "pelota",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Keep project context (AGENTS.md, post-its, sources) in Pelota and load it into every Claude Code session, so no agent starts from scratch.",
   "license": "UNLICENSED",
   "keywords": ["context", "memory", "post-its", "mcp"]
