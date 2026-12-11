@@ -13,6 +13,7 @@ import { FileViewer } from './components/FileViewer'
 import { ZoomControl } from './components/ZoomControl'
 import { PencilLayer } from './components/PencilLayer'
 import { TidyBar } from './components/TidyBar'
+import { TerminalPanel } from './components/TerminalPanel'
 import { pathOf } from './sketch'
 import { DrawingNode } from './nodes/DrawingNode'
 import { DocIcon, FileNode, ImageIcon, PencilIcon, PlugIcon } from './nodes/FileNode'
@@ -79,6 +80,7 @@ export default function App() {
       {offline && <p className="offline">Not saving: Pelota isn't running</p>}
       <ZoomControl />
       <FileViewer />
+      <TerminalPanel />
       <Toast />
     </ReactFlowProvider>
   )

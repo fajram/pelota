@@ -114,8 +114,19 @@ post-its current (add decisions and next steps, update what changed, remove
 what's done). One place to look, no history to wade through. Old files with
 a `log` are migrated to signed post-its (`migrateLogs`).
 
-**Drag an agent onto a board to open it there** (`AgentDock`, `server/launch.ts`):
-Terminal agents run in a new Terminal window in the board's folder (a
+**Drag an agent onto a board to open it there** (`AgentDock`, `server/launch.ts`): it runs in
+the **agents panel** beside the canvas (`TerminalPanel`, `TermView`: xterm.js, loaded only when a
+panel opens), a tab per agent, in a real terminal from macOS's own `script` (`server/terminal.ts`;
+no compiled dependency: `cat` feeds it through a pipe, and resizing is `stty` on its tty, which the
+session writes to a file). The server keeps sessions running and their recent output, so a reload
+reattaches (`/api/terms`, `/api/term/stream`); closing a tab ends the agent, and so does Pelota
+stopping. The canvas, top bar and zoom move left by `--panel-w`. Holding ⌥ while dropping opens a
+Terminal window instead (the drag label says which, and changes with ⌥); the **⋯** after the agents (`DockMenu`)
+chooses where they open, side panel or Terminal (`pelota.agentsIn` in localStorage), and ⌥ then opens
+the other. The panel is dark in both modes. While it's hidden, or agents run in Terminal, a button at the top right says
+how many agents are running on the boards (`server/running.ts`, `/api/running`: Claude Code and Codex
+processes whose working folder is a board's, wherever they run); pressing it shows the panel, or
+brings Terminal forward. In a Terminal window: there, agents run in the board's folder (a
 self-deleting `.command` file), Codex starts with a one-line message ("Load the Pelota board …"); how to load it, report
 only what's on the board and then wait goes in `-c developer_instructions`, with Pelota's MCP server
 (`-c mcp_servers.pelota…`). A Codex that isn't connected yet is connected first (`codexConnected`).
@@ -229,7 +240,8 @@ src/store.ts          UI state (Zustand), fitBoxes
 src/App.tsx           canvas, keyboard, paste/drop, drag-to-reparent
 src/nodes/            IdeaNode, SourceNode, PrimerNode (the box)
 src/nodes/            … FileNode (text, images, conversations), DrawingNode (sketches)
-src/components/       BoardBar, FileViewer, PencilLayer, AgentDock, ChangedMark, Diagram, FloatingTip, TidyBar
+src/components/       BoardBar, FileViewer, PencilLayer, AgentDock, ChangedMark, Diagram, FloatingTip, TidyBar,
+                      TerminalPanel + TermView (the agents panel)
 src/tidy.ts           Tidy for selected cards: line up, or masonry columns
 src/seen.ts           what changed since you last looked (per board, in localStorage)
 server/folders.ts     boards as folders: assemble, persist, renames, migration, moveBoard
@@ -238,6 +250,8 @@ server/files.ts       file cards (putFile, writeText, renameFile), box Markdown 
 server/conversations.ts  transcripts → Markdown (Claude Code, Codex)
 server/connect.ts     detect and connect agents (one click)
 server/launch.ts      open an agent on a box (dock drag-and-drop)
+server/terminal.ts    agents' terminal sessions for the panel (script, stty, recent output)
+server/running.ts     which agents are running on the boards (ps, lsof), for the running count
 server/db.ts          the index, the lock, readState / mutate
 server/ops.ts         operations (findBox by id or title, applyPatch, …)   server/place.ts  where new cards go
 server/mcp.ts         MCP server        server/hook.ts   SessionStart hook (Claude Code and Codex)
@@ -303,6 +317,8 @@ over: `server/migrate.ts` (`~/.primer` → `~/.pelota`, `~/Primer` → `~/Pelota
 - **React Flow hides new nodes until they're measured**, so `autoFocus` does
   nothing on them. Use `useFocusWhenVisible`.
 - Inputs inside nodes need the `nodrag` class (and `nowheel` if they scroll).
+- `npm run dev` re-imports server code when it changes, so state that must outlive that (the
+  panel's running sessions in `server/terminal.ts`) is kept on `globalThis`.
 - Node 26 runs `server/*.ts` directly (type stripping), so imports need the
   `.ts` extension and no TS-only syntax (enums, parameter properties).
 

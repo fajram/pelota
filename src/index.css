@@ -72,7 +72,7 @@ button { cursor: pointer; }
 .placeholder { color: var(--ink-3); }
 
 /* ---------- Canvas ---------- */
-.board { position: fixed; inset: 0; isolation: isolate; } /* card layers stay under the bars and dialogs */
+.board { position: fixed; inset: 0 var(--panel-w, 0px) 0 0; isolation: isolate; } /* card layers stay under the bars and dialogs */
 .react-flow {
   --xy-background-color: var(--bg);
   --xy-selection-background-color: var(--accent-soft);
@@ -265,7 +265,7 @@ form.source .button { justify-self: end; }
 .topbar {
   position: fixed;
   top: 14px;
-  left: 50%;
+  left: calc((100% - var(--panel-w, 0px)) / 2);
   translate: -50% 0;
   display: flex;
   align-items: center;
@@ -458,7 +458,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 /* ---------- Toast ---------- */
 .toast {
   position: fixed;
-  left: 50%;
+  left: calc((100% - var(--panel-w, 0px)) / 2);
   bottom: 112px;
   translate: -50% 0;
   display: flex;
@@ -578,7 +578,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 
 /* ---------- Board bar extras ---------- */
 /* Pelota's server isn't reachable: said under the top bar, and the agents can't be opened. */
-.offline { position: fixed; top: 72px; left: 50%; translate: -50% 0; margin: 0; z-index: 15; font-size: 12px; color: #e5484d; white-space: nowrap; pointer-events: none; }
+.offline { position: fixed; top: 72px; left: calc((100% - var(--panel-w, 0px)) / 2); translate: -50% 0; margin: 0; z-index: 15; font-size: 12px; color: #e5484d; white-space: nowrap; pointer-events: none; }
 .dock.is-offline { pointer-events: none; }
 .dock.is-offline .dock-agent { filter: grayscale(1); opacity: 0.35; }
 .loading { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; color: var(--ink-3); }
@@ -612,6 +612,13 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
   touch-action: none;
 }
 .dock-agent:hover { background: var(--hover); }
+.dock-more-wrap { display: flex; } /* the menu hangs from the dock itself, like the Canvas menu from its bar */
+.dock-more { position: relative; display: grid; place-items: center; width: 30px; height: 30px; margin: auto 2px; padding: 0; border: 0; border-radius: var(--r-button); background: none; color: var(--ink-3); } /* the Canvas menu's caret: same size, same square */
+.dock-more:hover, .dock-more[aria-expanded='true'] { background: var(--hover); color: var(--ink); }
+.menu.dock-menu { top: calc(100% + 8px); bottom: auto; left: auto; right: 0; min-width: 200px; z-index: 40; }
+.menu-heading { margin: 4px 8px 4px; font-size: 11.5px; font-weight: 600; color: var(--ink-3); }
+.menu .menu-check { margin-left: auto; color: var(--accent); }
+.menu-note { margin: 6px 8px 4px; font-size: 11.5px; color: var(--ink-3); }
 .dock-agent.is-dragging { opacity: 0.4; }
 .dock-agent .avatar { position: relative; width: 30px; height: 30px; font-size: 12px; }
 .agent-ghost {
@@ -624,7 +631,8 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
   pointer-events: none;
 }
 .agent-ghost .avatar { width: 34px; height: 34px; font-size: 12px; box-shadow: var(--shadow-lg); }
-.ghost-label { padding: 3px 8px; border-radius: 99px; background: var(--ink); color: var(--bg); font-size: 12px; font-weight: 600; }
+.ghost-label { display: grid; padding: 4px 10px 5px; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: 12px; font-weight: 600; line-height: 1.3; }
+.ghost-label small { font-size: 10.5px; font-weight: 500; opacity: 0.65; }
 
 /* Who has worked in a box (from signed post-its) */
 .box-agents { display: flex; flex: none; }
@@ -724,7 +732,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 /* ---------- Zoom ---------- */
 .zoom {
   position: fixed;
-  right: 16px;
+  right: calc(16px + var(--panel-w, 0px));
   bottom: 16px;
   display: flex;
   align-items: center;
@@ -894,3 +902,43 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .diagram { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .diagram svg { width: 100% !important; height: 100% !important; max-width: 100% !important; }
 .diagram.is-loading { opacity: 0; }
+
+/* ---------- Agents panel (beside the canvas) ---------- */
+/* Dark in both modes, like a terminal app. */
+.term-panel {
+  --t-bg: #18181b; --t-line: #27272a; --t-tab: #27272a; --t-ink: #fafafa; --t-ink-2: #a1a1aa; --t-ink-3: #71717a; --t-hover: #3f3f46;
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 20;
+  display: flex; flex-direction: column;
+  background: var(--t-bg); color: var(--t-ink);
+  border-left: 1px solid var(--t-line);
+}
+.term-resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 1; }
+.term-tabs {
+  display: flex; align-items: stretch; gap: 2px; height: 40px; padding: 6px 6px 0;
+  border-bottom: 1px solid var(--t-line); overflow-x: auto; flex: none;
+}
+.term-tab {
+  display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 240px; padding: 0 6px 0 12px;
+  border-radius: 6px 6px 0 0; font-size: 12px; color: var(--t-ink-2); cursor: default; user-select: none;
+}
+.term-tab:hover { color: var(--t-ink); }
+.term-tab.is-active { background: var(--t-tab); color: var(--t-ink); }
+.term-tab-name { font-weight: 600; white-space: nowrap; }
+.term-tab-board { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t-ink-3); }
+.term-tab.is-exited .term-tab-name { color: var(--t-ink-3); font-weight: 500; }
+.term-tab-close, .term-hide {
+  display: grid; place-items: center; flex: none; width: 22px; height: 22px; margin: auto 0;
+  border: 0; border-radius: 5px; background: none; color: var(--t-ink-3);
+}
+.term-tab-close:hover, .term-hide:hover { background: var(--t-hover); color: var(--t-ink); }
+.term-hide { margin-left: auto; width: 28px; height: 28px; }
+.term-body { position: relative; flex: 1; min-height: 0; }
+.term-view { position: absolute; inset: 10px 4px 6px 12px; }
+.term-view[hidden] { display: none; }
+.term-view .xterm-viewport { scrollbar-width: thin; scrollbar-color: var(--t-hover) transparent; }
+.panel-reopen {
+  position: fixed; right: 16px; top: 18px; z-index: 15; height: 30px; padding: 0 12px;
+  border: 0; border-radius: 99px; background: var(--card); box-shadow: var(--shadow-lg); /* the top bar's edge */
+  color: var(--ink-2); font: inherit; font-size: 12px; font-weight: 500;
+}
+.panel-reopen:hover { color: var(--ink); }

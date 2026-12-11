@@ -23,11 +23,13 @@ import type { Connect, Plugin } from 'vite'
 import { z } from 'zod'
 import { agentStatuses, connectAgent, disconnectAgent, agentsFromPrimer, refreshClaudePlugin } from './connect.ts'
 import { dataFile, mutate, readState, readVersion } from './db.ts'
-import { chooseFolder, dockAgents, dropFolder, launch, openFile, revealFolder } from './launch.ts'
+import { chooseFolder, dockAgents, dropFolder, launch, openFile, revealFolder, showTerminal } from './launch.ts'
 import { startsAtLogin, takeAutoNotice } from './login.ts'
 import { pathOf, putFile, readBytes, renameFile, writeText } from './files.ts'
 import { extOf, IMAGE_MIME } from './folders.ts'
 import { applyPatch, boardOp, findBox, PrimerError } from './ops.ts'
+import { closeTerm, followTerm, listTerms, termInput, termResize } from './terminal.ts'
+import { runningAgents } from './running.ts'
 import { ensureWatching, onVersion } from './watch.ts'
 import type { StoredNode } from '../src/model.ts'
 
@@ -130,6 +132,27 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
       })
       return
     }
+    if (req.method === 'GET' && path === '/terms') return send(res, 200, { terms: listTerms() })
+    if (req.method === 'GET' && path === '/running') return send(res, 200, { running: await runningAgents() })
+    if (req.method === 'GET' && path === '/term/stream') {
+      // One agent's terminal: what it showed so far, then each new piece (server-sent events).
+      const id = new URL(req.url ?? '', 'http://x').searchParams.get('id') ?? ''
+      let stop: () => void
+      try {
+        stop = followTerm(id, () => undefined)
+        stop()
+      } catch (e) {
+        return send(res, 404, { error: (e as Error).message })
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
+      stop = followTerm(id, (ev) => res.write(`data: ${JSON.stringify(ev)}\n\n`))
+      const ping = setInterval(() => res.write(': ping\n\n'), 25_000)
+      req.on('close', () => {
+        stop()
+        clearInterval(ping)
+      })
+      return
+    }
     if (req.method === 'GET' && path === '/version') {
       ensureWatching()
       return send(res, 200, { version: readVersion() })
@@ -175,8 +198,27 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         return send(res, 200, { agents: await agentStatuses() })
       }
       if (path === '/launch') {
-        const { agent, box } = z.object({ agent: z.enum(['claude-code', 'codex']), box: z.string() }).parse(body)
-        return send(res, 200, await launch(agent, box))
+        const o = z.object({ agent: z.enum(['claude-code', 'codex']), box: z.string(), panel: z.object({ cols: z.number(), rows: z.number() }).optional() }).parse(body)
+        return send(res, 200, await launch(o.agent, o.box, o.panel ? { panel: o.panel } : { terminal: true }))
+      }
+      if (path === '/running/show') {
+        await showTerminal()
+        return send(res, 200, {})
+      }
+      if (path === '/term/input') {
+        const { id, data } = z.object({ id: z.string(), data: z.string().max(1_000_000) }).parse(body)
+        termInput(id, data)
+        return send(res, 200, {})
+      }
+      if (path === '/term/resize') {
+        const { id, cols, rows } = z.object({ id: z.string(), cols: z.number(), rows: z.number() }).parse(body)
+        termResize(id, cols, rows)
+        return send(res, 200, {})
+      }
+      if (path === '/term/close') {
+        const { id } = z.object({ id: z.string() }).parse(body)
+        closeTerm(id)
+        return send(res, 200, { terms: listTerms() })
       }
       if (path === '/drop-folder') {
         const o = z.object({ name: z.string().min(1).max(255), entries: z.array(z.string().max(255)).max(2000), canvas: z.string().optional(), x: z.number(), y: z.number() }).parse(body)

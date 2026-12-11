@@ -5,7 +5,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync, appendFileSync, statSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync, appendFileSync, statSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -413,14 +413,18 @@ try {
   check(await page.locator('.dock').evaluate((d) => { const t = document.querySelector('.toolbar').getBoundingClientRect(), r = d.getBoundingClientRect(); return r.left >= t.right && Math.abs(r.top - t.top) < 4 }), 'they sit to the right of the toolbar')
   check(await page.locator('.brand').evaluate((e) => { const r = e.getBoundingClientRect(), b = document.querySelector('.board-bar').getBoundingClientRect(); return e.querySelector('.brand-name')?.textContent === 'Pelota' && e.querySelector('.brand-tag')?.textContent === 'beta' && r.left < 40 && r.right < b.left && Math.abs((r.top + r.bottom) / 2 - (b.top + b.bottom) / 2) < 2 }), 'the Pelota wordmark and "beta" sit top left, level with the top bar')
   check((await page.locator('.dock-name').count()) === 0, 'as icons only, without names')
-  const dragTo = async (agent, title) => {
+  // Holding ⌥ opens the agent in a Terminal window (logged as "terminal …"); { panel: true } drops
+  // it plainly, into the panel beside the canvas.
+  const dragTo = async (agent, title, { panel = false } = {}) => {
     const a = await page.locator('.dock-agent', { hasText: agent }).first().boundingBox()
     const t = await box(title).boundingBox()
     await page.mouse.move(a.x + a.width / 2, a.y + 20)
     await page.mouse.down()
     await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 12 })
     const highlighted = await box(title).evaluate((el) => el.classList.contains('is-drop-target'))
+    if (!panel) await page.keyboard.down('Alt')
     await page.mouse.up()
+    if (!panel) await page.keyboard.up('Alt')
     return highlighted
   }
   // Claude Code without the plugin: dragging it onto a board installs it first.
@@ -475,6 +479,55 @@ try {
   const WS = join(FAKE_HOME, 'Pelota', 'Mobile app')
   check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`terminal ${WS} :: PELOTA_BOX='app' claude`)), "dropping Claude Code on a box opens Claude in the box's folder, with the box")
   check(await until(() => box('Mobile app').locator('.folder-badge').textContent().then((t) => t === '~/Pelota/Mobile app')), 'a box in ~/Pelota shows that folder')
+  // Dropped plainly, Claude Code runs in the panel beside the canvas, in a real terminal (the fake one exits at once)
+  const panelLogAt = readFileSync(LAUNCH_LOG, 'utf8').length
+  await dragTo('Claude Code', 'Mobile app', { panel: true })
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').slice(panelLogAt).includes(`panel ${WS} :: PELOTA_BOX='app' claude`)), 'dropping an agent plainly opens it in the panel beside the canvas, in the board\'s folder')
+  check(await until(() => page.locator('.term-panel .term-tab', { hasText: 'Claude Code' }).count().then((c) => c === 1)) && (await page.locator('.term-tab-board').first().textContent()) === 'Mobile app', 'the panel has a tab for it, with the board\'s name')
+  check(await until(() => page.locator('.term-tab.is-exited').count().then((c) => c === 1)), 'when the agent finishes, its tab says so')
+  const boardRight = (await page.locator('.board').boundingBox()).width
+  check(boardRight < 1440 && Math.abs(boardRight + (await page.locator('.term-panel').boundingBox()).width - 1440) < 2, 'the canvas makes room for the panel')
+  // The drag label says where the agent will open, and ⌥ changes it before you let go
+  {
+    const a = await page.locator('.dock-agent', { hasText: 'Claude Code' }).first().boundingBox()
+    await page.mouse.move(a.x + a.width / 2, a.y + 20)
+    await page.mouse.down()
+    await page.mouse.move(a.x + 120, a.y + 300, { steps: 6 })
+    const plain = await page.locator('.ghost-label').innerText()
+    await page.keyboard.down('Alt')
+    const withAlt = await page.locator('.ghost-label').innerText()
+    await page.keyboard.up('Alt')
+    await page.mouse.move(a.x + a.width / 2, a.y + 20, { steps: 4 })
+    await page.mouse.up()
+    check(plain.includes('Open Claude Code here') && plain.includes('⌥ to open it in Terminal') && withAlt.includes('Open Claude Code in Terminal'), 'while dragging, the label says where the agent opens, and ⌥ switches it to Terminal')
+  }
+  // ⋯ beside the agents: open them in the side panel or Terminal (remembered); ⌥ then opens the other
+  await page.locator('.dock-more').click()
+  check((await page.locator('.dock-menu [role="menuitemradio"][aria-checked="true"]').innerText()) === 'Side panel', 'the agents\' ⋯ menu shows they open in the side panel')
+  await page.locator('.dock-menu [role="menuitemradio"]', { hasText: 'Terminal' }).click()
+  check(await until(() => page.evaluate(() => localStorage.getItem('pelota.agentsIn') === 'terminal')) && (await page.locator('.dock-menu').count()) === 0, 'choosing Terminal there makes it the default, and remembers it')
+  await page.locator('.term-hide').click() // the panel covers part of the board
+  check(await until(() => page.locator('.panel-reopen').isVisible()) && (await page.locator('.term-panel').count()) === 0, 'hiding the panel leaves a button to bring it back')
+  const whereLogAt = readFileSync(LAUNCH_LOG, 'utf8').length
+  await dragTo('Claude Code', 'Mobile app', { panel: true }) // a plain drop
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').slice(whereLogAt).includes(`terminal ${WS} :: PELOTA_BOX='app' claude`)), 'with Terminal as the default, a plain drop opens Terminal')
+  await page.locator('.dock-more').click()
+  await page.locator('.dock-menu [role="menuitemradio"]', { hasText: 'Side panel' }).click()
+  check(await until(() => page.evaluate(() => localStorage.getItem('pelota.agentsIn') === 'panel')), 'and the side panel can be made the default again')
+  await page.locator('.panel-reopen').click()
+  await page.locator('.term-tab-close').first().click()
+  check(await until(() => page.locator('.term-panel').count().then((c) => c === 0)) && (await page.evaluate(() => fetch('/api/terms').then((r) => r.json()))).terms.length === 0, 'closing its tab ends it, and the panel goes')
+  // An agent running in a board's folder in Terminal (a stand-in named claude) shows as running, and pressing that shows Terminal
+  mkdirSync(join(HOME, 'fake-agent'), { recursive: true })
+  symlinkSync('/bin/sleep', join(HOME, 'fake-agent', 'claude'))
+  const fakeAgent = spawn(join(HOME, 'fake-agent', 'claude'), ['60'], { cwd: WS, stdio: 'ignore' })
+  check(await until(() => page.locator('.panel-reopen', { hasText: '1 agent running' }).count().then((c) => c === 1), 8000), 'an agent running in a board\'s folder in Terminal shows as running, even with no panel')
+  check((await page.locator('.panel-reopen').getAttribute('title')) === 'Claude Code on Mobile app (Terminal)', 'and says which agent, on which board, where')
+  const showAt = readFileSync(LAUNCH_LOG, 'utf8').length
+  await page.locator('.panel-reopen').click()
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').slice(showAt).includes('show Terminal')), 'pressing it brings Terminal forward')
+  fakeAgent.kill()
+  check(await until(() => page.locator('.panel-reopen').count().then((c) => c === 0), 8000), 'and it goes when the agent stops')
   // Codex not connected (or its config reset): dragging it connects it, keeping its other settings.
   writeFileSync(join(FAKE_HOME, '.codex', 'config.toml'), '[tui]\nscreen_reader_detection_done = true\n')
   rmSync(join(FAKE_HOME, '.codex', 'AGENTS.md'))

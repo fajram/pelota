@@ -1,0 +1,115 @@
+// The panel beside the canvas where agents dragged onto a board run: a tab per agent, each a real
+// terminal (TermView). Hiding it keeps them running; closing a tab ends that agent.
+import { ChevronRightIcon, XIcon } from '@primer/octicons-react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useStore } from '../store'
+import { clampW, width0, WIDTH_KEY } from '../panel'
+import { api, closeTerm, loadTerms } from '../sync'
+
+const TermView = lazy(() => import('./TermView'))
+
+export function TerminalPanel() {
+  const terms = useStore((s) => s.terms)
+  const active = useStore((s) => s.activeTerm)
+  const open = useStore((s) => s.panelOpen && s.terms.length > 0)
+  const [width, setWidth] = useState(() => clampW(width0()))
+  const dragging = useRef(false)
+
+  useEffect(() => {
+    void loadTerms().catch(() => {})
+  }, [])
+
+  // The canvas makes room: the board, the top bar and the zoom move left of the panel.
+  useEffect(() => {
+    document.documentElement.style.setProperty('--panel-w', open ? `${width}px` : '0px')
+  }, [open, width])
+
+  const onResize = (e: React.PointerEvent) => {
+    e.preventDefault()
+    dragging.current = true
+    const move = (ev: PointerEvent) => setWidth(clampW(window.innerWidth - ev.clientX))
+    const up = () => {
+      dragging.current = false
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      setWidth((w) => {
+        localStorage.setItem(WIDTH_KEY, String(w))
+        return w
+      })
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
+  const exited = (id: string) => useStore.setState((s) => ({ terms: s.terms.map((t) => (t.id === id ? { ...t, exited: true } : t)) }))
+
+  if (!open) return <RunningButton />
+  return (
+    <aside className="term-panel" style={{ width }} aria-label="Agents">
+      <div className="term-resize" onPointerDown={onResize} aria-hidden />
+      <header className="term-tabs" role="tablist">
+        {terms.map((t) => (
+          <div key={t.id} className={`term-tab${t.id === active ? ' is-active' : ''}${t.exited ? ' is-exited' : ''}`} role="tab" aria-selected={t.id === active} onClick={() => useStore.setState({ activeTerm: t.id })}>
+            <span className="term-tab-name">{t.agent}</span>
+            <span className="term-tab-board">{t.title}</span>
+            <button className="term-tab-close" aria-label={`Close ${t.agent}`} title={t.exited ? 'Close' : `End ${t.agent} and close`} onClick={(e) => {
+              e.stopPropagation()
+              void closeTerm(t.id)
+            }}>
+              <XIcon size={12} />
+            </button>
+          </div>
+        ))}
+        <button className="term-hide" aria-label="Hide the panel" title="Hide (agents keep running)" onClick={() => useStore.setState({ panelOpen: false })}>
+          <ChevronRightIcon size={14} />
+        </button>
+      </header>
+      <div className="term-body">
+        <Suspense fallback={null}>
+          {terms.map((t) => (
+            <TermView key={t.id} id={t.id} active={t.id === active} onExit={() => exited(t.id)} />
+          ))}
+        </Suspense>
+      </div>
+    </aside>
+  )
+}
+
+type Running = { box: string; title: string; agent: string; inPanel: boolean }
+
+/**
+ * "2 agents running", top right, while the panel is hidden or agents open in Terminal: every Claude
+ * Code and Codex working in a board's folder, wherever it runs. Pressing it shows them: the panel if
+ * any run there, otherwise Terminal.
+ */
+function RunningButton() {
+  const terms = useStore((s) => s.terms)
+  const [running, setRunning] = useState<Running[]>([])
+  useEffect(() => {
+    let stopped = false
+    const load = () => {
+      if (document.visibilityState === 'visible') void api<{ running: Running[] }>('/running').then((r) => !stopped && setRunning(r.running), () => {})
+    }
+    load()
+    const timer = setInterval(load, 4000)
+    window.addEventListener('focus', load)
+    return () => {
+      stopped = true
+      clearInterval(timer)
+      window.removeEventListener('focus', load)
+    }
+  }, [terms])
+  const inPanel = terms.some((t) => !t.exited)
+  if (!running.length && !terms.length) return null
+  const n = running.length
+  const where = running.map((r) => `${r.agent} on ${r.title}${r.inPanel ? '' : ' (Terminal)'}`).join('\n')
+  return (
+    <button
+      className="panel-reopen"
+      title={where || undefined}
+      onClick={() => (inPanel || !n ? useStore.setState({ panelOpen: true }) : void api('/running/show', {}).catch(() => {}))}
+    >
+      {n ? `${n} ${n === 1 ? 'agent' : 'agents'} running` : 'Agents'}
+    </button>
+  )
+}

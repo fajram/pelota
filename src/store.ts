@@ -4,7 +4,11 @@ import type { AppNode, DrawingNode, IdeaNode, PrimerData, PrimerNode, SourceData
 import { newId } from './util'
 import { loadSeen, saveSeen, snapshot, type Seen } from './seen'
 import { BOARD_GAP, TIDY_GAP, tidy } from './tidy'
+import { loadAgentsIn, saveAgentsIn, type AgentsIn } from './panel'
 
+
+/** An agent running in the panel (server/terminal.ts). */
+export type TermInfo = { id: string; box: string; agent: string; title: string; exited: boolean }
 
 export type Toast = { id: string; message: string; undo?: AppNode[]; tone?: 'error' }
 export type BoardMeta = { id: string; name: string }
@@ -34,6 +38,13 @@ type Store = {
   /** A board just created here: opens with its name ready to type. */
   freshBoardId: string | null
   toast: Toast | null
+  /** Agents running in the panel beside the canvas, the one shown, and whether the panel is open. */
+  terms: TermInfo[]
+  activeTerm: string | null
+  panelOpen: boolean
+  /** Where dropped agents open unless ⌥ is held (remembered). */
+  agentsIn: AgentsIn
+  setAgentsIn: (where: AgentsIn) => void
   /** What each board's cards said when you last looked (seen.ts). */
   seen: Seen
 
@@ -139,6 +150,14 @@ export const useStore = create<Store>()((set, get) => ({
   tool: 'select',
   freshBoardId: null,
   toast: null,
+  terms: [],
+  activeTerm: null,
+  panelOpen: false,
+  agentsIn: loadAgentsIn(),
+  setAgentsIn: (agentsIn) => {
+    saveAgentsIn(agentsIn)
+    set({ agentsIn })
+  },
   seen: loadSeen(),
 
   onNodesChange: (changes) => {

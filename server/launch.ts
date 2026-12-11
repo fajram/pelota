@@ -13,6 +13,7 @@ import { agentProblem, claudeConnected, codexConnected, connectAgent, refreshCla
 import { mutate, readState, setFolder } from './db.ts'
 import { existingTitle, workspaceRoot } from './folders.ts'
 import { createBox, findBox, PrimerError } from './ops.ts'
+import { openTerm, type TermInfo } from './terminal.ts'
 
 /** An agent in the dock; `problem` is what went wrong setting it up last time, in plain words. */
 export type DockAgent = { id: AgentId; name: string; installed: boolean; problem?: string }
@@ -88,6 +89,20 @@ export async function pickFolder(title: string, ask?: string): Promise<string | 
   return r.ok && r.out ? r.out.replace(/\/$/, '') : null // not ok: the person cancelled
 }
 
+/** Where an agent opens: the panel beside the canvas (with its size), or a Terminal window. */
+export type Where = { panel: { cols: number; rows: number } } | { terminal: true }
+type Launched = { term?: TermInfo }
+
+/** Run an agent's command in the panel, or in a new Terminal window. */
+async function start(where: Where, info: { box: string; agent: string; title: string }, folder: string, command: string): Promise<Launched> {
+  if ('terminal' in where) {
+    await inTerminal(folder, command)
+    return {}
+  }
+  if (process.env.PELOTA_LAUNCH_LOG) appendFileSync(process.env.PELOTA_LAUNCH_LOG, `panel ${folder} :: ${command}\n`)
+  return { term: openTerm({ ...info, folder, command, ...where.panel }) }
+}
+
 /** Run a shell command in a new Terminal window (via a self-deleting .command file). */
 async function inTerminal(folder: string, command: string) {
   const script = `#!/bin/sh\nrm -f "$0"\ncd ${quote(folder)} || { echo "Pelota: couldn't open ${folder.replace(/["$`\\]/g, '')}"; exit 1; }\nclear\n${command}\n`
@@ -116,6 +131,12 @@ export async function openFile(path: string) {
   if (!(await run('open', [path])).ok) throw new PrimerError(`Couldn't open ${path}.`)
 }
 
+/** Bring Terminal to the front (where agents opened outside the panel run). */
+export async function showTerminal() {
+  if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, 'show Terminal\n')
+  if (!(await run('open', ['-a', 'Terminal'])).ok) throw new PrimerError("Couldn't open Terminal.")
+}
+
 /** Show a folder in Finder. */
 export async function revealFolder(folder: string) {
   if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `reveal ${folder}\n`)
@@ -135,7 +156,7 @@ function opened(boxId: string, name: string) {
   }
 }
 
-export async function launch(agent: AgentId, boxId: string): Promise<{ folder: string; linked: boolean; connected?: boolean }> {
+export async function launch(agent: AgentId, boxId: string, where: Where = { terminal: true }): Promise<{ folder: string; linked: boolean; connected?: boolean } & Launched> {
   if (process.platform !== 'darwin' && !process.env.PELOTA_LAUNCH_LOG) {
     throw new PrimerError('Opening agents from the canvas works on macOS for now.')
   }
@@ -163,9 +184,9 @@ export async function launch(agent: AgentId, boxId: string): Promise<{ folder: s
       await connectAgent('claude-code')
       connected = true
     }
-    await inTerminal(folder, `${pre}PELOTA_BOX=${quote(boxId)} claude${args}`)
+    const got = await start(where, { box: boxId, agent: 'Claude Code', title }, folder, `${pre}PELOTA_BOX=${quote(boxId)} claude${args}`)
     opened(boxId, 'Claude Code')
-    return { folder, linked, connected }
+    return { folder, linked, connected, ...got }
   }
   // Codex not connected yet (never, or its config was reset): connect it now, so sessions started
   // outside Pelota load boards too.
@@ -187,9 +208,9 @@ export async function launch(agent: AgentId, boxId: string): Promise<{ folder: s
   const prompt = `Load the Pelota board “${title}”.`
   // After Codex exits, save the conversation into the box (Codex has no session hooks).
   const importer = `sh ${quote(RUN)} ${quote(IMPORTER)} ${quote(boxId)} "$started"`
-  await inTerminal(folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args} ${quote(prompt)}\n${importer}`)
+  const got = await start(where, { box: boxId, agent: 'Codex', title }, folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args} ${quote(prompt)}\n${importer}`)
   opened(boxId, 'Codex')
-  return { folder, linked, connected }
+  return { folder, linked, connected, ...got }
 }
 
 // ---------- A folder dropped on the canvas ----------

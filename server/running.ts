@@ -1,0 +1,67 @@
+// Which agents are running on the boards right now, in the panel or in Terminal windows: Claude
+// Code and Codex processes whose working folder is a board's folder (or inside it). Read from the
+// system (ps, then lsof for their folders), so agents started by hand in a board's folder count too.
+import { execFile } from 'node:child_process'
+import { realpathSync } from 'node:fs'
+import { basename } from 'node:path'
+import type { StoredNode } from '../src/model.ts'
+import { readState } from './db.ts'
+import { panelPids } from './terminal.ts'
+
+export type Running = { box: string; title: string; agent: 'Claude Code' | 'Codex'; inPanel: boolean }
+
+const AGENTS: Record<string, Running['agent']> = { claude: 'Claude Code', codex: 'Codex' }
+
+const output = (cmd: string, args: string[]) =>
+  new Promise<string>((done) => execFile(cmd, args, { timeout: 3000, maxBuffer: 4_000_000 }, (_e, out) => done(String(out ?? ''))))
+
+export async function runningAgents(): Promise<Running[]> {
+  if (process.platform !== 'darwin') return []
+  // Every process with its parent, and the ones whose program is claude or codex.
+  const parent = new Map<number, number>()
+  const agents = new Map<number, Running['agent']>()
+  for (const line of (await output('ps', ['-axo', 'pid=,ppid=,comm='])).split('\n')) {
+    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/)
+    if (!m) continue
+    const pid = Number(m[1])
+    parent.set(pid, Number(m[2]))
+    const agent = AGENTS[basename(m[3]!.trim())]
+    if (agent) agents.set(pid, agent)
+  }
+  if (!agents.size) return []
+  // Their working folders.
+  const cwd = new Map<number, string>()
+  let pid = 0
+  for (const line of (await output('lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', [...agents.keys()].join(',')])).split('\n')) {
+    if (line.startsWith('p')) pid = Number(line.slice(1))
+    else if (line.startsWith('n') && pid) cwd.set(pid, line.slice(1))
+  }
+  const boards = readState()
+    .boards.flatMap((b) => b.nodes)
+    .filter((n): n is Extract<StoredNode, { type: 'primer' }> => n.type === 'primer' && !n.data.missing)
+  // lsof gives real paths (/private/tmp/…), and a board's folder may be stored through a symlink.
+  const folders = boards.map((box) => {
+    try {
+      return { box, folder: realpathSync(box.data.folder) }
+    } catch {
+      return { box, folder: box.data.folder }
+    }
+  })
+  const panel = new Set(panelPids())
+  const inPanel = (p: number) => {
+    for (let at = p, hops = 0; at > 1 && hops < 30; at = parent.get(at) ?? 0, hops++) if (panel.has(at)) return true
+    return false
+  }
+  // An agent's own helpers are claude processes too: count only the outermost one in each folder.
+  const out: Running[] = []
+  for (const [p, agent] of agents) {
+    const dir = cwd.get(p)
+    if (!dir) continue
+    const box = folders.find((f) => dir === f.folder || dir.startsWith(f.folder + '/'))?.box
+    if (!box) continue
+    let up = parent.get(p), nested = false
+    for (let hops = 0; up && up > 1 && hops < 30; up = parent.get(up), hops++) if (agents.get(up) === agent && cwd.get(up) === dir) nested = true
+    if (!nested) out.push({ box: box.id, title: box.data.title || 'Untitled', agent, inPanel: inPanel(p) })
+  }
+  return out
+}

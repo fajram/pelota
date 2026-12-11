@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, dirname, extname, join, normalize, resolve, sep } from "node:path";
@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { appendFileSync, chmodSync, closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { createInterface } from "node:readline";
 
 // node_modules/zod/v4/core/util.js
@@ -7261,6 +7262,162 @@ function boardFolders() {
 	return isIndex(raw) ? raw.canvases.flatMap((c) => c.boxes.map((b) => b.folder)) : [];
 }
 
+// server/terminal.ts
+const kept = globalThis;
+const terms = kept.pelotaTerms ??= /* @__PURE__ */ new Map();
+const quote$1 = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+/**
+* Start `command` (a shell script's lines) in `folder` in a new terminal session, `cols` × `rows`.
+* `script` won't read Node's stdin (a socket), so `cat` passes input along through a real pipe.
+* The session first writes its terminal's path to a file, which is how the panel resizes it later.
+*/
+function openTerm(opts) {
+	const id = randomUUID();
+	const ttyFile = join(tmpdir(), `pelota-tty-${id}`);
+	const file = join(tmpdir(), `pelota-${id}.sh`);
+	const cols = clamp(opts.cols, 20, 500), rows = clamp(opts.rows, 5, 300);
+	writeFileSync(file, `rm -f "$0"\ntty > ${quote$1(ttyFile)}\nstty rows ${rows} cols ${cols}\ncd ${quote$1(opts.folder)} || { echo "Pelota: couldn't open ${opts.folder.replace(/["$`\\]/g, "")}"; exit 1; }\n${opts.command}\n`);
+	chmodSync(file, 448);
+	const shell = process.env.PELOTA_LAUNCH_LOG ? "/bin/sh" : `${quote$1(process.env.SHELL || "/bin/zsh")} -l`;
+	const proc = spawn("/bin/sh", ["-c", `cat | { script -q /dev/null ${shell} ${quote$1(file)}; pkill -P $$ -x cat; }`], {
+		cwd: opts.folder,
+		env: {
+			...process.env,
+			TERM: "xterm-256color",
+			COLORTERM: "truecolor",
+			TERM_PROGRAM: "Pelota"
+		},
+		stdio: [
+			"pipe",
+			"pipe",
+			"pipe"
+		],
+		detached: true
+	});
+	const term = {
+		id,
+		box: opts.box,
+		agent: opts.agent,
+		title: opts.title,
+		exited: false,
+		proc,
+		ttyFile,
+		size: {
+			cols,
+			rows
+		},
+		output: "",
+		listeners: /* @__PURE__ */ new Set()
+	};
+	const emit = (event) => {
+		for (const fn of term.listeners) fn(event);
+	};
+	const reader = () => {
+		const decoder = new StringDecoder("utf8");
+		return (d) => {
+			const data = decoder.write(d);
+			if (!data) return;
+			term.output = (term.output + data).slice(-4e5);
+			emit({ data });
+		};
+	};
+	proc.stdout.on("data", reader());
+	proc.stderr.on("data", reader());
+	proc.stdout.on("end", () => {
+		proc.stdin.end();
+		if (term.exited) return;
+		term.exited = true;
+		rmSync(ttyFile, { force: true });
+		emit({ exited: true });
+	});
+	proc.stdin.on("error", () => void 0);
+	terms.set(id, term);
+	endWithPelota();
+	return info(term);
+}
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(n) || lo)));
+const info = (t) => ({
+	id: t.id,
+	box: t.box,
+	agent: t.agent,
+	title: t.title,
+	exited: t.exited
+});
+const listTerms = () => [...terms.values()].map(info);
+/** The processes that run the panel's sessions: an agent under one of them is in the panel. */
+const panelPids = () => [...terms.values()].filter((t) => !t.exited && t.proc.pid).map((t) => t.proc.pid);
+function get(id) {
+	const t = terms.get(id);
+	if (!t) throw new Error("That terminal is gone. Drag the agent onto the board again.");
+	return t;
+}
+function termInput(id, data) {
+	const t = get(id);
+	if (!t.exited) t.proc.stdin.write(data);
+}
+/** Resize: set the size on the session's terminal, which tells the agent (SIGWINCH). */
+function termResize(id, cols, rows) {
+	const t = get(id);
+	const size = {
+		cols: clamp(cols, 20, 500),
+		rows: clamp(rows, 5, 300)
+	};
+	if (t.exited || size.cols === t.size.cols && size.rows === t.size.rows) return;
+	t.size = size;
+	try {
+		t.tty ??= readFileSync(t.ttyFile, "utf8").trim();
+	} catch {
+		return;
+	}
+	if (/^\/dev\/ttys\d+$/.test(t.tty)) execFile("stty", [
+		"-f",
+		t.tty,
+		"rows",
+		String(size.rows),
+		"cols",
+		String(size.cols)
+	], () => void 0);
+}
+/** Follow a session: everything it showed so far, then each new piece. Returns a function that stops. */
+function followTerm(id, fn) {
+	const t = get(id);
+	if (t.output) fn({ data: t.output });
+	if (t.exited) fn({ exited: true });
+	t.listeners.add(fn);
+	return () => t.listeners.delete(fn);
+}
+/** Close a session: end the agent (as closing a Terminal window would) and forget it. */
+function closeTerm(id) {
+	const t = get(id);
+	if (!t.exited) try {
+		process.kill(-t.proc.pid, "SIGHUP");
+	} catch {}
+	rmSync(t.ttyFile, { force: true });
+	terms.delete(id);
+}
+/** End every session when Pelota stops, so no agent is left running without a window. */
+function closeAllTerms() {
+	for (const id of [...terms.keys()]) closeTerm(id);
+}
+/** When Pelota stops (Ctrl+C, logout, a crash), its agents stop with it, as a closed Terminal window's would. */
+function endWithPelota() {
+	if (kept.pelotaTermsHooked) return;
+	kept.pelotaTermsHooked = true;
+	process.once("exit", () => closeAllTerms());
+	for (const sig of [
+		"SIGINT",
+		"SIGTERM",
+		"SIGHUP"
+	]) process.once(sig, () => {
+		closeAllTerms();
+		process.exit(128 + {
+			SIGINT: 2,
+			SIGTERM: 15,
+			SIGHUP: 1
+		}[sig]);
+	});
+}
+
 // server/launch.ts
 const ROOT$2 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const RUN = join(ROOT$2, "plugin/server/run.sh");
@@ -7338,6 +7495,20 @@ async function pickFolder(title, ask) {
 	const r = await run("osascript", ["-e", `POSIX path of (choose folder with prompt "${prompt}")`]);
 	return r.ok && r.out ? r.out.replace(/\/$/, "") : null;
 }
+/** Run an agent's command in the panel, or in a new Terminal window. */
+async function start(where, info, folder, command) {
+	if ("terminal" in where) {
+		await inTerminal(folder, command);
+		return {};
+	}
+	if (process.env.PELOTA_LAUNCH_LOG) appendFileSync(process.env.PELOTA_LAUNCH_LOG, `panel ${folder} :: ${command}\n`);
+	return { term: openTerm({
+		...info,
+		folder,
+		command,
+		...where.panel
+	}) };
+}
 /** Run a shell command in a new Terminal window (via a self-deleting .command file). */
 async function inTerminal(folder, command) {
 	const script = `#!/bin/sh\nrm -f "$0"\ncd ${quote(folder)} || { echo "Pelota: couldn't open ${folder.replace(/["$`\\]/g, "")}"; exit 1; }\nclear\n${command}\n`;
@@ -7364,6 +7535,11 @@ async function openFile(path) {
 	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `open ${path}\n`);
 	if (!(await run("open", [path])).ok) throw new PrimerError(`Couldn't open ${path}.`);
 }
+/** Bring Terminal to the front (where agents opened outside the panel run). */
+async function showTerminal() {
+	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, "show Terminal\n");
+	if (!(await run("open", ["-a", "Terminal"])).ok) throw new PrimerError("Couldn't open Terminal.");
+}
 /** Show a folder in Finder. */
 async function revealFolder(folder) {
 	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `reveal ${folder}\n`);
@@ -7379,7 +7555,7 @@ function opened(boxId, name) {
 		});
 	} catch {}
 }
-async function launch(agent, boxId) {
+async function launch(agent, boxId, where = { terminal: true }) {
 	if (process.platform !== "darwin" && !process.env.PELOTA_LAUNCH_LOG) throw new PrimerError("Opening agents from the canvas works on macOS for now.");
 	const ref = findBox(readState(), boxId);
 	const folder = ref.box.data.folder;
@@ -7399,12 +7575,17 @@ async function launch(agent, boxId) {
 			await connectAgent("claude-code");
 			connected = true;
 		}
-		await inTerminal(folder, `${pre}PELOTA_BOX=${quote(boxId)} claude${args}`);
+		const got = await start(where, {
+			box: boxId,
+			agent: "Claude Code",
+			title
+		}, folder, `${pre}PELOTA_BOX=${quote(boxId)} claude${args}`);
 		opened(boxId, "Claude Code");
 		return {
 			folder,
 			linked,
-			connected
+			connected,
+			...got
 		};
 	}
 	const connected = !codexConnected();
@@ -7424,12 +7605,17 @@ async function launch(agent, boxId) {
 	].map((c) => ` -c ${quote(c)}`).join("");
 	const prompt = `Load the Pelota board “${title}”.`;
 	const importer = `sh ${quote(RUN)} ${quote(IMPORTER)} ${quote(boxId)} "$started"`;
-	await inTerminal(folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args} ${quote(prompt)}\n${importer}`);
+	const got = await start(where, {
+		box: boxId,
+		agent: "Codex",
+		title
+	}, folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args} ${quote(prompt)}\n${importer}`);
 	opened(boxId, "Codex");
 	return {
 		folder,
 		linked,
-		connected
+		connected,
+		...got
 	};
 }
 const PLACES = [
@@ -7975,6 +8161,75 @@ function readBytes(state, id) {
 	}
 }
 
+// server/running.ts
+const AGENTS = {
+	claude: "Claude Code",
+	codex: "Codex"
+};
+const output = (cmd, args) => new Promise((done) => execFile(cmd, args, {
+	timeout: 3e3,
+	maxBuffer: 4e6
+}, (_e, out) => done(String(out ?? ""))));
+async function runningAgents() {
+	if (process.platform !== "darwin") return [];
+	const parent = /* @__PURE__ */ new Map();
+	const agents = /* @__PURE__ */ new Map();
+	for (const line of (await output("ps", ["-axo", "pid=,ppid=,comm="])).split("\n")) {
+		const m = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/);
+		if (!m) continue;
+		const pid = Number(m[1]);
+		parent.set(pid, Number(m[2]));
+		const agent = AGENTS[basename(m[3].trim())];
+		if (agent) agents.set(pid, agent);
+	}
+	if (!agents.size) return [];
+	const cwd = /* @__PURE__ */ new Map();
+	let pid = 0;
+	for (const line of (await output("lsof", [
+		"-a",
+		"-d",
+		"cwd",
+		"-Fpn",
+		"-p",
+		[...agents.keys()].join(",")
+	])).split("\n")) if (line.startsWith("p")) pid = Number(line.slice(1));
+	else if (line.startsWith("n") && pid) cwd.set(pid, line.slice(1));
+	const folders = readState().boards.flatMap((b) => b.nodes).filter((n) => n.type === "primer" && !n.data.missing).map((box) => {
+		try {
+			return {
+				box,
+				folder: realpathSync(box.data.folder)
+			};
+		} catch {
+			return {
+				box,
+				folder: box.data.folder
+			};
+		}
+	});
+	const panel = new Set(panelPids());
+	const inPanel = (p) => {
+		for (let at = p, hops = 0; at > 1 && hops < 30; at = parent.get(at) ?? 0, hops++) if (panel.has(at)) return true;
+		return false;
+	};
+	const out = [];
+	for (const [p, agent] of agents) {
+		const dir = cwd.get(p);
+		if (!dir) continue;
+		const box = folders.find((f) => dir === f.folder || dir.startsWith(f.folder + "/"))?.box;
+		if (!box) continue;
+		let up = parent.get(p), nested = false;
+		for (let hops = 0; up && up > 1 && hops < 30; up = parent.get(up), hops++) if (agents.get(up) === agent && cwd.get(up) === dir) nested = true;
+		if (!nested) out.push({
+			box: box.id,
+			title: box.data.title || "Untitled",
+			agent,
+			inPanel: inPanel(p)
+		});
+	}
+	return out;
+}
+
 // server/conversations.ts
 const MAX_CHARS = 4e5;
 const real = (p) => {
@@ -8351,6 +8606,30 @@ const handler = async (req, res, next) => {
 			});
 			return;
 		}
+		if (req.method === "GET" && path === "/terms") return send(res, 200, { terms: listTerms() });
+		if (req.method === "GET" && path === "/running") return send(res, 200, { running: await runningAgents() });
+		if (req.method === "GET" && path === "/term/stream") {
+			const id = new URL(req.url ?? "", "http://x").searchParams.get("id") ?? "";
+			let stop;
+			try {
+				stop = followTerm(id, () => void 0);
+				stop();
+			} catch (e) {
+				return send(res, 404, { error: e.message });
+			}
+			res.writeHead(200, {
+				"Content-Type": "text/event-stream",
+				"Cache-Control": "no-store",
+				Connection: "keep-alive"
+			});
+			stop = followTerm(id, (ev) => res.write(`data: ${JSON.stringify(ev)}\n\n`));
+			const ping = setInterval(() => res.write(": ping\n\n"), 25e3);
+			req.on("close", () => {
+				stop();
+				clearInterval(ping);
+			});
+			return;
+		}
 		if (req.method === "GET" && path === "/version") {
 			ensureWatching();
 			return send(res, 200, { version: readVersion() });
@@ -8414,11 +8693,41 @@ const handler = async (req, res, next) => {
 				return send(res, 200, { agents: await agentStatuses() });
 			}
 			if (path === "/launch") {
-				const { agent, box } = object({
+				const o = object({
 					agent: _enum(["claude-code", "codex"]),
-					box: string()
+					box: string(),
+					panel: object({
+						cols: number(),
+						rows: number()
+					}).optional()
 				}).parse(body);
-				return send(res, 200, await launch(agent, box));
+				return send(res, 200, await launch(o.agent, o.box, o.panel ? { panel: o.panel } : { terminal: true }));
+			}
+			if (path === "/running/show") {
+				await showTerminal();
+				return send(res, 200, {});
+			}
+			if (path === "/term/input") {
+				const { id, data } = object({
+					id: string(),
+					data: string().max(1e6)
+				}).parse(body);
+				termInput(id, data);
+				return send(res, 200, {});
+			}
+			if (path === "/term/resize") {
+				const { id, cols, rows } = object({
+					id: string(),
+					cols: number(),
+					rows: number()
+				}).parse(body);
+				termResize(id, cols, rows);
+				return send(res, 200, {});
+			}
+			if (path === "/term/close") {
+				const { id } = object({ id: string() }).parse(body);
+				closeTerm(id);
+				return send(res, 200, { terms: listTerms() });
 			}
 			if (path === "/drop-folder") {
 				const o = object({

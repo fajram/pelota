@@ -3,7 +3,7 @@
 // - changes from agents, Finder and editors are pushed by the server (/api/events) and appear at
 //   once; polling is only the fallback while that stream is down.
 import { nextBoardName, storedFields, type PrimerState, type StoredNode } from './model'
-import { LAYER_BAND, useStore } from './store'
+import { LAYER_BAND, useStore, type TermInfo } from './store'
 import type { AppNode } from './types'
 
 const SAVE_DELAY_MS = 300
@@ -283,11 +283,27 @@ export async function deleteBoard(id = useStore.getState().boardId) {
 // ---------- Box operations that only the server changes (agents write these too) ----------
 
 /** Open a local agent (Claude Code, Codex, Cursor) on a box; links a folder first if needed. */
-export async function launchOnBox(agent: string, box: string) {
+export async function launchOnBox(agent: string, box: string, panel?: { cols: number; rows: number }) {
   await flush()
-  const r = await api<{ folder: string; linked: boolean; connected?: boolean }>('/launch', { agent, box })
+  const r = await api<{ folder: string; linked: boolean; connected?: boolean; term?: TermInfo }>('/launch', { agent, box, ...(panel ? { panel } : {}) })
   if (r.linked) await refresh()
+  if (r.term) {
+    const term = r.term
+    useStore.setState((s) => ({ terms: [...s.terms, term], activeTerm: term.id, panelOpen: true }))
+  }
   return r
+}
+
+/** The agents still running in the panel (after a reload, or a new tab). */
+export async function loadTerms() {
+  const { terms } = await api<{ terms: TermInfo[] }>('/terms')
+  useStore.setState((s) => ({ terms, activeTerm: terms.some((t) => t.id === s.activeTerm) ? s.activeTerm : (terms.at(-1)?.id ?? null), panelOpen: s.panelOpen || terms.some((t) => !t.exited) }))
+}
+
+/** Close an agent's tab: ends the agent, as closing its Terminal window would. */
+export async function closeTerm(id: string) {
+  const { terms } = await api<{ terms: TermInfo[] }>('/term/close', { id })
+  useStore.setState((s) => ({ terms, activeTerm: s.activeTerm === id ? (terms.at(-1)?.id ?? null) : s.activeTerm, panelOpen: s.panelOpen && terms.length > 0 }))
 }
 
 /** Pick a different folder for a box (native picker). False if the person cancelled. */
