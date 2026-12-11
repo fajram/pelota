@@ -104,7 +104,7 @@ hashes, which are machine-specific and stay out of the repo).
 
 **What changed since you last looked** (`src/seen.ts`): the canvas remembers,
 per board, what each card said when you last saw it (localStorage, by content,
-not time, so any agent, git or Finder counts) and puts a dot on cards that
+not time, so any agent, git or Finder counts) and puts a small blue triangle in the top-right corner of cards that
 differ, with "N changes" on the board's header. Your own canvas edits count as
 seen; pressing a marked card clears it, the count clears the board. A board seen
 for the first time starts clean.
@@ -145,7 +145,8 @@ Claude Code runs the plugin from its own copy, refreshed only on a version chang
 startup and before each Claude launch from the dock. Not when Claude Code says it reads the plugin
 from `plugin/` itself (`readFromFolder` in `claude plugin list`), and the dock waits for a refresh
 rather than show Claude Code as not connected while it runs. A board made without a folder gets its
-own, `~/Pelota/<title>` (`PELOTA_WORKSPACES` overrides), renamed with the board's title. Terminal agents get
+own, `~/Pelota/<title>` (`PELOTA_WORKSPACES` overrides), renamed with the board's title, but not while
+something runs in it (`folderInUse`, lsof): the server renames it once nothing does (`renameIfFree`, every 15 s). Terminal agents get
 `PELOTA_BOX=<id>`, which the session hook prefers over the folder, so a
 board loads in any folder. **Change folder…** (and the agent tool `link_folder`,
 both `setFolder` in `server/db.ts`) shows the board already in the picked folder
@@ -164,7 +165,7 @@ board connects it the first time (a missing one says how to install it). The age
 right of the toolbar (`AgentDock`) (`server/connect.ts`: the
 Claude Code plugin via its CLI; for Codex, `[mcp_servers.pelota]` in its TOML (with
 `approval_mode = "approve"` for the tools that stay inside `pelota/`, `APPROVED`; `link_folder`,
-`create_board` and `update_agents_md` still ask)
+`create_board`, `rename_board` and `update_agents_md` still ask)
 plus a marked block in `~/.codex/AGENTS.md` for Codex versions without hooks, and Pelota's
 SessionStart and Stop hooks in `~/.codex/hooks.json`, keeping the person's own; Codex runs them
 once the person trusts them, and asks at startup). Tests use a fake
@@ -194,7 +195,8 @@ It's meant to be used by other people, so it's a product. Individuals first.
 - **MCP server:** `server/mcp.ts` (stdio, `@modelcontextprotocol/sdk`).
   Tools: `list_boards`, `get_board` (by board or folder; lists post-its with ids
   and authors), `add_note`, `update_note`, `remove_note`, `add_source`,
-  `update_agents_md`, `link_folder`, `create_board`, `search` (every word; also the full text of
+  `update_agents_md`, `link_folder`, `create_board`, `rename_board` (when the person asks, or to name an
+  "Untitled" board), `search` (every word; also the full text of
   text files and conversations, with path, line and speaker), `tidy_board`,
   `arrange_board` (masonry columns in reading order, AGENTS.md first, the same as Tidy: `masonry` in `src/tidy.ts`) and
   `pile_board` (a messy pile of post-its, a neat stack per other kind; a

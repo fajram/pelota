@@ -14,8 +14,9 @@
 // assemble() reads every board into the PrimerState the app and agents use; persist() writes a
 // changed state back. ~/.pelota keeps only the index (canvases, and which folder each board is)
 // and a cache (inodes and hashes, so renamed files keep their place). Both run under db's lock.
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, cpSync, realpathSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { allBoxes, AGENTS_MD, childrenOf, type Board, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
@@ -603,6 +604,46 @@ export function assemble(index: Index, cache: Cache, now = Date.now()): { state:
 
 // ---------- Writing changes back ----------
 
+/**
+ * Something is running in the folder (an agent, a shell): its working folder is in it. A workspace
+ * isn't renamed then, or the agent's paths would point at a folder that's gone; it's renamed once
+ * nothing runs there (`renameWaiting`).
+ */
+export function folderInUse(folder: string): boolean {
+  let real: string
+  try {
+    real = realpathSync(folder)
+  } catch {
+    return false
+  }
+  try {
+    const out = execFileSync('lsof', ['-a', '-d', 'cwd', '-Fn'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] })
+    return out.split('\n').some((l) => l.startsWith('n') && (l.slice(1) === real || l.slice(1).startsWith(real + sep)))
+  } catch (e) {
+    // lsof exits 1 when some processes can't be read; its output still counts
+    const out = String((e as { stdout?: string }).stdout ?? '')
+    return out.split('\n').some((l) => l.startsWith('n') && (l.slice(1) === real || l.slice(1).startsWith(real + sep)))
+  }
+}
+
+/** A workspace whose folder name no longer follows its board's title, now free to be renamed. */
+export function renameWaiting(folders: string[]): boolean {
+  return folders.some((folder) => {
+    if (!inWorkspaces(folder) || !existsSync(folder)) return false
+    let title = ''
+    try {
+      title = String((JSON.parse(readFileSync(join(folder, META), 'utf8')) as { title?: string }).title ?? '').trim()
+    } catch {
+      return false
+    }
+    if (!title) return false
+    const name = safeName(title, 'Untitled').slice(0, 80)
+    const base = basename(folder)
+    const follows = base === name || (base.startsWith(name + ' ') && /^\d+$/.test(base.slice(name.length + 1)))
+    return !follows && !existsSync(join(workspaceRoot(), name)) && !folderInUse(folder)
+  })
+}
+
 /** A box's own workspace, for boards made without a folder: ~/Pelota/<title>, numbered if taken. */
 export function workspaceFor(taken: (dir: string) => boolean, title: string): string {
   const name = safeName(title, 'Untitled').slice(0, 80)
@@ -662,7 +703,7 @@ export function persist(before: { boards: Board[]; locs: Map<string, Loc> }, aft
       if (!d.folder) d.folder = workspaceFor(taken, d.title)
       // A workspace Pelota made follows the board's title.
       const want = d.title.trim() && inWorkspaces(d.folder) ? workspaceFor((dir) => dir !== d.folder && taken(dir), d.title) : d.folder
-      if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want)) {
+      if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want) && !folderInUse(d.folder)) {
         renameSync(d.folder, want)
         d.folder = want
       }

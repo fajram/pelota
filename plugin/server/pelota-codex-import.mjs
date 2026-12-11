@@ -1,6 +1,7 @@
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 
 // src/model.ts
@@ -771,6 +772,37 @@ function assemble(index, cache, now = Date.now()) {
 		dirty
 	};
 }
+/**
+* Something is running in the folder (an agent, a shell): its working folder is in it. A workspace
+* isn't renamed then, or the agent's paths would point at a folder that's gone; it's renamed once
+* nothing runs there (`renameWaiting`).
+*/
+function folderInUse(folder) {
+	let real;
+	try {
+		real = realpathSync(folder);
+	} catch {
+		return false;
+	}
+	try {
+		return execFileSync("lsof", [
+			"-a",
+			"-d",
+			"cwd",
+			"-Fn"
+		], {
+			encoding: "utf8",
+			timeout: 5e3,
+			stdio: [
+				"ignore",
+				"pipe",
+				"ignore"
+			]
+		}).split("\n").some((l) => l.startsWith("n") && (l.slice(1) === real || l.slice(1).startsWith(real + sep)));
+	} catch (e) {
+		return String(e.stdout ?? "").split("\n").some((l) => l.startsWith("n") && (l.slice(1) === real || l.slice(1).startsWith(real + sep)));
+	}
+}
 /** A box's own workspace, for boards made without a folder: ~/Pelota/<title>, numbered if taken. */
 function workspaceFor(taken, title) {
 	const name = safeName(title, "Untitled").slice(0, 80);
@@ -829,7 +861,7 @@ function persist(before, after, index, cache, now = Date.now()) {
 			const d = box.data;
 			if (!d.folder) d.folder = workspaceFor(taken, d.title);
 			const want = d.title.trim() && inWorkspaces(d.folder) ? workspaceFor((dir) => dir !== d.folder && taken(dir), d.title) : d.folder;
-			if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want)) {
+			if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want) && !folderInUse(d.folder)) {
 				renameSync(d.folder, want);
 				d.folder = want;
 			}

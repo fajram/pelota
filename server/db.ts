@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Board, PrimerState } from '../src/model.ts'
-import { assemble, fromOldState, hasBoard, locsOf, move, moveBoard, persist, type Cache, type Index } from './folders.ts'
+import { assemble, fromOldState, hasBoard, locsOf, move, moveBoard, persist, renameWaiting, type Cache, type Index } from './folders.ts'
 import { PrimerError } from './errors.ts'
 import { pelotaHome } from './home.ts'
 import { migrateLogs } from './ops.ts'
@@ -175,6 +175,13 @@ export function syncFromDisk(): boolean {
     return false
   }
   if (JSON.stringify(readState().boards) === lastSeen) return false
+  mutate(() => undefined)
+  return true
+}
+
+/** A workspace renamed while an agent ran in it is renamed now, once nothing runs there. */
+export function renameIfFree(): boolean {
+  if (!renameWaiting(boardFolders())) return false
   mutate(() => undefined)
   return true
 }

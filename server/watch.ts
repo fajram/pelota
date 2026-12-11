@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, watch, type FSWatcher } from 'node:
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { saveCodexSession } from './conversations.ts'
-import { boardFolders, pelotaHome, readVersion, syncFromDisk } from './db.ts'
+import { boardFolders, pelotaHome, readVersion, renameIfFree, syncFromDisk } from './db.ts'
 import { DIR } from './folders.ts'
 
 const watchers = new Map<string, FSWatcher[]>()
@@ -56,6 +56,14 @@ export function ensureWatching() {
   if (!watching) {
     watching = true
     syncFromDisk() // remembers how the boards read now
+    // A board renamed while an agent ran in its ~/Pelota folder: the folder follows once it's free.
+    setInterval(() => {
+      try {
+        renameIfFree()
+      } catch {
+        // the board is busy: next time
+      }
+    }, 15_000).unref()
   }
   watchCodex()
 }

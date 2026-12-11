@@ -1,6 +1,7 @@
 import process$1 from "node:process";
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 
@@ -22837,6 +22838,37 @@ function assemble(index, cache, now = Date.now()) {
 		dirty
 	};
 }
+/**
+* Something is running in the folder (an agent, a shell): its working folder is in it. A workspace
+* isn't renamed then, or the agent's paths would point at a folder that's gone; it's renamed once
+* nothing runs there (`renameWaiting`).
+*/
+function folderInUse(folder) {
+	let real;
+	try {
+		real = realpathSync(folder);
+	} catch {
+		return false;
+	}
+	try {
+		return execFileSync("lsof", [
+			"-a",
+			"-d",
+			"cwd",
+			"-Fn"
+		], {
+			encoding: "utf8",
+			timeout: 5e3,
+			stdio: [
+				"ignore",
+				"pipe",
+				"ignore"
+			]
+		}).split("\n").some((l) => l.startsWith("n") && (l.slice(1) === real || l.slice(1).startsWith(real + sep)));
+	} catch (e) {
+		return String(e.stdout ?? "").split("\n").some((l) => l.startsWith("n") && (l.slice(1) === real || l.slice(1).startsWith(real + sep)));
+	}
+}
 /** A box's own workspace, for boards made without a folder: ~/Pelota/<title>, numbered if taken. */
 function workspaceFor(taken, title) {
 	const name = safeName(title, "Untitled").slice(0, 80);
@@ -22895,7 +22927,7 @@ function persist(before, after, index, cache, now = Date.now()) {
 			const d = box.data;
 			if (!d.folder) d.folder = workspaceFor(taken, d.title);
 			const want = d.title.trim() && inWorkspaces(d.folder) ? workspaceFor((dir) => dir !== d.folder && taken(dir), d.title) : d.folder;
-			if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want)) {
+			if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want) && !folderInUse(d.folder)) {
 				renameSync(d.folder, want);
 				d.folder = want;
 			}
@@ -23352,6 +23384,18 @@ function updateNote(state, id, text, by) {
 	node.data = {
 		text: text.trim(),
 		...stamp(by)
+	};
+}
+/** Rename a board. A board in ~/Pelota has its folder renamed to match when nothing runs in it (persist). */
+function renameBox(state, boxRef, title) {
+	const ref = findBox(state, boxRef);
+	const was = ref.box.data.title;
+	const name = title.trim();
+	if (!name) throw new PrimerError("A board needs a name.");
+	ref.box.data.title = name;
+	return {
+		id: ref.box.id,
+		was
 	};
 }
 function removeNote(state, id) {
@@ -24048,6 +24092,22 @@ server.registerTool("write_file", {
 		by: agent || clientName()
 	}, content, { replace: true }));
 	return `${result.created ? "Created" : "Updated"} "${result.node.data.name}" in "${result.ref.box.data.title}" (id ${result.node.id}).`;
+}));
+server.registerTool("rename_board", {
+	title: "Rename a board",
+	description: "Rename a board, only when the person asks to, or to name an \"Untitled\" board once its project is clear. Other titles are the person's: leave them. A board in ~/Pelota has its folder renamed to match, once no agent is working in it.",
+	inputSchema: {
+		board: boxArg,
+		title: string().min(1).max(120).describe("The new name.")
+	}
+}, tool(({ board: box, title }) => {
+	const { result } = mutate((s) => renameBox(s, box, title));
+	const now = findBox(readState(), result.id).box;
+	const name = safeName(now.data.title, "Untitled").slice(0, 80);
+	const base = basename(now.data.folder);
+	const follows = base === name || base.startsWith(name + " ") && /^\d+$/.test(base.slice(name.length + 1));
+	const folderNote = now.data.workspace && !follows ? ` Its folder (${now.data.folder}) keeps its name while an agent works in it, and follows the new one once none does.` : "";
+	return `Renamed "${result.was}" to "${now.data.title}".${folderNote}`;
 }));
 server.registerTool("link_folder", {
 	title: "Set a board's folder",

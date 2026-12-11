@@ -75,6 +75,16 @@ export function updateNote(state: PrimerState, id: string, text: string, by: str
   node.data = { text: text.trim(), ...stamp(by) }
 }
 
+/** Rename a board. A board in ~/Pelota has its folder renamed to match when nothing runs in it (persist). */
+export function renameBox(state: PrimerState, boxRef: string, title: string) {
+  const ref = findBox(state, boxRef)
+  const was = ref.box.data.title
+  const name = title.trim()
+  if (!name) throw new PrimerError('A board needs a name.')
+  ref.box.data.title = name
+  return { id: ref.box.id, was }
+}
+
 export function removeNote(state: PrimerState, id: string) {
   const { board, node } = findNote(state, id)
   board.nodes = board.nodes.filter((n) => n !== node)

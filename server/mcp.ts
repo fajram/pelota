@@ -9,7 +9,8 @@ import { z } from 'zod'
 import { allBoxes, childrenOf, daysUnchanged, STALE_DAYS, TIDY_OVER } from '../src/model.ts'
 import { mutate, readState, setFolder } from './db.ts'
 import { boxMarkdown, pathOf, putFile, readBytes, writeText } from './files.ts'
-import { existingTitle, IMAGE_MIME, extOf } from './folders.ts'
+import { basename } from 'node:path'
+import { existingTitle, IMAGE_MIME, extOf, safeName } from './folders.ts'
 import { arrange, pile } from './place.ts'
 import {
   addNote,
@@ -19,6 +20,7 @@ import {
   findBox,
   PrimerError,
   removeNote,
+  renameBox,
   search,
   updateNote,
 } from './ops.ts'
@@ -314,6 +316,25 @@ server.registerTool(
   tool(({ board: box, name, content, agent }: { board: string; name: string; content: string; agent?: string }) => {
     const { result } = mutate((s) => putFile(s, box, { name, kind: 'text', by: agent || clientName() }, content, { replace: true }))
     return `${result.created ? 'Created' : 'Updated'} "${result.node.data.name}" in "${result.ref.box.data.title}" (id ${result.node.id}).`
+  }),
+)
+
+server.registerTool(
+  'rename_board',
+  {
+    title: 'Rename a board',
+    description:
+      'Rename a board, only when the person asks to, or to name an "Untitled" board once its project is clear. Other titles are the person\'s: leave them. A board in ~/Pelota has its folder renamed to match, once no agent is working in it.',
+    inputSchema: { board: boxArg, title: z.string().min(1).max(120).describe('The new name.') },
+  },
+  tool(({ board: box, title }: { board: string; title: string }) => {
+    const { result } = mutate((s) => renameBox(s, box, title))
+    const now = findBox(readState(), result.id).box
+    const name = safeName(now.data.title, 'Untitled').slice(0, 80)
+    const base = basename(now.data.folder)
+    const follows = base === name || (base.startsWith(name + ' ') && /^\d+$/.test(base.slice(name.length + 1)))
+    const folderNote = now.data.workspace && !follows ? ` Its folder (${now.data.folder}) keeps its name while an agent works in it, and follows the new one once none does.` : ''
+    return `Renamed "${result.was}" to "${now.data.title}".${folderNote}`
   }),
 )
 

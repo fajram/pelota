@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, dirname, extname, join, normalize, resolve, sep } from "node:path";
@@ -6521,6 +6521,53 @@ function assemble(index, cache, now = Date.now()) {
 		dirty
 	};
 }
+/**
+* Something is running in the folder (an agent, a shell): its working folder is in it. A workspace
+* isn't renamed then, or the agent's paths would point at a folder that's gone; it's renamed once
+* nothing runs there (`renameWaiting`).
+*/
+function folderInUse(folder) {
+	let real;
+	try {
+		real = realpathSync(folder);
+	} catch {
+		return false;
+	}
+	try {
+		return execFileSync("lsof", [
+			"-a",
+			"-d",
+			"cwd",
+			"-Fn"
+		], {
+			encoding: "utf8",
+			timeout: 5e3,
+			stdio: [
+				"ignore",
+				"pipe",
+				"ignore"
+			]
+		}).split("\n").some((l) => l.startsWith("n") && (l.slice(1) === real || l.slice(1).startsWith(real + sep)));
+	} catch (e) {
+		return String(e.stdout ?? "").split("\n").some((l) => l.startsWith("n") && (l.slice(1) === real || l.slice(1).startsWith(real + sep)));
+	}
+}
+/** A workspace whose folder name no longer follows its board's title, now free to be renamed. */
+function renameWaiting(folders) {
+	return folders.some((folder) => {
+		if (!inWorkspaces(folder) || !existsSync(folder)) return false;
+		let title = "";
+		try {
+			title = String(JSON.parse(readFileSync(join(folder, META), "utf8")).title ?? "").trim();
+		} catch {
+			return false;
+		}
+		if (!title) return false;
+		const name = safeName(title, "Untitled").slice(0, 80);
+		const base = basename(folder);
+		return !(base === name || base.startsWith(name + " ") && /^\d+$/.test(base.slice(name.length + 1))) && !existsSync(join(workspaceRoot(), name)) && !folderInUse(folder);
+	});
+}
 /** A box's own workspace, for boards made without a folder: ~/Pelota/<title>, numbered if taken. */
 function workspaceFor(taken, title) {
 	const name = safeName(title, "Untitled").slice(0, 80);
@@ -6579,7 +6626,7 @@ function persist(before, after, index, cache, now = Date.now()) {
 			const d = box.data;
 			if (!d.folder) d.folder = workspaceFor(taken, d.title);
 			const want = d.title.trim() && inWorkspaces(d.folder) ? workspaceFor((dir) => dir !== d.folder && taken(dir), d.title) : d.folder;
-			if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want)) {
+			if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want) && !folderInUse(d.folder)) {
 				renameSync(d.folder, want);
 				d.folder = want;
 			}
@@ -7276,6 +7323,12 @@ function syncFromDisk() {
 		return false;
 	}
 	if (JSON.stringify(readState().boards) === lastSeen) return false;
+	mutate(() => void 0);
+	return true;
+}
+/** A workspace renamed while an agent ran in it is renamed now, once nothing runs there. */
+function renameIfFree() {
+	if (!renameWaiting(boardFolders())) return false;
 	mutate(() => void 0);
 	return true;
 }
@@ -8467,6 +8520,11 @@ function ensureWatching() {
 	if (!watching) {
 		watching = true;
 		syncFromDisk();
+		setInterval(() => {
+			try {
+				renameIfFree();
+			} catch {}
+		}, 15e3).unref();
 	}
 	watchCodex();
 }

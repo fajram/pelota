@@ -989,6 +989,23 @@ try {
   check(await until(() => page.locator('.idea', { hasText: 'Pushed straight to the canvas' }).count().then((c) => c === 1), 3000), 'and the canvas shows it')
   console.log(`   (agent write → canvas in ${Date.now() - pushedAt} ms)`)
 
+  // Agents rename boards. A ~/Pelota board's folder waits while something runs in it, then follows.
+  {
+    await call('create_board', { title: 'Rename me' })
+    const renameBoxNode = () => disk().boards.flatMap((b) => b.nodes).find((n) => n.type === 'primer' && n.data.title.startsWith('Rename me'))
+    await call('add_note', { board: 'Rename me', text: 'Keeps its post-its' })
+    const before = renameBoxNode().data.folder
+    const busy = spawn('/bin/sleep', ['60'], { cwd: before, stdio: 'ignore' })
+    await new Promise((r) => setTimeout(r, 300))
+    const renamed = await call('rename_board', { board: 'Rename me', title: 'Rename me later' })
+    check(!renamed.error && renamed.text.startsWith('Renamed "Rename me" to "Rename me later".') && renamed.text.includes('keeps its name while an agent works in it') && renameBoxNode().data.title === 'Rename me later' && renameBoxNode().data.folder === before && existsSync(before), `an agent can rename a board; its ~/Pelota folder keeps its name while something runs there (${renamed.text})`)
+    busy.kill()
+    check(await until(() => renameBoxNode().data.folder === join(WORKSPACES, 'Rename me later') && !existsSync(before), 30000), 'and follows the new name once nothing runs there')
+    const again = await call('rename_board', { board: 'Rename me later', title: 'Rename me now' })
+    check(again.text === 'Renamed "Rename me later" to "Rename me now".' && renameBoxNode().data.folder === join(WORKSPACES, 'Rename me now'), 'with nothing running there, the folder follows at once')
+    check(!readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8').includes('rename_board'), 'Codex asks before renaming a board')
+  }
+
   // 20. Drag a folder from Finder onto the canvas → a board for it, showing what's already there
   const LANDING = join(HOME, 'code', 'landing')
   mkdirSync(join(LANDING, 'src'), { recursive: true })
