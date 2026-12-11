@@ -4,7 +4,7 @@
 //   The first run asks whether to start at login (Enter: yes), or turns it on with no Terminal (server/login.ts).
 //   pelota --uninstall   remove everything Pelota installed (server/uninstall.ts); the boards stay in their folders
 //   pelota --no-login    stop starting it at login (remembered: it won't turn itself back on)
-//   pelota --install     start it at login again
+//   pelota --login       start it at login again (--install still works too)
 //   PELOTA_PORT=4417   PELOTA_NO_OPEN=1 (don't open a browser)
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
@@ -17,13 +17,14 @@ import { autoStartAtLogin, handOffToLoginItem, isLoginInstance, loginPlist, reti
 import { uninstall } from './uninstall.ts'
 import { ensureWatching } from './watch.ts'
 
-const flag = process.argv.slice(2).find((a) => a === '--install' || a === '--no-login' || a === '--uninstall')
+const flag = process.argv.slice(2).find((a) => a === '--login' || a === '--install' || a === '--no-login' || a === '--uninstall')
 if (flag === '--uninstall') process.exit(await uninstall(Number(process.env.PELOTA_PORT) || 4417))
 if (flag) {
   try {
-    await setStartsAtLogin(flag === '--install')
+    const on = flag === '--login' || flag === '--install'
+    await setStartsAtLogin(on)
     console.log(
-      flag === '--install'
+      on
         ? `Pelota now starts when you log in, and is running at http://localhost:${Number(process.env.PELOTA_PORT) || 4417}.\nTo stop that: npx pelota --no-login`
         : 'Pelota no longer starts when you log in.',
     )
@@ -125,6 +126,6 @@ server.listen(PORT, '127.0.0.1', () => {
   ensureWatching()
   void agentsFromPrimer().then(refreshClaudePlugin) // agents set up by Primer (the old name), then Claude Code's copy of the plugin, if Pelota changed since
   if (isLoginInstance()) console.log(`Pelota started at login (${loginPlist()}), at ${URL_}`)
-  else console.log(`Pelota is running at ${URL_}\nKeep this window open while you use it, or run npx pelota --install to start it at login. Press Ctrl+C to stop.`)
+  else console.log(`Pelota is running at ${URL_}\nKeep this window open while you use it, or run npx pelota --login to start it at login. Press Ctrl+C to stop.`)
   openBrowser()
 })

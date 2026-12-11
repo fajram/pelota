@@ -125,7 +125,7 @@ async function askInTerminal(): Promise<boolean | null> {
 /**
  * The first time, with nobody's choice recorded yet, on macOS: ask in the Terminal, or with no
  * Terminal turn it on (the canvas then says so once). A "no" is remembered. Says nothing if it
- * can't (npx pelota --install still turns it on).
+ * can't (npx pelota --login still turns it on).
  */
 export async function autoStartAtLogin(): Promise<boolean> {
   if (process.platform !== 'darwin' && !process.env.PELOTA_LAUNCH_LOG) return false

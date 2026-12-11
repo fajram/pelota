@@ -23,7 +23,7 @@ a no is remembered). Yes adds a macOS launch agent, `dev.pelota.server`, that ru
 through `run.sh` with the PATH it had, no browser, restarted on a crash. With no
 Terminal to ask in, it's turned on and the canvas says so once. There's no button: `pelota --no-login` turns it off
 (remembered in `~/.pelota/settings.json`, never turned back on by itself) and
-`--install` on. **`pelota --uninstall` removes everything Pelota installed** (`server/uninstall.ts`,
+`--login` on (`--install`, its old name, still works). **`pelota --uninstall` removes everything Pelota installed** (`server/uninstall.ts`,
 asking first in a Terminal): the login item and running server, Claude Code's plugin and
 marketplace, Codex's setup (`disconnectAgent`), and `~/.pelota`. Boards stay in their folders. While it's on, running `pelota` by hand hands off to the login
 item's copy (`handOffToLoginItem`), so closing Terminal doesn't stop Pelota.

@@ -1164,8 +1164,10 @@ try {
   primer = await serve()
   check(!existsSync(PLIST) && !(await loginItem()).on, "and it stays off: Pelota doesn't turn it back on by itself")
   primer.kill()
-  const on = cli('--install')
-  check(on.status === 0 && existsSync(PLIST) && on.stdout.includes('Pelota now starts when you log in'), 'npx pelota --install turns it back on')
+  const on = cli('--login')
+  check(on.status === 0 && existsSync(PLIST) && on.stdout.includes('Pelota now starts when you log in'), 'npx pelota --login turns it back on')
+  cli('--no-login')
+  check(cli('--install').status === 0 && existsSync(PLIST), 'and --install, its old name, still does')
   // Run with npx, Pelota lives in npm's cache (which npm may clear): it copies itself to
   // ~/.pelota/app and the login item runs that copy. A newer npx run updates it; an older one doesn't.
   rmSync(PLIST, { force: true })

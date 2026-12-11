@@ -74,7 +74,7 @@ This removes everything Pelota installed: its login item, Claude Code's plugin,
 what it set up in Codex, and `~/.pelota`. Your boards stay in their folders, so
 running Pelota again and adding a project brings its board back.
 
-To only stop Pelota starting when you log in: `npx pelota --no-login`.
+Starting at login on its own: `npx pelota --login` turns it on, `npx pelota --no-login` off.
 
 ## Working on Pelota
 
