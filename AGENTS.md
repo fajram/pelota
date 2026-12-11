@@ -21,9 +21,11 @@ from `server/serve.ts` by `npm run build`) serves `dist/` and the same API on
 `pelota` in a Terminal asks "Start Pelota when you log in…? [Y/n]" (Enter: yes;
 a no is remembered). Yes adds a macOS launch agent, `dev.pelota.server`, that runs it at login
 through `run.sh` with the PATH it had, no browser, restarted on a crash. With no
-Terminal to ask in, it's turned on and the canvas says so once. There's no button: `pelota --uninstall` turns it off
+Terminal to ask in, it's turned on and the canvas says so once. There's no button: `pelota --no-login` turns it off
 (remembered in `~/.pelota/settings.json`, never turned back on by itself) and
-`--install` on. While it's on, running `pelota` by hand hands off to the login
+`--install` on. **`pelota --uninstall` removes everything Pelota installed** (`server/uninstall.ts`,
+asking first in a Terminal): the login item and running server, Claude Code's plugin and
+marketplace, Codex's setup (`disconnectAgent`), and `~/.pelota`. Boards stay in their folders. While it's on, running `pelota` by hand hands off to the login
 item's copy (`handOffToLoginItem`), so closing Terminal doesn't stop Pelota.
 Run with npx, it first copies itself to `~/.pelota/app` (`stableCopy`), since
 npm may clear its cache, and the login item runs that copy; a newer `npx pelota`

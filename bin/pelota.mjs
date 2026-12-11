@@ -5343,11 +5343,11 @@ function superRefine(fn, params) {
 const ROOT$3 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const RUN$1 = join(ROOT$3, "plugin/server/run.sh");
 const MCP$1 = join(ROOT$3, "plugin/server/pelota-mcp.mjs");
-const run$1 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e4 }, (err, stdout, stderr) => resolve({
+const run$2 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e4 }, (err, stdout, stderr) => resolve({
 	ok: !err,
 	out: `${stdout}${stderr}`
 })));
-const has$1 = async (bin) => (await run$1("sh", ["-c", `command -v ${bin}`])).ok;
+const has$1 = async (bin) => (await run$2("sh", ["-c", `command -v ${bin}`])).ok;
 const codexDir = () => join(homedir(), ".codex");
 const codexConfig = () => join(codexDir(), "config.toml");
 const codexAgentsMd = () => join(codexDir(), "AGENTS.md");
@@ -5367,7 +5367,7 @@ const problems = /* @__PURE__ */ new Map();
 const agentProblem = (id) => problems.get(id);
 /** The last line a CLI printed, for an error message (its own wording, without the noise). */
 const lastLine = (out) => out.trim().split("\n").at(-1)?.replace(/^(error|✘|x)\s*:?\s*/i, "").trim() ?? "";
-const tilde = (path) => path.replace(homedir(), "~");
+const tilde$1 = (path) => path.replace(homedir(), "~");
 /** Write a file Codex reads, or explain plainly why it couldn't be written. */
 function writeCodexFile(path, text) {
 	try {
@@ -5375,7 +5375,7 @@ function writeCodexFile(path, text) {
 	} catch (e) {
 		const code = e.code;
 		const why = code === "EACCES" || code === "EPERM" ? "Pelota isn't allowed to change it" : code === "EROFS" ? "it's on a read-only disk" : e.message;
-		const message = `Couldn't connect Codex: ${tilde(path)} can't be changed (${why}).`;
+		const message = `Couldn't connect Codex: ${tilde$1(path)} can't be changed (${why}).`;
 		problems.set("codex", message);
 		throw new Error(message);
 	}
@@ -5438,7 +5438,7 @@ function readCodexHooks() {
 	try {
 		return text.trim() ? JSON.parse(text) : {};
 	} catch {
-		const message = `Couldn't connect Codex: ${tilde(codexHooks())} isn't valid JSON. Fix or remove it, then drag Codex onto a board again.`;
+		const message = `Couldn't connect Codex: ${tilde$1(codexHooks())} isn't valid JSON. Fix or remove it, then drag Codex onto a board again.`;
 		problems.set("codex", message);
 		throw new Error(message);
 	}
@@ -5514,25 +5514,25 @@ async function agentStatuses() {
 async function connectAgent(id) {
 	if (id === "claude-code") {
 		await retirePrimerPlugin();
-		const add = await run$1("claude", [
+		const add = await run$2("claude", [
 			"plugin",
 			"marketplace",
 			"add",
 			ROOT$3
 		]);
-		let r = add.ok || /already/i.test(add.out) ? await run$1("claude", [
+		let r = add.ok || /already/i.test(add.out) ? await run$2("claude", [
 			"plugin",
 			"install",
 			"pelota@pelota"
 		]) : add;
 		if (!r.ok && !/already/i.test(r.out) && /not found in marketplace|out of date/i.test(r.out)) {
-			await run$1("claude", [
+			await run$2("claude", [
 				"plugin",
 				"marketplace",
 				"update",
 				"pelota"
 			]);
-			r = await run$1("claude", [
+			r = await run$2("claude", [
 				"plugin",
 				"install",
 				"pelota@pelota"
@@ -5573,7 +5573,7 @@ async function connectAgent(id) {
 * own folder, not a copy.
 */
 async function listedPlugin() {
-	const list = await run$1("claude", [
+	const list = await run$2("claude", [
 		"plugin",
 		"list",
 		"--json"
@@ -5624,12 +5624,12 @@ const primerMarketplace = () => {
 };
 /** Remove Primer's plugin and marketplace from Claude Code: Pelota's plugin replaces them. */
 async function retirePrimerPlugin() {
-	if (primerPluginInstalled()) await run$1("claude", [
+	if (primerPluginInstalled()) await run$2("claude", [
 		"plugin",
 		"uninstall",
 		"primer@primer"
 	]);
-	if (primerMarketplace()) await run$1("claude", [
+	if (primerMarketplace()) await run$2("claude", [
 		"plugin",
 		"marketplace",
 		"remove",
@@ -5680,12 +5680,12 @@ function refreshClaudePlugin() {
 		if (!moved && sameFiles(join(ROOT$3, "plugin"), copy)) return false;
 		const from = (await listedPlugin())?.readFromFolder;
 		if (!moved && from && samePath(from, join(ROOT$3, "plugin"))) return false;
-		await run$1("claude", [
+		await run$2("claude", [
 			"plugin",
 			"uninstall",
 			"pelota@pelota"
 		]);
-		if (moved) await run$1("claude", [
+		if (moved) await run$2("claude", [
 			"plugin",
 			"marketplace",
 			"remove",
@@ -5700,7 +5700,7 @@ function refreshClaudePlugin() {
 			"plugin",
 			"install",
 			"pelota@pelota"
-		]]) await run$1("claude", args);
+		]]) await run$2("claude", args);
 		if (!pluginCopy()) problems.set("claude-code", "Pelota's plugin couldn't be updated in Claude Code. Drag it onto a board to try again.");
 		else problems.delete("claude-code");
 		return true;
@@ -5709,7 +5709,7 @@ function refreshClaudePlugin() {
 }
 async function disconnectAgent(id) {
 	if (id === "claude-code") {
-		const r = await run$1("claude", [
+		const r = await run$2("claude", [
 			"plugin",
 			"uninstall",
 			"pelota@pelota"
@@ -7549,11 +7549,11 @@ const ROOT$2 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const RUN = join(ROOT$2, "plugin/server/run.sh");
 const MCP = join(ROOT$2, "plugin/server/pelota-mcp.mjs");
 const IMPORTER = join(ROOT$2, "plugin/server/pelota-codex-import.mjs");
-const run = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e5 }, (err, stdout) => resolve({
+const run$1 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e5 }, (err, stdout) => resolve({
 	ok: !err,
 	out: stdout.trim()
 })));
-const has = async (bin) => (await run("sh", ["-c", `command -v ${bin}`])).ok;
+const has = async (bin) => (await run$1("sh", ["-c", `command -v ${bin}`])).ok;
 /** The two agents, and whether each is installed. */
 async function dockAgents() {
 	const [claude, codex] = await Promise.all([has("claude"), has("codex")]);
@@ -7618,7 +7618,7 @@ async function pickFolder(title, ask) {
 		return process.env.PELOTA_PICK_FOLDER ?? null;
 	}
 	const prompt = (ask ?? `Choose the folder for “${title || "Untitled"}”`).replace(/"/g, "\\\"");
-	const r = await run("osascript", ["-e", `POSIX path of (choose folder with prompt "${prompt}")`]);
+	const r = await run$1("osascript", ["-e", `POSIX path of (choose folder with prompt "${prompt}")`]);
 	return r.ok && r.out ? r.out.replace(/\/$/, "") : null;
 }
 /** Run an agent's command in the panel, or in a new Terminal window. */
@@ -7642,7 +7642,7 @@ async function inTerminal(folder, command) {
 	const file = join(tmpdir(), `pelota-${Date.now()}.command`);
 	writeFileSync(file, script);
 	chmodSync(file, 493);
-	if (!(await run("open", [file])).ok) throw new PrimerError("Couldn't open Terminal.");
+	if (!(await run$1("open", [file])).ok) throw new PrimerError("Couldn't open Terminal.");
 }
 /**
 * Give a box a folder the person picks: one that already has a board is shown as it is, otherwise
@@ -7659,17 +7659,17 @@ async function chooseFolder(boxId) {
 /** Open a file in its own app (a PDF in Preview, …). */
 async function openFile(path) {
 	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `open ${path}\n`);
-	if (!(await run("open", [path])).ok) throw new PrimerError(`Couldn't open ${path}.`);
+	if (!(await run$1("open", [path])).ok) throw new PrimerError(`Couldn't open ${path}.`);
 }
 /** Bring Terminal to the front (where agents opened outside the panel run). */
 async function showTerminal() {
 	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, "show Terminal\n");
-	if (!(await run("open", ["-a", "Terminal"])).ok) throw new PrimerError("Couldn't open Terminal.");
+	if (!(await run$1("open", ["-a", "Terminal"])).ok) throw new PrimerError("Couldn't open Terminal.");
 }
 /** Show a folder in Finder. */
 async function revealFolder(folder) {
 	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `reveal ${folder}\n`);
-	if (!(await run("open", [folder])).ok) throw new PrimerError(`Couldn't open ${folder}.`);
+	if (!(await run$1("open", [folder])).ok) throw new PrimerError(`Couldn't open ${folder}.`);
 }
 /** Open a local agent on a box. A box with no folder gets its own workspace folder first. */
 /** Remember that an agent was opened on a board, so its header shows it right away (not only once it signs a card). */
@@ -8900,11 +8900,97 @@ const handler = async (req, res, next) => {
 	next();
 };
 
+// server/uninstall.ts
+const run = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e4 }, (err, stdout, stderr) => resolve({
+	ok: !err,
+	out: `${stdout}${stderr}`
+})));
+const tilde = (p) => p.replace(homedir(), "~");
+async function ask(question) {
+	if (!process.stdin.isTTY) return true;
+	const rl = createInterface({
+		input: process.stdin,
+		output: process.stdout
+	});
+	const answer = await new Promise((resolve) => rl.question(question, resolve));
+	rl.close();
+	return /^y(es)?$/i.test(answer.trim());
+}
+/** Stop a Pelota server listening on this port (one started by hand; the login item is stopped by launchctl). */
+async function stopServer(port) {
+	const r = await run("lsof", [
+		"-nP",
+		`-iTCP:${port}`,
+		"-sTCP:LISTEN",
+		"-t"
+	]);
+	for (const pid of r.out.split("\n").map(Number).filter((p) => p && p !== process.pid)) {
+		const cmd = (await run("ps", [
+			"-o",
+			"command=",
+			"-p",
+			String(pid)
+		])).out;
+		if (/pelota/i.test(cmd)) try {
+			process.kill(pid);
+		} catch {}
+	}
+}
+async function uninstall(port) {
+	const home = pelotaHome();
+	if (!await ask(`This removes Pelota from Claude Code, Codex and your login items, and deletes ${tilde(home)}.\nYour boards stay in their folders. Uninstall? [y/N] `)) {
+		console.log("Nothing changed.");
+		return 0;
+	}
+	const done = [];
+	const failed = [];
+	try {
+		await setStartsAtLogin(false);
+		done.push("stopped starting at login");
+	} catch (e) {
+		failed.push(e instanceof Error ? e.message : String(e));
+	}
+	await stopServer(port);
+	if ((await run("sh", ["-c", "command -v claude"])).ok) try {
+		await disconnectAgent("claude-code");
+		const m = await run("claude", [
+			"plugin",
+			"marketplace",
+			"remove",
+			"pelota"
+		]);
+		if (!m.ok && !/not found|no marketplace|does not exist/i.test(m.out)) throw new Error(`Claude Code couldn't remove Pelota's marketplace (${m.out.trim().split("\n").at(-1)}).`);
+		done.push("removed Claude Code's plugin");
+	} catch (e) {
+		failed.push(e instanceof Error ? e.message : String(e));
+	}
+	try {
+		await disconnectAgent("codex");
+		if (existsSync(`${homedir()}/.codex`)) done.push("removed Pelota from Codex (MCP server, hooks, skills, AGENTS.md block)");
+	} catch (e) {
+		failed.push(`Couldn't remove Pelota from Codex: ${e instanceof Error ? e.message : e}`);
+	}
+	try {
+		rmSync(home, {
+			recursive: true,
+			force: true
+		});
+		done.push(`deleted ${tilde(home)}`);
+	} catch (e) {
+		failed.push(`Couldn't delete ${tilde(home)}: ${e instanceof Error ? e.message : e}`);
+	}
+	console.log(`Pelota is uninstalled: ${done.join(", ")}.`);
+	console.log(`Your boards are still in their folders (each project's pelota/, and ${tilde(workspaceRoot())}). To start again: npx pelota`);
+	for (const f of failed) console.error(`Not done: ${f}`);
+	return failed.length ? 1 : 0;
+}
+
 // server/serve.ts
-const flag = process.argv.slice(2).find((a) => a === "--install" || a === "--uninstall");
+const flag = process.argv.slice(2).find((a) => a === "--install" || a === "--no-login" || a === "--uninstall");
+if (flag === "--uninstall") process.exit(await uninstall(Number(process.env.PELOTA_PORT) || 4417));
 if (flag) try {
 	await setStartsAtLogin(flag === "--install");
-	console.log(flag === "--install" ? `Pelota now starts when you log in, and is running at http://localhost:${Number(process.env.PELOTA_PORT) || 4417}.\nTo stop that: npx pelota --uninstall` : "Pelota no longer starts when you log in.");
+	console.log(flag === "--install" ? `Pelota now starts when you log in, and is running at http://localhost:${Number(process.env.PELOTA_PORT) || 4417}.\nTo stop that: npx pelota --no-login` : "Pelota no longer starts when you log in.");
 	process.exit(0);
 } catch (e) {
 	console.error(e instanceof Error ? e.message : e);
@@ -8978,7 +9064,7 @@ server.on("error", async (e) => {
 await retirePrimerLoginItem();
 const autoOn = await autoStartAtLogin();
 if (await handOffToLoginItem(URL_)) {
-	console.log(`Pelota is running in the background at ${URL_}. You can close this window.\n` + (autoOn ? "It now starts when you log in, so it’s always running. To turn that off: npx pelota --uninstall" : "It starts when you log in. To turn that off: npx pelota --uninstall"));
+	console.log(`Pelota is running in the background at ${URL_}. You can close this window.\n` + (autoOn ? "It now starts when you log in, so it’s always running. To turn that off: npx pelota --no-login" : "It starts when you log in. To turn that off: npx pelota --no-login"));
 	openBrowser();
 	process.exit(0);
 }

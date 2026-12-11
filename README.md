@@ -67,13 +67,14 @@ in Pelota too.
 ## Uninstall
 
 ```sh
-npx pelota --uninstall           # stop starting at login
-claude plugin uninstall pelota@pelota
+npx pelota --uninstall
 ```
 
-For Codex, delete `[mcp_servers.pelota]` from `~/.codex/config.toml`, the Pelota
-block in `~/.codex/AGENTS.md`, Pelota's two hooks in `~/.codex/hooks.json`, and
-`~/.codex/skills/pelota-*`.
+This removes everything Pelota installed: its login item, Claude Code's plugin,
+what it set up in Codex, and `~/.pelota`. Your boards stay in their folders, so
+running Pelota again and adding a project brings its board back.
+
+To only stop Pelota starting when you log in: `npx pelota --no-login`.
 
 ## Working on Pelota
 

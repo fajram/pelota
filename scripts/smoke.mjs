@@ -4,7 +4,7 @@
 // ~/.pelota is never touched.  `npm run smoke`
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync, appendFileSync, statSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1133,7 +1133,7 @@ try {
   check(await until(() => !disk().boards.some((b) => b.name === otherName)) && (await page.evaluate((b) => window.primerStore.getState().boardId === b, canvasBefore)) && existsSync(join(FRESH, 'pelota', '.board.json')), "deleting another canvas keeps you where you are, and its boards' folders stay")
 
   // Start at login, on by default: the first run of `pelota` turns it on (a launch agent that runs
-  // this Pelota through run.sh, so it finds Node, with no browser); --uninstall turns it off for good.
+  // this Pelota through run.sh, so it finds Node, with no browser); --no-login turns it off for good.
   const LOGIN_HOME = mkdtempSync(join(tmpdir(), 'primer-login-'))
   const LOGIN_AGENTS = join(LOGIN_HOME, 'LaunchAgents')
   const PLIST = join(LOGIN_AGENTS, 'dev.pelota.server.plist')
@@ -1159,8 +1159,8 @@ try {
   check(first.on && first.auto && second.on && !second.auto, 'the canvas is told once that Pelota turned it on')
   primer.kill()
   const cli = (flag) => spawnSync('node', ['bin/pelota.mjs', flag], { env: loginEnv, encoding: 'utf8' })
-  const off = cli('--uninstall')
-  check(off.status === 0 && !existsSync(PLIST) && off.stdout.includes('no longer starts'), 'npx pelota --uninstall turns it off')
+  const off = cli('--no-login')
+  check(off.status === 0 && !existsSync(PLIST) && off.stdout.includes('no longer starts'), 'npx pelota --no-login turns it off')
   primer = await serve()
   check(!existsSync(PLIST) && !(await loginItem()).on, "and it stays off: Pelota doesn't turn it back on by itself")
   primer.kill()
@@ -1200,7 +1200,7 @@ try {
   writeFileSync(join(HOME, 'settings.json'), JSON.stringify({ startAtLogin: true, autoOn: true, announced: false }))
   await page.reload()
   await page.waitForSelector('.react-flow__node')
-  check(await until(() => page.locator('.toast', { hasText: 'Pelota now starts when you log in, so it’s always running. To turn that off: npx pelota --uninstall' }).count().then((c) => c === 1)), 'the canvas says Pelota now starts at login, and how to turn it off')
+  check(await until(() => page.locator('.toast', { hasText: 'Pelota now starts when you log in, so it’s always running. To turn that off: npx pelota --no-login' }).count().then((c) => c === 1)), 'the canvas says Pelota now starts at login, and how to turn it off')
   check((await page.locator('.board-menu .board-login').count()) === 0, 'with no button for it in the canvas menu')
   // Run in a Terminal, the first run asks instead (Enter means yes), and remembers a no.
   const asked = async (answer) => {
@@ -1414,6 +1414,33 @@ try {
     await until(() => existsSync(sized) && readFileSync(sized, 'utf8').trim() !== '', 8000)
     closeTerm(t.id)
     check(existsSync(sized) && readFileSync(sized, 'utf8').trim() === '37 61', `the panel's size reaches the agent even when sent as it starts (${existsSync(sized) ? readFileSync(sized, 'utf8').trim() : 'none'})`)
+  }
+  // `pelota --uninstall` removes everything Pelota installed, in one go, and leaves the boards.
+  {
+    const H = realpathSync(mkdtempSync(join(tmpdir(), 'pelota-uninstall-')))
+    const env = { ...process.env, HOME: H, PATH: `${BIN}:${process.env.PATH}`, PELOTA_HOME: join(H, '.pelota'), PELOTA_WORKSPACES: join(H, 'Pelota'), PELOTA_LAUNCH_AGENTS: join(H, 'LaunchAgents'), PELOTA_LAUNCH_LOG: join(H, 'launches.txt'), PELOTA_NO_OPEN: '1', PELOTA_PORT: '4594' }
+    // Installed: Codex connected, a login item, Pelota's own folder, and a board in a project
+    execFileSync('node', ['--input-type=module', '-e', `const m = await import(${JSON.stringify(join(process.cwd(), 'server', 'connect.ts'))}); await m.connectAgent('codex')`], { env })
+    mkdirSync(join(H, 'LaunchAgents'), { recursive: true })
+    writeFileSync(join(H, 'LaunchAgents', 'dev.pelota.server.plist'), '<plist/>')
+    mkdirSync(join(H, '.pelota', 'app'), { recursive: true })
+    writeFileSync(join(H, '.pelota', 'pelota.json'), '{}')
+    mkdirSync(join(H, 'code', 'shop', 'pelota', 'notes'), { recursive: true })
+    writeFileSync(join(H, 'code', 'shop', 'pelota', 'notes', 'keep.md'), 'Still here\n')
+    const toml = () => readFileSync(join(H, '.codex', 'config.toml'), 'utf8')
+    const installed = toml().includes('[mcp_servers.pelota]') && existsSync(join(H, '.codex', 'skills', 'pelota-tidy'))
+    const logAt = readFileSync(CLAUDE_LOG, 'utf8').length
+    const r = spawnSync('node', ['bin/pelota.mjs', '--uninstall'], { env, encoding: 'utf8' })
+    const calls = readFileSync(CLAUDE_LOG, 'utf8').slice(logAt)
+    check(
+      installed && r.status === 0 && r.stdout.includes('Pelota is uninstalled') &&
+        !existsSync(join(H, '.pelota')) && !existsSync(join(H, 'LaunchAgents', 'dev.pelota.server.plist')) &&
+        !toml().includes('mcp_servers.pelota') && !existsSync(join(H, '.codex', 'skills', 'pelota-tidy')) &&
+        calls.includes('plugin uninstall pelota@pelota') && calls.includes('plugin marketplace remove pelota'),
+      `npx pelota --uninstall removes everything Pelota installed: login item, Claude Code's plugin, Codex's setup, ~/.pelota${r.status ? ` (${r.stderr.trim()})` : ''}`,
+    )
+    check(readFileSync(join(H, 'code', 'shop', 'pelota', 'notes', 'keep.md'), 'utf8') === 'Still here\n' && r.stdout.includes('Your boards are still in their folders'), 'and leaves the boards in their folders, and says so')
+    rmSync(H, { recursive: true, force: true })
   }
 } finally {
   await b.close()

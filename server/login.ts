@@ -8,7 +8,7 @@
 // The first time `pelota` runs in a Terminal, it asks (Enter means yes). With no Terminal to ask in,
 // it turns itself on and the canvas says so once (autoStartAtLogin). Run with npx, Pelota lives in npm's cache, which npm may clear, so it first
 // copies itself to ~/.pelota/app (stableCopy) and the login item runs that copy; running
-// `npx pelota` again with a newer version updates it and restarts the login item. Turning it off with --uninstall is remembered in
+// `npx pelota` again with a newer version updates it and restarts the login item. Turning it off with --no-login (or --uninstall, which removes everything) is remembered in
 // ~/.pelota/settings.json, and Pelota never turns it back on by itself.
 //
 //   PELOTA_LAUNCH_AGENTS overrides the folder; with PELOTA_LAUNCH_LOG set, launchctl isn't run (tests).

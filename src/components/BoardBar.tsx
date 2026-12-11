@@ -27,7 +27,7 @@ export function BoardBar() {
   // Pelota turned starting at login on by itself (its first run): say so, once.
   useEffect(() => {
     void api<{ on: boolean; auto: boolean }>('/login-item').then(
-      (r) => r.auto && useStore.getState().showToast('Pelota now starts when you log in, so it’s always running. To turn that off: npx pelota --uninstall'),
+      (r) => r.auto && useStore.getState().showToast('Pelota now starts when you log in, so it’s always running. To turn that off: npx pelota --no-login'),
       () => {},
     )
   }, [])

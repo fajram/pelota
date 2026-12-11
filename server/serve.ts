@@ -2,7 +2,8 @@
 // 127.0.0.1, then opens the browser. If Pelota is already running, it just opens it.
 //
 //   The first run asks whether to start at login (Enter: yes), or turns it on with no Terminal (server/login.ts).
-//   pelota --uninstall   stop starting it at login (remembered: it won't turn itself back on)
+//   pelota --uninstall   remove everything Pelota installed (server/uninstall.ts); the boards stay in their folders
+//   pelota --no-login    stop starting it at login (remembered: it won't turn itself back on)
 //   pelota --install     start it at login again
 //   PELOTA_PORT=4417   PELOTA_NO_OPEN=1 (don't open a browser)
 import { execFile } from 'node:child_process'
@@ -13,15 +14,17 @@ import { fileURLToPath } from 'node:url'
 import { handler } from './api.ts'
 import { agentsFromPrimer, refreshClaudePlugin } from './connect.ts'
 import { autoStartAtLogin, handOffToLoginItem, isLoginInstance, loginPlist, retirePrimerLoginItem, setStartsAtLogin } from './login.ts'
+import { uninstall } from './uninstall.ts'
 import { ensureWatching } from './watch.ts'
 
-const flag = process.argv.slice(2).find((a) => a === '--install' || a === '--uninstall')
+const flag = process.argv.slice(2).find((a) => a === '--install' || a === '--no-login' || a === '--uninstall')
+if (flag === '--uninstall') process.exit(await uninstall(Number(process.env.PELOTA_PORT) || 4417))
 if (flag) {
   try {
     await setStartsAtLogin(flag === '--install')
     console.log(
       flag === '--install'
-        ? `Pelota now starts when you log in, and is running at http://localhost:${Number(process.env.PELOTA_PORT) || 4417}.\nTo stop that: npx pelota --uninstall`
+        ? `Pelota now starts when you log in, and is running at http://localhost:${Number(process.env.PELOTA_PORT) || 4417}.\nTo stop that: npx pelota --no-login`
         : 'Pelota no longer starts when you log in.',
     )
     process.exit(0)
@@ -112,7 +115,7 @@ const autoOn = await autoStartAtLogin()
 if (await handOffToLoginItem(URL_)) {
   console.log(
     `Pelota is running in the background at ${URL_}. You can close this window.\n` +
-      (autoOn ? 'It now starts when you log in, so it’s always running. To turn that off: npx pelota --uninstall' : 'It starts when you log in. To turn that off: npx pelota --uninstall'),
+      (autoOn ? 'It now starts when you log in, so it’s always running. To turn that off: npx pelota --no-login' : 'It starts when you log in. To turn that off: npx pelota --no-login'),
   )
   openBrowser()
   process.exit(0)
