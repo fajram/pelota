@@ -1,6 +1,6 @@
 {
   "name": "pelota",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "homepage": "https://www.pelota.dev",
   "repository": {
     "type": "git",
@@ -48,6 +48,7 @@
     "zustand": "^5.1.0"
   },
   "description": "Project context that Claude Code and Codex share: boards with AGENTS.md, post-its, files and past conversations, on your Mac.",
+  "keywords": ["claude-code", "codex", "mcp", "agents", "ai-agents", "agents-md", "context", "memory", "canvas", "macos"],
   "license": "MIT",
   "bin": {
     "pelota": "bin/pelota.mjs"
