@@ -83,7 +83,14 @@ function codexSkillText(command: string): string {
   return `---\nname: pelota-${command}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`
 }
 
-const tomlSection = `[mcp_servers.pelota]\ncommand = "sh"\nargs = [${JSON.stringify(RUN)}, ${JSON.stringify(MCP)}]\n`
+/**
+ * Pelota's tools Codex runs without asking: reading boards and keeping their post-its and files
+ * current, all inside pelota/. Ones that change other folders (link_folder, create_board,
+ * update_agents_md) still ask.
+ */
+const APPROVED = ['list_boards', 'get_board', 'search', 'read_file', 'tidy_board', 'add_note', 'update_note', 'remove_note', 'add_source', 'write_file', 'arrange_board', 'pile_board']
+const tomlTools = `tools = { ${APPROVED.map((t) => `${t} = { approval_mode = "approve" }`).join(', ')} }`
+const tomlSection = `[mcp_servers.pelota]\ncommand = "sh"\nargs = [${JSON.stringify(RUN)}, ${JSON.stringify(MCP)}]\n${tomlTools}\n`
 // Both remove Primer's entries too (Pelota's old name), so connecting replaces them.
 const withoutSection = (toml: string) => toml.replace(/^\[mcp_servers\.(?:pelota|primer)\][\s\S]*?(?=^\[|(?![\s\S]))/gm, '').trimEnd()
 const withoutGuide = (md: string) => md.replace(/\n*<!-- (?:pelota|primer):begin -->[\s\S]*?<!-- (?:pelota|primer):end -->\n*/g, '\n').trim()
@@ -132,25 +139,22 @@ const hasCodexHooks = () => {
   }
 }
 
-/** Codex is connected when its MCP server entry, the guide, the hooks and the current skills are in place. */
+/** Codex is connected when its MCP server entry (with the tools it may run), the guide, the hooks and the current skills are in place. */
 export const codexConnected = () =>
   /^\[mcp_servers\.pelota\]/m.test(read(codexConfig())) &&
+  read(codexConfig()).includes(tomlTools) &&
   read(codexAgentsMd()).includes(BEGIN) &&
   hasCodexHooks() &&
   COMMANDS.every((c) => read(codexSkill(c)) === codexSkillText(c))
 
 export async function agentStatuses(): Promise<AgentStatus[]> {
-  // Claude Code: is the plugin installed and enabled?
+  // Claude Code: is the plugin installed and enabled? A refresh in progress uninstalls it for a moment:
+  // wait for it, or the dock would say "ready" while the plugin is being put back.
   let claude: AgentStatus['status'] = 'missing'
   if (await has('claude')) {
-    claude = 'ready'
-    const list = await run('claude', ['plugin', 'list', '--json'])
-    try {
-      const plugins = JSON.parse(list.out.slice(list.out.indexOf('['))) as { id: string; enabled: boolean }[]
-      if (plugins.some((p) => p.id === 'pelota@pelota' && p.enabled)) claude = 'connected'
-    } catch {
-      // unreadable list: offer to connect
-    }
+    if (refreshing) await refreshing
+    const plugin = await listedPlugin()
+    claude = (plugin ? plugin.enabled : claudeConnected()) ? 'connected' : 'ready'
   }
   // Codex: both the MCP server and the guide must be in place.
   let codex: AgentStatus['status'] = (await has('codex')) || existsSync(codexDir()) ? 'ready' : 'missing'
@@ -203,6 +207,21 @@ export async function connectAgent(id: AgentId): Promise<void> {
   }
   for (const dir of primerSkills()) rmSync(dir, { recursive: true, force: true })
   problems.delete('codex')
+}
+
+/**
+ * Pelota's plugin as `claude plugin list` gives it: null when the list can't be read, `enabled: false`
+ * when it isn't installed. `readFromFolder`: newer Claude Code runs a plugin from a local marketplace's
+ * own folder, not a copy.
+ */
+async function listedPlugin(): Promise<{ enabled: boolean; readFromFolder?: string } | null> {
+  const list = await run('claude', ['plugin', 'list', '--json'])
+  try {
+    const plugins = JSON.parse(list.out.slice(list.out.indexOf('['))) as { id: string; enabled: boolean; readFromFolder?: string }[]
+    return plugins.find((p) => p.id === 'pelota@pelota') ?? { enabled: false }
+  } catch {
+    return null
+  }
 }
 
 /** Is Pelota's plugin installed in Claude Code? (Read from its files: quicker than `claude plugin list`.) */
@@ -298,6 +317,9 @@ export function refreshClaudePlugin(): Promise<boolean> {
     const known = marketplacePath()
     const moved = !!known && !samePath(known, ROOT)
     if (!moved && sameFiles(join(ROOT, 'plugin'), copy)) return false
+    // Claude Code runs it from Pelota's own plugin folder: already current, nothing to reinstall.
+    const from = (await listedPlugin())?.readFromFolder
+    if (!moved && from && samePath(from, join(ROOT, 'plugin'))) return false
     await run('claude', ['plugin', 'uninstall', 'pelota@pelota'])
     if (moved) await run('claude', ['plugin', 'marketplace', 'remove', 'pelota'])
     for (const args of [['plugin', 'marketplace', 'add', ROOT], ['plugin', 'install', 'pelota@pelota']]) await run('claude', args)

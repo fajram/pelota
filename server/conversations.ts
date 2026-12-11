@@ -10,6 +10,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { BoxRef, PrimerState } from '../src/model.ts'
 import { mutate, readState } from './db.ts'
+import { pathOfCard } from './folders.ts'
 import { putFile } from './files.ts'
 import { boxForFolder, findBox } from './ops.ts'
 
@@ -132,6 +133,15 @@ const fileName = (agent: string, at: Date) => {
 export function saveConversation(boxId: string, agent: string, session: string, started: Date, turns: Turn[]) {
   if (!turns.some((t) => t.who === 'You')) return null // nothing the person said: not worth a file
   const md = toMarkdown(agent, started, turns)
+  // Already saved as it is (Pelota catching up after a restart): leave the file and card alone.
+  const state = readState()
+  const saved = findBox(state, boxId).board.nodes.find((n) => n.type === 'file' && n.data.session === session)
+  const path = saved && pathOfCard(state, saved.id)
+  try {
+    if (path && readFileSync(path, 'utf8') === md) return null
+  } catch {
+    // not written yet, or gone: write it
+  }
   return mutate((s) => putFile(s, boxId, { name: fileName(agent, started), kind: 'conversation', by: agent, session }, md)).result
 }
 

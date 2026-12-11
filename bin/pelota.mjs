@@ -5400,7 +5400,21 @@ function codexSkillText(command) {
 	const body = file.replace(/^---[\s\S]*?---\s*/, "").replace(" (\"$ARGUMENTS\")", "").trim();
 	return `---\nname: pelota-${command}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`;
 }
-const tomlSection = `[mcp_servers.pelota]\ncommand = "sh"\nargs = [${JSON.stringify(RUN$1)}, ${JSON.stringify(MCP$1)}]\n`;
+const tomlTools = `tools = { ${[
+	"list_boards",
+	"get_board",
+	"search",
+	"read_file",
+	"tidy_board",
+	"add_note",
+	"update_note",
+	"remove_note",
+	"add_source",
+	"write_file",
+	"arrange_board",
+	"pile_board"
+].map((t) => `${t} = { approval_mode = "approve" }`).join(", ")} }`;
+const tomlSection = `[mcp_servers.pelota]\ncommand = "sh"\nargs = [${JSON.stringify(RUN$1)}, ${JSON.stringify(MCP$1)}]\n${tomlTools}\n`;
 const withoutSection = (toml) => toml.replace(/^\[mcp_servers\.(?:pelota|primer)\][\s\S]*?(?=^\[|(?![\s\S]))/gm, "").trimEnd();
 const withoutGuide = (md) => md.replace(/\n*<!-- (?:pelota|primer):begin -->[\s\S]*?<!-- (?:pelota|primer):end -->\n*/g, "\n").trim();
 const hookCommand = (script) => `sh ${JSON.stringify(RUN$1)} ${JSON.stringify(join(ROOT$3, "plugin/server", script))}`;
@@ -5450,20 +5464,14 @@ const hasCodexHooks = () => {
 		return false;
 	}
 };
-/** Codex is connected when its MCP server entry, the guide, the hooks and the current skills are in place. */
-const codexConnected = () => /^\[mcp_servers\.pelota\]/m.test(read(codexConfig())) && read(codexAgentsMd()).includes(BEGIN) && hasCodexHooks() && COMMANDS.every((c) => read(codexSkill(c)) === codexSkillText(c));
+/** Codex is connected when its MCP server entry (with the tools it may run), the guide, the hooks and the current skills are in place. */
+const codexConnected = () => /^\[mcp_servers\.pelota\]/m.test(read(codexConfig())) && read(codexConfig()).includes(tomlTools) && read(codexAgentsMd()).includes(BEGIN) && hasCodexHooks() && COMMANDS.every((c) => read(codexSkill(c)) === codexSkillText(c));
 async function agentStatuses() {
 	let claude = "missing";
 	if (await has$1("claude")) {
-		claude = "ready";
-		const list = await run$1("claude", [
-			"plugin",
-			"list",
-			"--json"
-		]);
-		try {
-			if (JSON.parse(list.out.slice(list.out.indexOf("["))).some((p) => p.id === "pelota@pelota" && p.enabled)) claude = "connected";
-		} catch {}
+		if (refreshing) await refreshing;
+		const plugin = await listedPlugin();
+		claude = (plugin ? plugin.enabled : claudeConnected()) ? "connected" : "ready";
 	}
 	let codex = await has$1("codex") || existsSync(codexDir()) ? "ready" : "missing";
 	if (codex === "ready" && codexConnected()) codex = "connected";
@@ -5534,6 +5542,23 @@ async function connectAgent(id) {
 		force: true
 	});
 	problems.delete("codex");
+}
+/**
+* Pelota's plugin as `claude plugin list` gives it: null when the list can't be read, `enabled: false`
+* when it isn't installed. `readFromFolder`: newer Claude Code runs a plugin from a local marketplace's
+* own folder, not a copy.
+*/
+async function listedPlugin() {
+	const list = await run$1("claude", [
+		"plugin",
+		"list",
+		"--json"
+	]);
+	try {
+		return JSON.parse(list.out.slice(list.out.indexOf("["))).find((p) => p.id === "pelota@pelota") ?? { enabled: false };
+	} catch {
+		return null;
+	}
 }
 /** Is Pelota's plugin installed in Claude Code? (Read from its files: quicker than `claude plugin list`.) */
 const claudeConnected = () => pluginCopy() !== null;
@@ -5629,6 +5654,8 @@ function refreshClaudePlugin() {
 		const known = marketplacePath();
 		const moved = !!known && !samePath(known, ROOT$3);
 		if (!moved && sameFiles(join(ROOT$3, "plugin"), copy)) return false;
+		const from = (await listedPlugin())?.readFromFolder;
+		if (!moved && from && samePath(from, join(ROOT$3, "plugin"))) return false;
 		await run$1("claude", [
 			"plugin",
 			"uninstall",
@@ -8026,6 +8053,12 @@ const fileName = (agent, at) => {
 function saveConversation(boxId, agent, session, started, turns) {
 	if (!turns.some((t) => t.who === "You")) return null;
 	const md = toMarkdown(agent, started, turns);
+	const state = readState();
+	const saved = findBox(state, boxId).board.nodes.find((n) => n.type === "file" && n.data.session === session);
+	const path = saved && pathOfCard(state, saved.id);
+	try {
+		if (path && readFileSync(path, "utf8") === md) return null;
+	} catch {}
 	return mutate((s) => putFile(s, boxId, {
 		name: fileName(agent, started),
 		kind: "conversation",
@@ -8104,10 +8137,30 @@ function ensureWatching() {
 }
 let codexWatcher = null;
 const codexTimers = /* @__PURE__ */ new Map();
+/** Save a Codex session in a moment; a failed save (half-written, the board busy) is tried twice more. */
+function saveSoon(file, tries = 3) {
+	clearTimeout(codexTimers.get(file));
+	codexTimers.set(file, setTimeout(() => {
+		codexTimers.delete(file);
+		try {
+			saveCodexSession(file);
+		} catch {
+			if (tries > 1) saveSoon(file, tries - 1);
+		}
+	}, 1500));
+}
+/** Today's and yesterday's session folders (Codex files them by local date). */
+function recentSessionDirs(root) {
+	return [0, 1].map((daysAgo) => {
+		const d = /* @__PURE__ */ new Date(Date.now() - daysAgo * 864e5);
+		return join(root, String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0"));
+	});
+}
 /**
-* Codex has no session hooks, so watch the session files it writes (~/.codex/sessions) and save
-* each to the board whose folder it runs in, a moment after it last changed. Only sessions
-* written while Pelota runs; Codex not installed yet: tried again on the next check.
+* Save each Codex session to the board whose folder it runs in, as it goes: watch the session files
+* Codex writes (~/.codex/sessions), and on starting, catch up on sessions written in the last day
+* while Pelota wasn't watching (it was restarting, or not running). Codex not installed yet: tried
+* again on the next check.
 */
 function watchCodex() {
 	if (codexWatcher) return;
@@ -8116,19 +8169,21 @@ function watchCodex() {
 	try {
 		codexWatcher = watch(root, { recursive: true }, (_e, name) => {
 			const rel = String(name ?? "");
-			if (!rel.endsWith(".jsonl")) return;
-			const file = join(root, rel);
-			clearTimeout(codexTimers.get(file));
-			codexTimers.set(file, setTimeout(() => {
-				codexTimers.delete(file);
-				try {
-					saveCodexSession(file);
-				} catch {}
-			}, 1500));
+			if (rel.endsWith(".jsonl")) saveSoon(join(root, rel));
 		});
 		codexWatcher.on("error", () => codexWatcher = null);
 	} catch {
 		codexWatcher = null;
+		return;
+	}
+	for (const dir of recentSessionDirs(root)) {
+		let names = [];
+		try {
+			names = readdirSync(dir);
+		} catch {
+			continue;
+		}
+		for (const n of names) if (n.endsWith(".jsonl")) saveSoon(join(dir, n));
 	}
 }
 const listeners = /* @__PURE__ */ new Set();

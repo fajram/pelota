@@ -64,7 +64,8 @@ no content (see Storage). It has:
    one file per session, updated on resume). For Codex, the
    Pelota server watches `~/.codex/sessions` (`watchCodex` in `server/watch.ts`)
    and saves each session to the board whose folder it runs in, as it goes; a
-   closed Terminal window can't stop that. The Terminal script Pelota writes
+   closed Terminal window can't stop that. On starting, it catches up on the last day's
+   sessions it missed (`recentSessionDirs`), leaving ones already saved alone. The Terminal script Pelota writes
    also runs `pelota-codex-import.mjs` after Codex exits, for when the server
    isn't running (same file: matched by session).
 
@@ -113,7 +114,9 @@ only what's on the board and then wait goes in `-c developer_instructions`, with
 (`-c mcp_servers.pelota…`). A Codex that isn't connected yet is connected first (`codexConnected`).
 Claude Code runs the plugin from its own copy, refreshed only on a version change, so
 `refreshClaudePlugin` (`server/connect.ts`) reinstalls it when it differs from `plugin/`: at
-startup and before each Claude launch from the dock. A board made without a folder gets its
+startup and before each Claude launch from the dock. Not when Claude Code says it reads the plugin
+from `plugin/` itself (`readFromFolder` in `claude plugin list`), and the dock waits for a refresh
+rather than show Claude Code as not connected while it runs. A board made without a folder gets its
 own, `~/Pelota/<title>` (`PELOTA_WORKSPACES` overrides), renamed with the board's title. Terminal agents get
 `PELOTA_BOX=<id>`, which the session hook prefers over the folder, so a
 board loads in any folder. **Change folder…** (and the agent tool `link_folder`,
@@ -131,7 +134,9 @@ signed its post-its.
 **Canvases** are named canvases of boards. There's no Connect UI: dragging an agent onto a
 board connects it the first time (a missing one says how to install it). The agents sit to the
 right of the toolbar (`AgentDock`) (`server/connect.ts`: the
-Claude Code plugin via its CLI; for Codex, `[mcp_servers.pelota]` in its TOML
+Claude Code plugin via its CLI; for Codex, `[mcp_servers.pelota]` in its TOML (with
+`approval_mode = "approve"` for the tools that stay inside `pelota/`, `APPROVED`; `link_folder`,
+`create_board` and `update_agents_md` still ask)
 plus a marked block in `~/.codex/AGENTS.md` for Codex versions without hooks, and Pelota's
 SessionStart and Stop hooks in `~/.codex/hooks.json`, keeping the person's own; Codex runs them
 once the person trusts them, and asks at startup). Tests use a fake

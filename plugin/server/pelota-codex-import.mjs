@@ -1498,6 +1498,12 @@ const fileName = (agent, at) => {
 function saveConversation(boxId, agent, session, started, turns) {
 	if (!turns.some((t) => t.who === "You")) return null;
 	const md = toMarkdown(agent, started, turns);
+	const state = readState();
+	const saved = findBox(state, boxId).board.nodes.find((n) => n.type === "file" && n.data.session === session);
+	const path = saved && pathOfCard(state, saved.id);
+	try {
+		if (path && readFileSync(path, "utf8") === md) return null;
+	} catch {}
 	return mutate((s) => putFile(s, boxId, {
 		name: fileName(agent, started),
 		kind: "conversation",

@@ -5,7 +5,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync, appendFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync, appendFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -77,7 +77,7 @@ chmodSync(join(BIN, 'codex'), 0o755)
 writeFileSync(
   join(BIN, 'claude'),
   // With claude-fail present, installing the plugin fails the way a broken marketplace does.
-  `#!/bin/sh\necho "$*" >> "${CLAUDE_LOG}"\nif [ -f "${join(HOME, 'claude-fail')}" ] && [ "$1 $2" = "plugin install" ]; then echo 'Error: Marketplace "pelota" not found' >&2; exit 1; fi\nif [ "$1 $2" = "plugin list" ]; then\n  if grep -q "plugin install pelota@pelota" "${CLAUDE_LOG}"; then echo '[{"id":"pelota@pelota","enabled":true}]'; else echo '[]'; fi\nfi\n`,
+  `#!/bin/sh\necho "$*" >> "${CLAUDE_LOG}"\nif [ -f "${join(HOME, 'claude-fail')}" ] && [ "$1 $2" = "plugin install" ]; then echo 'Error: Marketplace "pelota" not found' >&2; exit 1; fi\nif [ "$1 $2" = "plugin install" ]; then touch "${join(HOME, 'claude-installed')}"; fi\nif [ "$1 $2" = "plugin uninstall" ]; then rm -f "${join(HOME, 'claude-installed')}"; [ -f "${join(HOME, 'claude-slow')}" ] && sleep 3; fi\nif [ "$1 $2" = "plugin list" ]; then\n  if [ -f "${join(HOME, 'claude-installed')}" ]; then echo "[{\\"id\\":\\"pelota@pelota\\",\\"enabled\\":true$(cat "${join(HOME, 'claude-folder')}" 2>/dev/null)}]"; else echo '[]'; fi\nfi\n`,
 )
 chmodSync(join(BIN, 'claude'), 0o755)
 
@@ -344,6 +344,7 @@ try {
   const toml = readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8')
   const guide = readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8')
   check(toml.includes('[mcp_servers.pelota]') && toml.includes('run.sh') && toml.includes('[mcp_servers.other]') && toml.includes('model = "gpt-5"'), "Codex gets Pelota's MCP server, keeping its other settings")
+  check(toml.includes('add_note = { approval_mode = "approve" }') && toml.includes('get_board = { approval_mode = "approve" }') && !toml.includes('link_folder') && !toml.includes('update_agents_md'), "Codex may run Pelota's board tools without asking; ones that change other folders still ask")
   check(guide.includes('Use British spelling.') && guide.includes('call `get_board`') && guide.includes('add_note'), "Codex's AGENTS.md tells it to load the box and keep it current, keeping the person's rules")
   const skill = readFileSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-tidy', 'SKILL.md'), 'utf8')
   check(skill.startsWith('---\nname: pelota-tidy\n') && skill.includes('arrange_board') && skill.includes('tidy_board') && !skill.includes('$ARGUMENTS') && guide.includes('pelota-tidy'), 'Codex gets the same tidy as Claude Code, as a skill ($pelota-tidy)')
@@ -391,6 +392,24 @@ try {
   const uninstalledBefore = uninstalls()
   check(await dragTo('Claude Code', 'Mobile app'), 'the box lights up while an agent is dragged over it')
   check(await until(() => uninstalls() === uninstalledBefore + 1 && readFileSync(CLAUDE_LOG, 'utf8').trimEnd().endsWith('plugin install pelota@pelota')), "opening Claude Code refreshes its stale copy of the plugin first")
+  // While that refresh runs, the plugin is uninstalled for a moment: the dock still says connected.
+  writeFileSync(join(STALE, 'server', 'pelota-mcp.mjs'), '// an old build\n')
+  writeFileSync(join(HOME, 'claude-slow'), '')
+  const slowBefore = uninstalls()
+  await dragTo('Claude Code', 'Mobile app')
+  await until(() => !existsSync(join(HOME, 'claude-installed')))
+  const during = await page.evaluate(() => fetch('/api/agents').then((r) => r.json()))
+  rmSync(join(HOME, 'claude-slow'))
+  check(uninstalls() === slowBefore + 1 && during.agents.find((a) => a.id === 'claude-code')?.status === 'connected', "the dock doesn't say Claude Code lost the plugin while Pelota refreshes it")
+  // Newer Claude Code runs the plugin from Pelota's own folder: nothing to reinstall, even with a stale copy.
+  await until(() => existsSync(join(HOME, 'claude-installed')))
+  writeFileSync(join(STALE, 'server', 'pelota-mcp.mjs'), '// an old build\n')
+  writeFileSync(join(HOME, 'claude-folder'), `,"readFromFolder":${JSON.stringify(join(process.cwd(), 'plugin'))}`)
+  const folderBefore = uninstalls()
+  const launchLogAt = readFileSync(LAUNCH_LOG, 'utf8').length
+  await dragTo('Claude Code', 'Mobile app')
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').length > launchLogAt) && uninstalls() === folderBefore, 'Claude Code reading the plugin from its folder is opened without a reinstall')
+  rmSync(join(HOME, 'claude-folder'))
   // Pelota's folder moved (the repo was renamed): Claude Code's marketplace still points at the old one.
   rmSync(STALE, { recursive: true, force: true })
   cpSync('plugin', STALE, { recursive: true }) // the copy is current: only the path is wrong
@@ -799,6 +818,24 @@ try {
   writeFileSync(live, [...liveLines, { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Make it bigger' }] } }].map((l) => JSON.stringify(l)).join('\n'))
   const codexBefore = convFiles().length
   check(await until(() => convText().includes('Make it bigger'), 8000) && convFiles().length === codexBefore, 'and updated as the session goes on, in the same file')
+  // A session written while Pelota wasn't watching (restarting, or not running) is caught up when it starts,
+  // and a start that finds it already saved leaves the file alone
+  const CATCH_HOME = join(HOME, 'catch-home')
+  const today = new Date()
+  const todayDir = join(CATCH_HOME, '.codex', 'sessions', String(today.getFullYear()), String(today.getMonth() + 1).padStart(2, '0'), String(today.getDate()).padStart(2, '0'))
+  mkdirSync(todayDir, { recursive: true })
+  writeFileSync(join(todayDir, 'rollout-3.jsonl'), [
+    { type: 'session_meta', payload: { cwd: realpathSync(diskBox('app').data.folder) } },
+    { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Written while Pelota was restarting' }] } },
+    { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Saved anyway.' }] } },
+  ].map((l) => JSON.stringify(l)).join('\n'))
+  const startWatching = () => spawnSync('node', ['--input-type=module', '-e', "const { ensureWatching } = await import('./server/watch.ts'); ensureWatching(); setTimeout(() => process.exit(0), 2500)"], { env: { ...env, HOME: CATCH_HOME }, encoding: 'utf8' })
+  startWatching()
+  const caught = convFiles().find((f) => readFileSync(join(diskBox('app').data.folder, 'pelota', 'conversations', f), 'utf8').includes('Written while Pelota was restarting'))
+  check(!!caught, 'a Codex session written while Pelota was restarting is saved when it starts watching')
+  const caughtAt = caught && statSync(join(diskBox('app').data.folder, 'pelota', 'conversations', caught)).mtimeMs
+  startWatching()
+  check(caught && statSync(join(diskBox('app').data.folder, 'pelota', 'conversations', caught)).mtimeMs === caughtAt, 'and the next start leaves an already-saved conversation alone')
 
   // 18. Zoom to 100%
   await page.locator('.zoom button[aria-label="Zoom out"]').click()

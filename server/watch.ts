@@ -1,7 +1,7 @@
 // Watch every board's folder while Pelota runs, so a file dropped in from Finder, an edit in
 // an editor, or a git pull shows on the canvas at once; and watch the index, so the canvas hears
 // about every new version (its own saves, agents' MCP writes, folder changes) as it happens.
-import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, watch, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { saveCodexSession } from './conversations.ts'
@@ -64,10 +64,36 @@ export function ensureWatching() {
 
 let codexWatcher: FSWatcher | null = null
 const codexTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+/** Save a Codex session in a moment; a failed save (half-written, the board busy) is tried twice more. */
+function saveSoon(file: string, tries = 3) {
+  clearTimeout(codexTimers.get(file))
+  codexTimers.set(
+    file,
+    setTimeout(() => {
+      codexTimers.delete(file)
+      try {
+        saveCodexSession(file)
+      } catch {
+        if (tries > 1) saveSoon(file, tries - 1)
+      }
+    }, 1500),
+  )
+}
+
+/** Today's and yesterday's session folders (Codex files them by local date). */
+function recentSessionDirs(root: string): string[] {
+  return [0, 1].map((daysAgo) => {
+    const d = new Date(Date.now() - daysAgo * 86_400_000)
+    return join(root, String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0'))
+  })
+}
+
 /**
- * Codex has no session hooks, so watch the session files it writes (~/.codex/sessions) and save
- * each to the board whose folder it runs in, a moment after it last changed. Only sessions
- * written while Pelota runs; Codex not installed yet: tried again on the next check.
+ * Save each Codex session to the board whose folder it runs in, as it goes: watch the session files
+ * Codex writes (~/.codex/sessions), and on starting, catch up on sessions written in the last day
+ * while Pelota wasn't watching (it was restarting, or not running). Codex not installed yet: tried
+ * again on the next check.
  */
 function watchCodex() {
   if (codexWatcher) return
@@ -76,24 +102,21 @@ function watchCodex() {
   try {
     codexWatcher = watch(root, { recursive: true }, (_e, name) => {
       const rel = String(name ?? '')
-      if (!rel.endsWith('.jsonl')) return
-      const file = join(root, rel)
-      clearTimeout(codexTimers.get(file))
-      codexTimers.set(
-        file,
-        setTimeout(() => {
-          codexTimers.delete(file)
-          try {
-            saveCodexSession(file)
-          } catch {
-            // half-written, or the board is busy: the next change tries again
-          }
-        }, 1500),
-      )
+      if (rel.endsWith('.jsonl')) saveSoon(join(root, rel))
     })
     codexWatcher.on('error', () => (codexWatcher = null))
   } catch {
     codexWatcher = null
+    return
+  }
+  for (const dir of recentSessionDirs(root)) {
+    let names: string[] = []
+    try {
+      names = readdirSync(dir)
+    } catch {
+      continue // no sessions that day
+    }
+    for (const n of names) if (n.endsWith('.jsonl')) saveSoon(join(dir, n))
   }
 }
 
