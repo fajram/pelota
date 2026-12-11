@@ -411,7 +411,7 @@ try {
   const dockNames = await page.locator('.dock-agent').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
   check(dockNames.join(',') === 'Claude Code,Codex', 'the agents are Claude Code and Codex')
   check(await page.locator('.dock').evaluate((d) => { const t = document.querySelector('.toolbar').getBoundingClientRect(), r = d.getBoundingClientRect(); return r.left >= t.right && Math.abs(r.top - t.top) < 4 }), 'they sit to the right of the toolbar')
-  check(await page.locator('.brand').evaluate((e) => { const r = e.getBoundingClientRect(), b = document.querySelector('.board-bar').getBoundingClientRect(); return e.querySelector('.brand-name')?.textContent === 'Pelota' && e.querySelector('.brand-tag')?.textContent === 'beta' && r.left < 40 && r.right < b.left && Math.abs((r.top + r.bottom) / 2 - (b.top + b.bottom) / 2) < 2 }), 'the Pelota wordmark and "beta" sit top left, level with the top bar')
+  check(await page.locator('.brand').evaluate((e) => { const r = e.getBoundingClientRect(), b = document.querySelector('.board-bar').getBoundingClientRect(); return e.querySelector('.brand-name')?.textContent === 'Pelota' && e.querySelector('.brand-tag')?.textContent === 'beta' && r.left < 40 && r.right < b.left && Math.abs((r.top + r.bottom) / 2 - (b.top + b.bottom) / 2 + 4) < 1 }), 'the Pelota wordmark and "beta" sit top left, level with the top bar (its letters 2px above the middle, which looks centred)')
   check((await page.locator('.dock-name').count()) === 0, 'as icons only, without names')
   // Holding ⌥ opens the agent in a Terminal window (logged as "terminal …"); { panel: true } drops
   // it plainly, into the panel beside the canvas.
@@ -485,6 +485,16 @@ try {
   check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').slice(panelLogAt).includes(`panel ${WS} :: PELOTA_BOX='app' claude`)), 'dropping an agent plainly opens it in the panel beside the canvas, in the board\'s folder')
   check(await until(() => page.locator('.term-panel .term-tab', { hasText: 'Claude Code' }).count().then((c) => c === 1)) && (await page.locator('.term-tab-board').first().textContent()) === 'Mobile app', 'the panel has a tab for it, with the board\'s name')
   check(await until(() => page.locator('.term-tab.is-exited').count().then((c) => c === 1)), 'when the agent finishes, its tab says so')
+  // Renaming the board renames its tabs
+  const retitle = async (title) => {
+    const n = diskBox('app')
+    const boardId = disk().boards.find((b) => b.nodes.some((x) => x.id === 'app')).id
+    await page.evaluate(([boardId, n]) => fetch('/api/patch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ boardId, upserts: [n], removes: [] }) }), [boardId, { ...n, data: { ...n.data, title } }])
+  }
+  await retitle('Mobile app v2')
+  check(await until(() => page.locator('.term-tab-board').first().textContent().then((t) => t === 'Mobile app v2')), "renaming a board renames its agents' tabs")
+  await retitle('Mobile app')
+  await until(() => page.locator('.term-tab-board').first().textContent().then((t) => t === 'Mobile app'))
   const boardRight = (await page.locator('.board').boundingBox()).width
   check(boardRight < 1440 && Math.abs(boardRight + (await page.locator('.term-panel').boundingBox()).width - 1440) < 2, 'the canvas makes room for the panel')
   // The drag label says where the agent will open, and ⌥ changes it before you let go
@@ -522,7 +532,8 @@ try {
   symlinkSync('/bin/sleep', join(HOME, 'fake-agent', 'claude'))
   const fakeAgent = spawn(join(HOME, 'fake-agent', 'claude'), ['60'], { cwd: WS, stdio: 'ignore' })
   check(await until(() => page.locator('.panel-reopen', { hasText: '1 agent running' }).count().then((c) => c === 1), 8000), 'an agent running in a board\'s folder in Terminal shows as running, even with no panel')
-  check((await page.locator('.panel-reopen').getAttribute('title')) === 'Claude Code on Mobile app (Terminal)', 'and says which agent, on which board, where')
+  await page.locator('.panel-reopen').hover()
+  check((await page.locator('.panel-reopen .tip').textContent()) === 'Claude Code on Mobile app (Terminal)' && (await until(() => page.locator('.panel-reopen .tip').evaluate((t) => getComputedStyle(t).opacity === '1'))), 'and its tooltip says which agent, on which board, where')
   const showAt = readFileSync(LAUNCH_LOG, 'utf8').length
   await page.locator('.panel-reopen').click()
   check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').slice(showAt).includes('show Terminal')), 'pressing it brings Terminal forward')
@@ -537,6 +548,17 @@ try {
   check(await until(() => page.locator('.toast', { hasText: 'Connected Codex to Pelota' }).count().then((c) => c === 1)), 'dragging an unconnected Codex onto a board connects it, and says so')
   check(readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8').includes('[mcp_servers.pelota]') && readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8').includes('[tui]') && readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8').includes('get_board'), "so Codex sessions started outside Pelota load boards too, keeping Codex's settings")
   check(await until(() => /PELOTA_BOX='app' codex -c 'mcp_servers\.pelota\.command="sh"' -c 'mcp_servers\.pelota\.args=\["[^"]+run\.sh","[^"]+pelota-mcp\.mjs"\]' -c 'developer_instructions="This session was opened from Pelota.*get_board.*what changed since your last session.*wait for the person.*' 'Load the Pelota board “Mobile app”\.'/.test(readFileSync(LAUNCH_LOG, 'utf8'))), 'dropping Codex opens it in the same folder with Pelota connected, told to load the board and wait')
+  check(!/codex .*tui\.show_tooltips/.test(readFileSync(LAUNCH_LOG, 'utf8')), "in Terminal, Codex's screen is left as the person set it")
+  // Once Codex trusts Pelota's session hook, it starts quietly (the hook loads the board); in the panel without tips or animations
+  appendFileSync(join(FAKE_HOME, '.codex', 'config.toml'), `\n[hooks.state.${JSON.stringify(`${join(FAKE_HOME, '.codex', 'hooks.json')}:session_start:0:0`)}]\ntrusted_hash = "sha256:test"\n`)
+  const quietAt = readFileSync(LAUNCH_LOG, 'utf8').length
+  await dragTo('Codex', 'Mobile app', { panel: true })
+  const quietLog = () => readFileSync(LAUNCH_LOG, 'utf8').slice(quietAt)
+  check(await until(() => /^panel .*\n.*codex .*session hook.* -c 'tui\.show_tooltips=false' -c 'tui\.animations=false' -c 'check_for_update_on_startup=false'\n/m.test(quietLog())) && !quietLog().includes('Load the Pelota board'), 'with its session hook trusted, Codex starts quietly, and in the panel without tips, animations or update notices')
+  // Close its tab, so the panel is out of the way again
+  await until(() => page.locator('.term-tab-close').count().then((c) => c > 0))
+  await page.locator('.term-tab-close').first().dispatchEvent('click')
+  await until(() => page.locator('.term-panel').count().then((c) => c === 0))
   // Clear errors: each setup failure says what happened and what to do, and marks the agent's icon.
   const PLUGINS = join(FAKE_HOME, '.claude', 'plugins', 'installed_plugins.json')
   const plugins = readFileSync(PLUGINS, 'utf8')
@@ -1345,6 +1367,31 @@ try {
   check((await page.locator('.dock.is-offline').count()) === 1 && (await page.locator('.dock').evaluate((d) => getComputedStyle(d).pointerEvents)) === 'none', 'and the agents stay in the dock, grayed out')
   await page.unroute('**/api/patch')
   check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`)
+
+  // Agents ask the terminal for its background (OSC 11) to choose light or dark: the panel's server
+  // answers with the panel's own colours, at once
+  {
+    const { openTerm, closeTerm, termResize } = await import('../server/terminal.ts')
+    const dir = join(HOME, 'osc')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'probe.sh'), `stty -icanon -echo min 0 time 20\nprintf '\\033]11;?\\007'\ndd bs=64 count=1 2>/dev/null > "$1"\necho "|$COLORFGBG" >> "$1"\n`)
+    const reply = async (dark) => {
+      const out = join(dir, `reply-${dark}`)
+      const t = openTerm({ box: 'b', agent: 'X', title: 'X', folder: dir, command: `sh probe.sh ${out}`, cols: 80, rows: 24, dark })
+      await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('|'), 8000)
+      closeTerm(t.id)
+      return existsSync(out) ? readFileSync(out, 'utf8') : ''
+    }
+    check((await reply(false)).startsWith('\x1b]11;rgb:ffff/ffff/ffff\x07|0;15'), 'an agent asking a light panel for its background hears white (and COLORFGBG says light)')
+    check((await reply(true)).startsWith('\x1b]11;rgb:1818/1818/1b1b\x07|15;0'), 'and a dark panel says dark')
+    // The panel's real size, sent as the session starts (before it has said which terminal it's on), sticks
+    const sized = join(dir, 'size')
+    const t = openTerm({ box: 'b', agent: 'X', title: 'X', folder: dir, command: `sleep 1; stty size > ${sized}`, cols: 80, rows: 24 })
+    termResize(t.id, 61, 37)
+    await until(() => existsSync(sized) && readFileSync(sized, 'utf8').trim() !== '', 8000)
+    closeTerm(t.id)
+    check(existsSync(sized) && readFileSync(sized, 'utf8').trim() === '37 61', `the panel's size reaches the agent even when sent as it starts (${existsSync(sized) ? readFileSync(sized, 'utf8').trim() : 'none'})`)
+  }
 } finally {
   await b.close()
   await agent.close()

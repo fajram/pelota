@@ -5467,6 +5467,29 @@ const hasCodexHooks = () => {
 };
 /** Codex is connected when its MCP server entry (with the tools it may run), the guide, the hooks and the current skills are in place. */
 const codexConnected = () => /^\[mcp_servers\.pelota\]/m.test(read(codexConfig())) && read(codexConfig()).includes(tomlTools) && read(codexAgentsMd()).includes(BEGIN) && hasCodexHooks() && COMMANDS.every((c) => read(codexSkill(c)) === codexSkillText(c));
+/**
+* Codex runs Pelota's session hook (it was trusted, and the trusted hook is still the one in
+* hooks.json): then a session loads its board without being asked. Codex records trust per hook in
+* config.toml as `[hooks.state."<hooks.json>:session_start:<group>:<hook>"]`.
+*/
+function codexHookTrusted() {
+	const groups = readCodexHooksQuietly().hooks?.SessionStart ?? [];
+	const at = groups.findIndex(isPelotaHook);
+	if (at < 0 || groups[at].hooks[0]?.command !== CODEX_HOOKS.SessionStart.hooks[0].command) return false;
+	const key = `[hooks.state.${JSON.stringify(`${codexHooks()}:session_start:${at}:0`)}]`;
+	const config = read(codexConfig());
+	const from = config.indexOf(key);
+	if (from < 0) return false;
+	const table = config.slice(from + key.length).split(/^\[/m)[0];
+	return /^\s*trusted_hash\s*=/m.test(table);
+}
+const readCodexHooksQuietly = () => {
+	try {
+		return JSON.parse(read(codexHooks()) || "{}");
+	} catch {
+		return {};
+	}
+};
 async function agentStatuses() {
 	let claude = "missing";
 	if (await has$1("claude")) {
@@ -7263,6 +7286,8 @@ function boardFolders() {
 }
 
 // server/terminal.ts
+/** Recent output, replayed when the canvas reattaches: the screen and a long history to scroll back through. */
+const KEEP = 4e6;
 const kept = globalThis;
 const terms = kept.pelotaTerms ??= /* @__PURE__ */ new Map();
 const quote$1 = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -7276,7 +7301,7 @@ function openTerm(opts) {
 	const ttyFile = join(tmpdir(), `pelota-tty-${id}`);
 	const file = join(tmpdir(), `pelota-${id}.sh`);
 	const cols = clamp(opts.cols, 20, 500), rows = clamp(opts.rows, 5, 300);
-	writeFileSync(file, `rm -f "$0"\ntty > ${quote$1(ttyFile)}\nstty rows ${rows} cols ${cols}\ncd ${quote$1(opts.folder)} || { echo "Pelota: couldn't open ${opts.folder.replace(/["$`\\]/g, "")}"; exit 1; }\n${opts.command}\n`);
+	writeFileSync(file, `rm -f "$0"\nstty rows ${rows} cols ${cols}\ntty > ${quote$1(ttyFile)}\ncd ${quote$1(opts.folder)} || { echo "Pelota: couldn't open ${opts.folder.replace(/["$`\\]/g, "")}"; exit 1; }\n${opts.command}\n`);
 	chmodSync(file, 448);
 	const shell = process.env.PELOTA_LAUNCH_LOG ? "/bin/sh" : `${quote$1(process.env.SHELL || "/bin/zsh")} -l`;
 	const proc = spawn("/bin/sh", ["-c", `cat | { script -q /dev/null ${shell} ${quote$1(file)}; pkill -P $$ -x cat; }`], {
@@ -7285,7 +7310,8 @@ function openTerm(opts) {
 			...process.env,
 			TERM: "xterm-256color",
 			COLORTERM: "truecolor",
-			TERM_PROGRAM: "Pelota"
+			TERM_PROGRAM: "Pelota",
+			COLORFGBG: opts.dark === false ? "0;15" : "15;0"
 		},
 		stdio: [
 			"pipe",
@@ -7306,7 +7332,9 @@ function openTerm(opts) {
 			cols,
 			rows
 		},
-		output: "",
+		dark: opts.dark !== false,
+		output: [],
+		kept: 0,
 		listeners: /* @__PURE__ */ new Set()
 	};
 	const emit = (event) => {
@@ -7317,7 +7345,10 @@ function openTerm(opts) {
 		return (d) => {
 			const data = decoder.write(d);
 			if (!data) return;
-			term.output = (term.output + data).slice(-4e5);
+			answerColours(term, data);
+			term.output.push(data);
+			term.kept += data.length;
+			while (term.kept - term.output[0].length > KEEP) term.kept -= term.output.shift().length;
 			emit({ data });
 		};
 	};
@@ -7334,6 +7365,29 @@ function openTerm(opts) {
 	terms.set(id, term);
 	endWithPelota();
 	return info(term);
+}
+/** The panel's colours (TermView's DARK and LIGHT), as a terminal reports them. */
+const COLOURS = {
+	dark: {
+		"10": "rgb:e4e4/e4e4/e7e7",
+		"11": "rgb:1818/1818/1b1b"
+	},
+	light: {
+		"10": "rgb:2727/2727/2a2a",
+		"11": "rgb:ffff/ffff/ffff"
+	}
+};
+/**
+* Claude Code and Codex ask the terminal for its colours when they start (OSC 10 and 11), to pick
+* light or dark. They ask before the panel has connected, and don't wait long, so the server
+* answers at once. (TermView drops xterm.js's own, later answer.)
+*/
+function answerColours(term, data) {
+	if (!data.includes("\x1B]1")) return;
+	for (const m of data.matchAll(/\x1b\]1([01]);\?(\x07|\x1b\\)/g)) {
+		const which = "1" + m[1];
+		term.proc.stdin.write(`\x1b]${which};${COLOURS[term.dark ? "dark" : "light"][which]}${m[2]}`);
+	}
 }
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(n) || lo)));
 const info = (t) => ({
@@ -7356,32 +7410,51 @@ function termInput(id, data) {
 	if (!t.exited) t.proc.stdin.write(data);
 }
 /** Resize: set the size on the session's terminal, which tells the agent (SIGWINCH). */
-function termResize(id, cols, rows) {
+function termResize(id, cols, rows, dark) {
 	const t = get(id);
-	const size = {
+	if (dark !== void 0) t.dark = dark;
+	t.want = {
 		cols: clamp(cols, 20, 500),
 		rows: clamp(rows, 5, 300)
 	};
-	if (t.exited || size.cols === t.size.cols && size.rows === t.size.rows) return;
-	t.size = size;
-	try {
-		t.tty ??= readFileSync(t.ttyFile, "utf8").trim();
-	} catch {
+	applySize(t);
+}
+/**
+* Give the session's terminal the size the panel shows. Until the session has said which terminal
+* it's on (it sets the size it was opened with first), try again shortly: a size lost here leaves
+* the agent drawing for more or fewer rows than the panel has (Codex's input over its text).
+*/
+function applySize(t, tries = 0) {
+	const size = t.want;
+	if (!size || t.exited || size.cols === t.size.cols && size.rows === t.size.rows) return;
+	if (!t.tty) try {
+		t.tty = readFileSync(t.ttyFile, "utf8").trim() || void 0;
+	} catch {}
+	if (!t.tty) {
+		if (tries < 100) setTimeout(() => applySize(t, tries + 1), 50);
 		return;
 	}
-	if (/^\/dev\/ttys\d+$/.test(t.tty)) execFile("stty", [
+	if (!/^\/dev\/ttys\d+$/.test(t.tty)) return;
+	t.size = size;
+	execFile("stty", [
 		"-f",
 		t.tty,
 		"rows",
 		String(size.rows),
 		"cols",
 		String(size.cols)
-	], () => void 0);
+	], (err) => {
+		if (err) t.size = {
+			cols: 0,
+			rows: 0
+		};
+	});
 }
 /** Follow a session: everything it showed so far, then each new piece. Returns a function that stops. */
 function followTerm(id, fn) {
 	const t = get(id);
-	if (t.output) fn({ data: t.output });
+	const out = typeof t.output === "string" ? t.output : t.output.join("");
+	if (out) fn({ data: out });
 	if (t.exited) fn({ exited: true });
 	t.listeners.add(fn);
 	return () => t.listeners.delete(fn);
@@ -7590,7 +7663,12 @@ async function launch(agent, boxId, where = { terminal: true }) {
 	}
 	const connected = !codexConnected();
 	if (connected) await connectAgent("codex");
-	const instructions = [
+	const quiet = codexHookTrusted();
+	const instructions = quiet ? [
+		`This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
+		`The board is in your context from Pelota's session hook (if it isn't, call the pelota get_board tool with board "${boxId}" before answering). Follow its AGENTS.md.`,
+		`Wait for the person to say what they want; don't change any files or the board until then. Once you're working on a request, keep the board's post-its current.`
+	].join(" ") : [
 		`This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
 		`Start by reading the board: it's in your context if Pelota's session hook ran; if not, call the pelota get_board tool with board "${boxId}". Follow its AGENTS.md.`,
 		`Then reply in one or two lines: that the board is loaded and what it holds (for example: "Loaded ${title}: 5 post-its, 2 sketches, 3 text files, GitHub."), plus the project's goal only if the board states one.`,
@@ -7598,18 +7676,20 @@ async function launch(agent, boxId, where = { terminal: true }) {
 		`Don't otherwise summarise or interpret the post-its, and don't suggest next steps. Ask what they'd like to work on, and wait for the person to say what they want; don't change any files or the board until then.`,
 		`Once you're working on a request, keep the board's post-its current.`
 	].join(" ");
-	const primer = [
+	const config = [
 		`mcp_servers.pelota.command="sh"`,
 		`mcp_servers.pelota.args=${JSON.stringify([RUN, MCP])}`,
 		`developer_instructions=${JSON.stringify(instructions)}`
-	].map((c) => ` -c ${quote(c)}`).join("");
-	const prompt = `Load the Pelota board “${title}”.`;
+	];
+	if ("panel" in where) config.push("tui.show_tooltips=false", "tui.animations=false", "check_for_update_on_startup=false");
+	const primer = config.map((c) => ` -c ${quote(c)}`).join("");
+	const prompt = quiet ? "" : ` ${quote(`Load the Pelota board “${title}”.`)}`;
 	const importer = `sh ${quote(RUN)} ${quote(IMPORTER)} ${quote(boxId)} "$started"`;
 	const got = await start(where, {
 		box: boxId,
 		agent: "Codex",
 		title
-	}, folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args} ${quote(prompt)}\n${importer}`);
+	}, folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args}${prompt}\n${importer}`);
 	opened(boxId, "Codex");
 	return {
 		folder,
@@ -8698,7 +8778,8 @@ const handler = async (req, res, next) => {
 					box: string(),
 					panel: object({
 						cols: number(),
-						rows: number()
+						rows: number(),
+						dark: boolean().optional()
 					}).optional()
 				}).parse(body);
 				return send(res, 200, await launch(o.agent, o.box, o.panel ? { panel: o.panel } : { terminal: true }));
@@ -8716,12 +8797,13 @@ const handler = async (req, res, next) => {
 				return send(res, 200, {});
 			}
 			if (path === "/term/resize") {
-				const { id, cols, rows } = object({
+				const { id, cols, rows, dark } = object({
 					id: string(),
 					cols: number(),
-					rows: number()
+					rows: number(),
+					dark: boolean().optional()
 				}).parse(body);
-				termResize(id, cols, rows);
+				termResize(id, cols, rows, dark);
 				return send(res, 200, {});
 			}
 			if (path === "/term/close") {

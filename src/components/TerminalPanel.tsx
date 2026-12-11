@@ -1,7 +1,8 @@
 // The panel beside the canvas where agents dragged onto a board run: a tab per agent, each a real
 // terminal (TermView). Hiding it keeps them running; closing a tab ends that agent.
-import { ChevronRightIcon, XIcon } from '@primer/octicons-react'
+import { ChevronRightIcon } from '@primer/octicons-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '../store'
 import { clampW, width0, WIDTH_KEY } from '../panel'
 import { api, closeTerm, loadTerms } from '../sync'
@@ -11,6 +12,9 @@ const TermView = lazy(() => import('./TermView'))
 export function TerminalPanel() {
   const terms = useStore((s) => s.terms)
   const active = useStore((s) => s.activeTerm)
+  // Each tab says its board's name as it is now (a board renamed since shows its new name); a
+  // board on another canvas keeps the name it had when the agent opened.
+  const titles = useStore(useShallow((s) => s.terms.map((t) => (s.nodes.find((n) => n.id === t.box && n.type === 'primer')?.data as { title?: string } | undefined)?.title || t.title)))
   const open = useStore((s) => s.panelOpen && s.terms.length > 0)
   const [width, setWidth] = useState(() => clampW(width0()))
   const dragging = useRef(false)
@@ -48,26 +52,29 @@ export function TerminalPanel() {
     <aside className="term-panel" style={{ width }} aria-label="Agents">
       <div className="term-resize" onPointerDown={onResize} aria-hidden />
       <header className="term-tabs" role="tablist">
-        {terms.map((t) => (
+        {terms.map((t, i) => (
           <div key={t.id} className={`term-tab${t.id === active ? ' is-active' : ''}${t.exited ? ' is-exited' : ''}`} role="tab" aria-selected={t.id === active} onClick={() => useStore.setState({ activeTerm: t.id })}>
             <span className="term-tab-name">{t.agent}</span>
-            <span className="term-tab-board">{t.title}</span>
+            <span className="term-tab-board">{titles[i]}</span>
             <button className="term-tab-close" aria-label={`Close ${t.agent}`} title={t.exited ? 'Close' : `End ${t.agent} and close`} onClick={(e) => {
               e.stopPropagation()
               void closeTerm(t.id)
             }}>
-              <XIcon size={12} />
+              {/* a small ×, centred in its square */}
+              <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden>
+                <path d="M1.5 1.5l5 5M6.5 1.5l-5 5" stroke="currentColor" strokeWidth="1" strokeLinecap="round" />
+              </svg>
             </button>
           </div>
         ))}
         <button className="term-hide" aria-label="Hide the panel" title="Hide (agents keep running)" onClick={() => useStore.setState({ panelOpen: false })}>
-          <ChevronRightIcon size={14} />
+          <ChevronRightIcon size={12} />
         </button>
       </header>
       <div className="term-body">
         <Suspense fallback={null}>
           {terms.map((t) => (
-            <TermView key={t.id} id={t.id} active={t.id === active} onExit={() => exited(t.id)} />
+            <TermView key={t.id} id={t.id} active={t.id === active} codex={t.agent === 'Codex'} onExit={() => exited(t.id)} />
           ))}
         </Suspense>
       </div>
@@ -106,10 +113,15 @@ function RunningButton() {
   return (
     <button
       className="panel-reopen"
-      title={where || undefined}
+      aria-label={where ? `${n} ${n === 1 ? 'agent' : 'agents'} running: ${where.replaceAll('\n', ', ')}` : undefined}
       onClick={() => (inPanel || !n ? useStore.setState({ panelOpen: true }) : void api('/running/show', {}).catch(() => {}))}
     >
       {n ? `${n} ${n === 1 ? 'agent' : 'agents'} running` : 'Agents'}
+      {where && (
+        <span className="tip" role="tooltip">
+          {where}
+        </span>
+      )}
     </button>
   )
 }

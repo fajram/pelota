@@ -198,7 +198,7 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         return send(res, 200, { agents: await agentStatuses() })
       }
       if (path === '/launch') {
-        const o = z.object({ agent: z.enum(['claude-code', 'codex']), box: z.string(), panel: z.object({ cols: z.number(), rows: z.number() }).optional() }).parse(body)
+        const o = z.object({ agent: z.enum(['claude-code', 'codex']), box: z.string(), panel: z.object({ cols: z.number(), rows: z.number(), dark: z.boolean().optional() }).optional() }).parse(body)
         return send(res, 200, await launch(o.agent, o.box, o.panel ? { panel: o.panel } : { terminal: true }))
       }
       if (path === '/running/show') {
@@ -211,8 +211,8 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         return send(res, 200, {})
       }
       if (path === '/term/resize') {
-        const { id, cols, rows } = z.object({ id: z.string(), cols: z.number(), rows: z.number() }).parse(body)
-        termResize(id, cols, rows)
+        const { id, cols, rows, dark } = z.object({ id: z.string(), cols: z.number(), rows: z.number(), dark: z.boolean().optional() }).parse(body)
+        termResize(id, cols, rows, dark)
         return send(res, 200, {})
       }
       if (path === '/term/close') {

@@ -147,6 +147,30 @@ export const codexConnected = () =>
   hasCodexHooks() &&
   COMMANDS.every((c) => read(codexSkill(c)) === codexSkillText(c))
 
+/**
+ * Codex runs Pelota's session hook (it was trusted, and the trusted hook is still the one in
+ * hooks.json): then a session loads its board without being asked. Codex records trust per hook in
+ * config.toml as `[hooks.state."<hooks.json>:session_start:<group>:<hook>"]`.
+ */
+export function codexHookTrusted(): boolean {
+  const groups = readCodexHooksQuietly().hooks?.SessionStart ?? []
+  const at = groups.findIndex(isPelotaHook)
+  if (at < 0 || groups[at].hooks[0]?.command !== CODEX_HOOKS.SessionStart.hooks[0].command) return false
+  const key = `[hooks.state.${JSON.stringify(`${codexHooks()}:session_start:${at}:0`)}]`
+  const config = read(codexConfig())
+  const from = config.indexOf(key)
+  if (from < 0) return false
+  const table = config.slice(from + key.length).split(/^\[/m)[0]
+  return /^\s*trusted_hash\s*=/m.test(table)
+}
+const readCodexHooksQuietly = (): HooksFile => {
+  try {
+    return JSON.parse(read(codexHooks()) || '{}') as HooksFile
+  } catch {
+    return {}
+  }
+}
+
 export async function agentStatuses(): Promise<AgentStatus[]> {
   // Claude Code: is the plugin installed and enabled? A refresh in progress uninstalls it for a moment:
   // wait for it, or the dock would say "ready" while the plugin is being put back.

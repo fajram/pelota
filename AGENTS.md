@@ -123,7 +123,17 @@ reattaches (`/api/terms`, `/api/term/stream`); closing a tab ends the agent, and
 stopping. The canvas, top bar and zoom move left by `--panel-w`. Holding ⌥ while dropping opens a
 Terminal window instead (the drag label says which, and changes with ⌥); the **⋯** after the agents (`DockMenu`)
 chooses where they open, side panel or Terminal (`pelota.agentsIn` in localStorage), and ⌥ then opens
-the other. The panel is dark in both modes. While it's hidden, or agents run in Terminal, a button at the top right says
+the other. The panel follows the app's light or dark mode; agents ask the terminal for its colours as they
+start (OSC 10/11), before the panel has connected, so the server answers for it (`answerColours`), and
+sets `COLORFGBG`. It draws with WebGL (`@xterm/addon-webgl`), so block characters fill their cells as in Terminal
+(Claude Code's mascot), falling back to xterm.js's own renderer. Faint grey text backgrounds are dropped for
+Claude Code (`plainBackgrounds`), and its block characters on a set background are drawn as inverse
+complements (`solidBlocks`), so no thin line of background shows above the mascot's eyes; Codex is shown as it draws itself. The wheel scrolls the history a
+line per line's height (a custom wheel handler: xterm.js's own barely moves for a trackpad); agents
+that take the mouse or have their own screen, like Codex, get it themselves. Tabs show their board's current title. Codex opened from the dock starts
+without the typed "Load the Pelota board" message once its session hook is trusted (`codexHookTrusted`),
+and in the panel without tips, animations or update notices. It keeps its own screen and scrolls its
+history itself (inline, `--no-alt-screen`, it draws its bottom bar over its replies in xterm.js). The server keeps 4 MB of each session's output for reattaching. While it's hidden, or agents run in Terminal, a button at the top right says
 how many agents are running on the boards (`server/running.ts`, `/api/running`: Claude Code and Codex
 processes whose working folder is a board's, wherever they run); pressing it shows the panel, or
 brings Terminal forward. In a Terminal window: there, agents run in the board's folder (a

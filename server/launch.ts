@@ -9,7 +9,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { allBoxes, boxSources, type Source } from '../src/model.ts'
-import { agentProblem, claudeConnected, codexConnected, connectAgent, refreshClaudePlugin } from './connect.ts'
+import { agentProblem, claudeConnected, codexConnected, codexHookTrusted, connectAgent, refreshClaudePlugin } from './connect.ts'
 import { mutate, readState, setFolder } from './db.ts'
 import { existingTitle, workspaceRoot } from './folders.ts'
 import { createBox, findBox, PrimerError } from './ops.ts'
@@ -90,7 +90,7 @@ export async function pickFolder(title: string, ask?: string): Promise<string | 
 }
 
 /** Where an agent opens: the panel beside the canvas (with its size), or a Terminal window. */
-export type Where = { panel: { cols: number; rows: number } } | { terminal: true }
+export type Where = { panel: { cols: number; rows: number; dark?: boolean } } | { terminal: true }
 type Launched = { term?: TermInfo }
 
 /** Run an agent's command in the panel, or in a new Terminal window. */
@@ -195,7 +195,16 @@ export async function launch(agent: AgentId, boxId: string, where: Where = { ter
   // Codex starts with a short message that loads the box (its session hook loads it too, once
   // trusted); how goes in developer_instructions, so the person's first line reads as theirs.
   // Pelota's MCP server also comes on the command line, in case the config can't be read.
-  const instructions = [
+  // When Codex runs Pelota's session hook, the board is already in its context: Codex starts
+  // quietly, like Claude Code, with no message typed for the person.
+  const quiet = codexHookTrusted()
+  const instructions = quiet
+    ? [
+        `This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
+        `The board is in your context from Pelota's session hook (if it isn't, call the pelota get_board tool with board "${boxId}" before answering). Follow its AGENTS.md.`,
+        `Wait for the person to say what they want; don't change any files or the board until then. Once you're working on a request, keep the board's post-its current.`,
+      ].join(' ')
+    : [
     `This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
     `Start by reading the board: it's in your context if Pelota's session hook ran; if not, call the pelota get_board tool with board "${boxId}". Follow its AGENTS.md.`,
     `Then reply in one or two lines: that the board is loaded and what it holds (for example: "Loaded ${title}: 5 post-its, 2 sketches, 3 text files, GitHub."), plus the project's goal only if the board states one.`,
@@ -204,11 +213,15 @@ export async function launch(agent: AgentId, boxId: string, where: Where = { ter
     `Once you're working on a request, keep the board's post-its current.`,
   ].join(' ')
   const config = [`mcp_servers.pelota.command="sh"`, `mcp_servers.pelota.args=${JSON.stringify([RUN, MCP])}`, `developer_instructions=${JSON.stringify(instructions)}`]
+  // In the panel, a quieter screen like Claude Code's: no tips, animations or update notices. Codex
+  // stays on a screen of its own and scrolls its history itself: inline (--no-alt-screen) it draws
+  // its bottom bar over its replies in the panel.
+  if ('panel' in where) config.push('tui.show_tooltips=false', 'tui.animations=false', 'check_for_update_on_startup=false')
   const primer = config.map((c) => ` -c ${quote(c)}`).join('')
-  const prompt = `Load the Pelota board “${title}”.`
+  const prompt = quiet ? '' : ` ${quote(`Load the Pelota board “${title}”.`)}`
   // After Codex exits, save the conversation into the box (Codex has no session hooks).
   const importer = `sh ${quote(RUN)} ${quote(IMPORTER)} ${quote(boxId)} "$started"`
-  const got = await start(where, { box: boxId, agent: 'Codex', title }, folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args} ${quote(prompt)}\n${importer}`)
+  const got = await start(where, { box: boxId, agent: 'Codex', title }, folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args}${prompt}\n${importer}`)
   opened(boxId, 'Codex')
   return { folder, linked, connected, ...got }
 }
