@@ -33,7 +33,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
     return (
       <div className={classes} onDoubleClick={open} title={data.name}>
         <ChangedMark id={id} />
-        <NodeResizer isVisible={selected} keepAspectRatio minWidth={60} minHeight={40} lineClassName="resize-line" handleClassName="resize-handle" />
+        <NodeResizer isVisible={selected} onResizeStart={() => useStore.getState().checkpoint()} keepAspectRatio minWidth={60} minHeight={40} lineClassName="resize-line" handleClassName="resize-handle" />
         <img src={`/api/file/${encodeURIComponent(id)}?v=${encodeURIComponent(data.at ?? '')}`} alt={data.name} draggable={false} />
       </div>
     )
@@ -75,7 +75,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
   return (
     <div className={`${classes}${data.diagram ? ' has-diagram' : ''}`} onDoubleClick={open}>
       <ChangedMark id={id} />
-      {data.diagram && <NodeResizer isVisible={selected} minWidth={160} minHeight={120} lineClassName="resize-line" handleClassName="resize-handle" />}
+      {data.diagram && <NodeResizer isVisible={selected} onResizeStart={() => useStore.getState().checkpoint()} minWidth={160} minHeight={120} lineClassName="resize-line" handleClassName="resize-handle" />}
       <header>
         <span className="file-icon" aria-hidden>
           {data.kind === 'conversation' ? '💬' : agentsMd ? '📖' : '📄'}

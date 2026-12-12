@@ -1,4 +1,4 @@
-import { NoteIcon, ProjectIcon, SmileyIcon, XIcon } from '@primer/octicons-react'
+import { HeadingIcon, NoteIcon, ProjectIcon, SmileyIcon, XIcon } from '@primer/octicons-react'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -18,6 +18,7 @@ import { TerminalPanel } from './components/TerminalPanel'
 import { pathOf } from './sketch'
 import { DrawingNode } from './nodes/DrawingNode'
 import { DocIcon, FileNode, ImageIcon, PencilIcon, PlugIcon } from './nodes/FileNode'
+import { HeadingNode } from './nodes/HeadingNode'
 import { IdeaNode } from './nodes/IdeaNode'
 import { PrimerNode } from './nodes/PrimerNode'
 import { SourceNode } from './nodes/SourceNode'
@@ -26,7 +27,7 @@ import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, fitBoxes, useStore } from './store'
 import { addFile, dropFolder, startSync, trySample } from './sync'
 import type { AppNode, PrimerNode as PrimerNodeType } from './types'
 
-const nodeTypes: NodeTypes = { idea: IdeaNode, source: SourceNode, primer: PrimerNode, file: FileNode, drawing: DrawingNode }
+const nodeTypes: NodeTypes = { idea: IdeaNode, source: SourceNode, primer: PrimerNode, file: FileNode, drawing: DrawingNode, heading: HeadingNode }
 const TEXT_FILE = /\.(md|markdown|txt|text|json|csv|tsv|ya?ml|toml|xml|html?|css|js|jsx|ts|tsx|py|rb|go|rs|swift|kt|java|c|h|cpp|sh|sql|log)$/i
 const MAX_TEXT = 2_000_000
 const MAX_FILE = 20_000_000
@@ -282,13 +283,14 @@ function Board() {
 
   /** A new post-it or source card: on a board (every card belongs to one). */
   const addCardAt = useCallback(
-    (screen: { x: number; y: number }, kind: 'idea' | 'source', data?: { kind: 'link'; url: string }, atPointer = false) => {
+    (screen: { x: number; y: number }, kind: 'idea' | 'source' | 'heading', data?: { kind: 'link'; url: string }, atPointer = false) => {
       const store = useStore.getState()
       // At the pointer (keys, paste, drop): the board there wins; else the selected board.
       const here = atPointer ? placeAt(screen, kind) : null
       const { position, parentId } = here?.parentId ? here : placeNew(screen, kind)
       if (!parentId) return store.showToast(NO_BOARD, { tone: 'error' })
       if (kind === 'idea') store.addIdea(position, parentId)
+      else if (kind === 'heading') store.addHeading(position, parentId)
       else store.addSource(position, parentId, data)
     },
     [placeNew, placeAt],
@@ -332,6 +334,7 @@ function Board() {
 
   const dragStart = useRef(new Map<string, { x: number; y: number }>())
   const onNodeDragStart: OnNodeDrag<AppNode> = useCallback((_, __, dragged) => {
+    useStore.getState().checkpoint() // a move is one step for ⌘Z
     dragStart.current = new Map(dragged.map((d) => [d.id, { ...d.position }]))
   }, [])
   const onNodeDrag: OnNodeDrag<AppNode> = useCallback(
@@ -382,11 +385,21 @@ function Board() {
     [boxUnder, boxRect, liveRect],
   )
 
-  // N: new idea, S: new source, B: new box (ignored while typing). New cards land inside the box under the pointer.
+  // N: new idea, S: new source, H: new heading, B: new box (ignored while typing). New cards land inside the box under the pointer.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return
+      // ⌘Z: undo the last step (a move, an edit, a new or deleted card, a tidy)
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        useStore.getState().undo()
+        return
+      }
       // ⌃⌥T: tidy the selected cards (Figma's shortcut; ⌥ changes e.key, so by the key's place)
+      if (e.ctrlKey && e.altKey && !e.metaKey && e.code === 'KeyS') {
+        if (useStore.getState().stackSelection()) e.preventDefault()
+        return
+      }
       if (e.ctrlKey && e.altKey && !e.metaKey && e.code === 'KeyT') {
         if (useStore.getState().tidySelection()) e.preventDefault()
         return
@@ -402,9 +415,9 @@ function Board() {
         e.preventDefault()
         return void newTextAt(pointer.current)
       }
-      if (e.key === 'n' || e.key === 's') {
+      if (e.key === 'n' || e.key === 's' || e.key === 'h') {
         e.preventDefault()
-        addCardAt(pointer.current, e.key === 'n' ? 'idea' : 'source', undefined, true)
+        addCardAt(pointer.current, e.key === 'n' ? 'idea' : e.key === 'h' ? 'heading' : 'source', undefined, true)
       } else if (e.key === 'b') {
         e.preventDefault()
         store.addPrimer(screenToFlowPosition(pointer.current))
@@ -427,7 +440,7 @@ function Board() {
     const center = () => ({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
     const onNewText = () => void newTextAt(center())
     const onNewCard = (e: Event) => {
-      addCardAt(center(), (e as CustomEvent<'idea' | 'source'>).detail)
+      addCardAt(center(), (e as CustomEvent<'idea' | 'source' | 'heading'>).detail)
     }
     const onFiles = (e: Event) => void addFilesAt((e as CustomEvent<File[]>).detail, center())
     window.addEventListener('keydown', onKey)
@@ -557,6 +570,9 @@ function Toolbar() {
       </ToolButton>
       <ToolButton label="Post-it" keys="N" onClick={() => window.dispatchEvent(new CustomEvent('primer:new-card', { detail: 'idea' }))}>
         <NoteIcon size={16} />
+      </ToolButton>
+      <ToolButton label="Heading" keys="H" onClick={() => window.dispatchEvent(new CustomEvent('primer:new-card', { detail: 'heading' }))}>
+        <HeadingIcon size={16} />
       </ToolButton>
       <ToolButton label="Text file" keys="T" onClick={() => window.dispatchEvent(new Event('primer:new-text'))}>
         <DocIcon />

@@ -72,6 +72,21 @@ no content (see Storage). It has:
    also runs `pelota-codex-import.mjs` after Codex exits, for when the server
    isn't running (same file: matched by session).
 
+7. **Headings** (`type: 'heading'`, `HeadingNode`; **H**, or the toolbar's **H**): plain text on a board, no
+   box around it, even when selected, and **no file**: text and place live in `.board.json` (`headings`) and as a JSON Canvas
+   `text` node (`## Todo`) in `board.canvas`, whose text and place win when read. A heading holds the
+   cards below it in its column (`headingOf` in `src/model.ts`), and `get_board` lists post-its under
+   their headings (with ids). Agents use `add_heading` (the first below the cards, the next ones to its
+   right, as lanes; same text reuses it) and `move_note` (to the bottom of a heading's cards), both in
+   `server/ops.ts`. Arrange and Stack leave headings where they are. Not built yet: Arrange by heading,
+   straight pencil lines (see Headings.md on the board).
+
+**⌘Z** undoes the person's last steps on the canvas (up to 30: a move, a resize, an edit, a new or
+deleted card, a Tidy; `checkpoint` / `undo` in `src/store.ts`; the toasts' Undo is the same). Changes
+from elsewhere (agents, git, Finder) are written into the remembered steps as they arrive
+(`rebaseHistory`, from `applyBoard` in `src/sync.ts`), so ⌘Z never takes back an agent's work.
+Switching canvas starts a fresh history. There's no redo.
+
 Positions, sizes and file signatures live in `pelota/.board.json` (with the
 title), so it changes in git only when cards move. The same layout is also
 written as **JSON Canvas** (jsoncanvas.org), `pelota/board.canvas`, so the board
@@ -82,18 +97,26 @@ the rest stays in `.board.json`, so nothing depends on another app keeping our
 fields. Nodes and edges another app added are kept (`writeCanvas`). **Every card belongs to a
 board**: the app won't create loose cards, dragging one off its board puts it
 back, and `applyPatch` drops any it gets. Deleting a card moves its file to the
-macOS Trash (`PELOTA_TRASH` in tests); Undo moves it back. Deleting a board
-leaves its folder alone; making a board on a folder that already has
-`pelota/.board.json` (a cloned repo) picks it up. A board whose folder
-disappeared shows **Folder missing**, and nothing is written there until it's
-found (`~/Pelota` workspaces are simply made again). A board still in
+macOS Trash (`PELOTA_TRASH` in tests); Undo moves it back. **Boards and folders
+stay in step:** deleting a board (or its canvas) moves its files to the Trash too (`trashBoard` in
+`server/folders.ts`): a folder Pelota made in `~/Pelota` goes whole, a project keeps its own files
+and AGENTS.md and loses only `pelota/`. The toast says which, and Undo or ⌘Z brings the board back
+in the same folder with its files (`restoreBoard`, remembered a week in `cache.json`). Making a board on a folder that already has
+`pelota/.board.json` (a cloned repo) picks it up. A board whose `~/Pelota` folder is removed
+in Finder goes too, and isn't made again (`removed` in `cache.json`, so a late save from the canvas
+can't bring it back). A project's folder that disappeared may have moved, so its board shows
+**Folder missing**, and nothing is written there until it's found; its menu offers **Find the
+folder…** and a red **Delete board**. (Pelota can't look in the Trash: macOS allows that only with
+Full Disk Access.) A board still in
 `~/Pelota` (`data.workspace`) shows `~/Pelota/<name>` on its badge, and while it has no
 cards its header offers **Choose folder…** or **Keep in ~/Pelota**
 (remembered in localStorage, `keepInHome`). Choosing moves its files into the
 project and removes the empty workspace folder.
 
-**Tidy** (`src/tidy.ts`, `TidyBar`): select two or more cards on one board (⌘-click, or drag a
-box from outside it) and a small **Tidy** button sits above them (⌃⌥T too). Cards roughly in a row
+**Tidy and Stack** (`src/tidy.ts`, `TidyBar`): select two or more cards on one board (⌘-click, or drag a
+box from outside it) and two small buttons sit above them: **Tidy** (⌃⌥T) and
+**Stack** (⌃⌥S: a stack per kind of card where the selection is, post-its in a messy
+pile; `stack`, shared with `stack_board`). Tidy: Cards roughly in a row
 or a column are lined up and evenly spaced; anything else is packed into masonry columns where the
 selection is, in reading order. Select two or more boards instead and it tidies the boards the
 same way, 40px apart (`BOARD_GAP`; cards inside selected boards go with them). Undo is on the toast. A multiple selection shows only each card's
@@ -198,13 +221,16 @@ It's meant to be used by other people, so it's a product. Individuals first.
 - **MCP server:** `server/mcp.ts` (stdio, `@modelcontextprotocol/sdk`).
   Tools: `list_boards`, `get_board` (by board or folder; lists post-its with ids
   and authors), `add_note`, `update_note`, `remove_note`, `add_source`,
-  `update_agents_md`, `link_folder`, `create_board`, `rename_board` (when the person asks, or to name an
+  `update_agents_md`, `link_folder`, `create_board`, `add_heading` and `move_note` (see Headings),
+  `rename_board` (when the person asks, or to name an
   "Untitled" board), `search` (every word; also the full text of
   text files and conversations, with path, line and speaker), `tidy_board`,
   `arrange_board` (masonry columns in reading order, AGENTS.md first, the same as Tidy: `masonry` in `src/tidy.ts`) and
-  `pile_board` (a messy pile of post-its, a neat stack per other kind; a
+  `stack_board` (a messy pile of post-its, a neat stack per other kind; a
   post-it lying on another is `is-piled` and doesn't fade). Both only when
-  the person asks. Its
+  the person asks, and both work on just the cards selected on the canvas when two or more
+  on that board are (the canvas sends its selection, `/api/selection` → `~/.pelota/selection.json`,
+  `server/selection.ts`; cleared when the page closes). Its
   `instructions` tell agents to read first and keep the post-its current.
   **Tidying:** a post-it's `edited` is its file's mtime (read, never written).
   Unchanged for `STALE_DAYS` (7) it fades on the canvas, and `get_board` says
@@ -236,7 +262,8 @@ It's meant to be used by other people, so it's a product. Individuals first.
   compares with the last; outside git, Edit/Write calls and shell commands that
   look like writes. Board files (`pelota/`) don't count. And the
   commands `/pelota:tidy` (link if needed, save the session, clean up,
-  `arrange_board`) and `/pelota:consolidate` (`pile_board`). Codex gets the
+  `arrange_board`) and `/pelota:stack` (`stack_board`; it was `/pelota:consolidate` and `pile_board`,
+  and connecting Codex removes the old `pelota-consolidate` skill, `RETIRED`). Codex gets the
   same steps as skills, `~/.codex/skills/pelota-<command>/SKILL.md`, written by
   `connectAgent` from `plugin/commands/*.md` (`COMMANDS`; keep those files
   agent-neutral apart from `$ARGUMENTS`).

@@ -95,3 +95,68 @@ export function masonry(order: Rect[], left: number, top: number, cols: number, 
   }
   return out
 }
+
+// ---------- Stack: a stack per kind of card ----------
+
+/** A card as Stack sees it: its kind decides its stack. */
+type Card = { type: string; data: { kind?: string; guide?: boolean } }
+
+/** What each stack holds, in the order stacks are laid out. AGENTS.md stays on its own. */
+export const STACKS: [string, (n: Card) => boolean][] = [
+  ['AGENTS.md', (n) => n.type === 'file' && !!n.data.guide],
+  ['post-its', (n) => n.type === 'idea'],
+  ['conversations', (n) => n.type === 'file' && n.data.kind === 'conversation'],
+  ['files', (n) => n.type === 'file' && (n.data.kind === 'text' || n.data.kind === 'other')],
+  ['images and sketches', (n) => n.type === 'drawing' || (n.type === 'file' && n.data.kind === 'image')],
+  ['links and MCP servers', (n) => n.type === 'source'],
+]
+/** How far a messy pile of post-its spreads, each card's step in a neat stack, and how many a stack holds. */
+const SPREAD = 36
+const DECK = 6
+const PER_STACK = 10
+/** Where each post-it lands in a messy pile, as if dropped by hand: never two in a row alike. */
+const SCATTER = [
+  [14, 12], [30, 2], [2, 26], [34, 30], [8, 0], [24, 34], [0, 10], [36, 16], [18, 28], [6, 36], [28, 20], [12, 4],
+]
+
+/**
+ * Stack cards, one stack per kind (STACKS): post-its in a messy pile (each a little off), the
+ * rest in neat stacks, each card a step further down and right (later ones on top), every card's
+ * edge showing: past 10, another stack of the same kind starts beside it. Stacks go left to right
+ * from (left, top), wrapping before `right`. Cards of no kind (headings) are left out.
+ */
+export function stack<T extends Rect & Card>(cards: T[], left: number, top: number, right: number, gap = TIDY_GAP) {
+  const groups = STACKS.map(([kind]) => ({ kind, cards: [] as T[] }))
+  for (const n of cards) groups[STACKS.findIndex(([, is]) => is(n))]?.cards.push(n)
+  const made = groups.filter((g) => g.cards.length)
+  const at = new Map<string, { x: number; y: number }>()
+  let x = left
+  let y = top
+  let rowH = 0
+  let maxX = left
+  for (const g of made) {
+    const messy = g.kind === 'post-its'
+    // A messy pile takes them all; a neat stack holds 10, then the next starts beside it
+    const runs: T[][] = []
+    for (let i = 0; i < g.cards.length; i += messy ? g.cards.length : PER_STACK) runs.push(g.cards.slice(i, i + (messy ? g.cards.length : PER_STACK)))
+    for (const run of runs) {
+      const extra = messy ? SPREAD : (run.length - 1) * DECK
+      const w = Math.max(...run.map((n) => n.w)) + extra
+      const h = Math.max(...run.map((n) => n.h)) + extra
+      if (x > left && x + w > right) {
+        x = left
+        y += rowH + gap * 2
+        rowH = 0
+      }
+      run.forEach((n, i) => {
+        const [sx, sy] = SCATTER[i % SCATTER.length]!
+        const off = messy ? { x: sx!, y: sy! } : { x: i * DECK, y: i * DECK }
+        at.set(n.id, { x: x + off.x, y: y + off.y })
+      })
+      maxX = Math.max(maxX, x + w)
+      x += w + gap * 2
+      rowH = Math.max(rowH, h)
+    }
+  }
+  return { at, stacks: made.map((g) => ({ kind: g.kind, count: g.cards.length })), right: maxX, bottom: y + rowH }
+}

@@ -60,6 +60,34 @@ export type FileData = {
 /** A pencil sketch: SVG path strings in the node's own coordinates. */
 export type DrawingData = { paths: string[] }
 
+/**
+ * A heading: plain text on a board ("Todo", "Done") that holds the cards below it in its column.
+ * It has no file: it's arrangement, kept in pelota/.board.json and board.canvas.
+ */
+export type HeadingData = { text: string }
+
+/** How wide a heading's column is at least, whatever its text (a post-it's width). */
+export const HEADING_COLUMN = 160
+/** A heading's height on the canvas. */
+export const HEADING_H = 32
+
+type Rect = { position: { x: number; y: number }; width?: number }
+/**
+ * The heading a card is under: of the headings above it whose column it overlaps, the nearest.
+ * A heading's column runs from its left edge across its width (at least HEADING_COLUMN), and down
+ * to the next heading. Cards above every heading, or beside them, are under none.
+ */
+export function headingOf<H extends Rect>(headings: H[], card: Rect & { id?: string }, cardW: number): H | undefined {
+  let best: H | undefined
+  for (const h of headings) {
+    const left = h.position.x
+    const right = left + Math.max(h.width ?? 0, HEADING_COLUMN)
+    if (h.position.y > card.position.y || card.position.x + cardW <= left || card.position.x >= right) continue
+    if (!best || h.position.y > best.position.y) best = h
+  }
+  return best
+}
+
 /** The file every box has: standing instructions agents read first. */
 export const AGENTS_MD = 'AGENTS.md'
 
@@ -87,6 +115,7 @@ export type StoredNode =
   | (Base & { type: 'primer'; data: PrimerData })
   | (Base & { type: 'file'; data: FileData })
   | (Base & { type: 'drawing'; data: DrawingData })
+  | (Base & { type: 'heading'; data: HeadingData })
 
 export type Board = { id: string; name: string; nodes: StoredNode[] }
 
@@ -164,6 +193,14 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess, opts: M
   const talks = all.filter((n) => n.data.kind === 'conversation').sort((a, b) => (b.data.at ?? '').localeCompare(a.data.at ?? ''))
   const sketches = kids.filter((n): n is Extract<StoredNode, { type: 'drawing' }> => n.type === 'drawing')
   const sources = boxSources(board, box.id)
+  const headings = kids
+    .filter((n): n is Extract<StoredNode, { type: 'heading' }> => n.type === 'heading' && !!n.data.text.trim())
+    .sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y)
+  const noteLine = (n: Extract<StoredNode, { type: 'idea' }>) => `- ${n.data.text.trim().replace(/\n+/g, ' ')} [id ${n.id}${byLine(n.data)}]`
+  // Post-its under no heading first, then each heading's, left to right
+  const under = new Map(notes.map((n) => [n.id, headingOf(headings, n, n.width ?? 160)]))
+  const loose = notes.filter((n) => !under.get(n.id))
+  const sections = headings.map((h) => ({ h, notes: notes.filter((n) => under.get(n.id) === h) }))
 
   const out = [`# ${title || 'Untitled'} (Pelota board)`, `Canvas: ${board.name || 'Untitled canvas'} · id: ${box.id}`]
   const rules = agentsMd ? files.text(agentsMd)?.trim() : ''
@@ -173,9 +210,13 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess, opts: M
   else if (body) out.push(`## ${agentsMd!.data.name}\n\nAlready in your context (loaded from the folder); follow it.`)
   out.push(
     `## Post-its\n\n${
-      notes.length
-        ? notes.map((n) => `- ${n.data.text.trim().replace(/\n+/g, ' ')} [id ${n.id}${byLine(n.data)}]`).join('\n')
-        : '(none yet)'
+      !notes.length && !headings.length
+        ? '(none yet)'
+        : [
+            ...(headings.length ? ['The board has headings; each holds the post-its below it in its column.'] : []),
+            ...(loose.length ? [loose.map(noteLine).join('\n')] : []),
+            ...sections.map(({ h, notes: ns }) => `### ${h.data.text.trim()} [heading id ${h.id}]\n\n${ns.length ? ns.map(noteLine).join('\n') : '(none)'}`),
+          ].join('\n\n')
     }${tidyReason(notes.map((n) => n.data)) ? `\n\nThis board needs tidying (${tidyReason(notes.map((n) => n.data))}). When you next update it, call tidy_board and clean it up.` : ''}`,
   )
   if (texts.length) {

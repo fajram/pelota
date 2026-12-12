@@ -29,7 +29,9 @@ const codexConfig = () => join(codexDir(), 'config.toml')
 const codexAgentsMd = () => join(codexDir(), 'AGENTS.md')
 const codexHooks = () => join(codexDir(), 'hooks.json')
 /** Claude Code's /pelota:<command>s, which Codex gets as skills ($pelota-<command>). */
-const COMMANDS = ['tidy', 'consolidate']
+const COMMANDS = ['tidy', 'stack']
+/** Skills an older Pelota wrote under another name, removed when Codex is connected again. */
+const RETIRED = ['consolidate']
 const codexSkillDir = (command: string) => join(codexDir(), 'skills', `pelota-${command}`)
 const codexSkill = (command: string) => join(codexSkillDir(command), 'SKILL.md')
 /** Skills Primer (Pelota's old name) wrote, removed when Codex is connected again. */
@@ -69,7 +71,7 @@ When the \`pelota\` MCP tools are available:
 - At the start of a task, unless the board is already in your context, call \`get_board\` with \`folder\` set to the current working directory (or the board named in the request) and follow the board's AGENTS.md. Its post-its are the project's current state.
 - Keep the board current as you work: \`add_note\` for each decision or next step (one short point each), \`update_note\` for ones that changed, \`remove_note\` for ones that are done. Do this before you finish.
 - If no board is linked to this folder and the work belongs to a project, offer to link one (\`link_folder\`).
-- When the person asks to tidy, save or organize the board, use the \`pelota-tidy\` skill; to pile it up or consolidate it, \`pelota-consolidate\`.
+- When the person asks to tidy, save or organize the board, use the \`pelota-tidy\` skill; to stack it (or the cards selected on it), \`pelota-stack\`.
 ${END}`
 
 /**
@@ -88,7 +90,7 @@ function codexSkillText(command: string): string {
  * current, all inside pelota/. Ones that change other folders (link_folder, create_board,
  * update_agents_md) still ask.
  */
-const APPROVED = ['list_boards', 'get_board', 'search', 'read_file', 'tidy_board', 'add_note', 'update_note', 'remove_note', 'add_source', 'write_file', 'arrange_board', 'pile_board']
+const APPROVED = ['list_boards', 'get_board', 'search', 'read_file', 'tidy_board', 'add_note', 'update_note', 'remove_note', 'add_heading', 'move_note', 'add_source', 'write_file', 'arrange_board', 'stack_board']
 const tomlTools = `tools = { ${APPROVED.map((t) => `${t} = { approval_mode = "approve" }`).join(', ')} }`
 const tomlSection = `[mcp_servers.pelota]\ncommand = "sh"\nargs = [${JSON.stringify(RUN)}, ${JSON.stringify(MCP)}]\n${tomlTools}\n`
 // Both remove Primer's entries too (Pelota's old name), so connecting replaces them.
@@ -229,7 +231,7 @@ export async function connectAgent(id: AgentId): Promise<void> {
     }
     writeCodexFile(codexSkill(c), codexSkillText(c))
   }
-  for (const dir of primerSkills()) rmSync(dir, { recursive: true, force: true })
+  for (const dir of [...primerSkills(), ...RETIRED.map(codexSkillDir)]) rmSync(dir, { recursive: true, force: true })
   problems.delete('codex')
 }
 
@@ -364,6 +366,6 @@ export async function disconnectAgent(id: AgentId): Promise<void> {
   if (existsSync(codexConfig())) writeFileSync(codexConfig(), withoutSection(read(codexConfig())) + '\n')
   if (existsSync(codexAgentsMd())) writeFileSync(codexAgentsMd(), withoutGuide(read(codexAgentsMd())) + '\n')
   if (existsSync(codexHooks())) writeFileSync(codexHooks(), codexHooksText(false))
-  for (const dir of [...COMMANDS.map(codexSkillDir), ...primerSkills()]) rmSync(dir, { recursive: true, force: true })
+  for (const dir of [...COMMANDS.map(codexSkillDir), ...RETIRED.map(codexSkillDir), ...primerSkills()]) rmSync(dir, { recursive: true, force: true })
 }
 

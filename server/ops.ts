@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { pathOfCard } from './folders.ts'
-import { place } from './place.ts'
+import { estimateSize, NOTE, place } from './place.ts'
 import { resolve, sep } from 'node:path'
 import {
   allBoxes,
@@ -13,6 +13,8 @@ import {
   type NewSource,
   type PrimerState,
   type StoredNode,
+  headingOf,
+  HEADING_H,
 } from '../src/model.ts'
 
 export { PrimerError } from './errors.ts'
@@ -73,6 +75,61 @@ export function addNote(state: PrimerState, boxRef: string, text: string, by: st
 export function updateNote(state: PrimerState, id: string, text: string, by: string) {
   const { node } = findNote(state, id)
   node.data = { text: text.trim(), ...stamp(by) }
+}
+
+const GAP = 24
+type Heading = Extract<StoredNode, { type: 'heading' }>
+const headingsIn = (board: Board, boxId: string) => childrenOf(board, boxId).filter((n): n is Heading => n.type === 'heading')
+/** A heading's width for its text (its column is at least a post-it wide). */
+const headingWidth = (text: string) => Math.min(480, Math.max(NOTE, Math.round(text.length * 10.5) + 8))
+const growTo = (box: StoredNode, right: number, bottom: number) => {
+  box.width = Math.max(box.width ?? 420, right + GAP)
+  box.height = Math.max(box.height ?? 260, bottom + GAP)
+}
+
+/**
+ * Add a heading to a board. The first goes below the cards, at the left; each one after goes to the
+ * right of the last, past its cards, so headings make lanes (Todo | In progress | Done).
+ */
+export function addHeading(state: PrimerState, boxRef: string, text: string) {
+  const ref = findBox(state, boxRef)
+  const title = text.trim().replace(/\s+/g, ' ').slice(0, 80)
+  if (!title) throw new PrimerError('A heading needs some text, like "Todo".')
+  const kids = childrenOf(ref.board, ref.box.id)
+  const heads = headingsIn(ref.board, ref.box.id)
+  const same = heads.find((h) => h.data.text.trim().toLowerCase() === title.toLowerCase())
+  if (same) return { ref, id: same.id, existed: true }
+  let position: { x: number; y: number }
+  if (heads.length) {
+    const row = Math.max(...heads.map((h) => h.position.y))
+    const right = Math.max(...kids.filter((n) => n.type === 'heading' ? n.position.y === row : n.position.y >= row).map((n) => n.position.x + estimateSize(n).w))
+    position = { x: right + GAP, y: row }
+  } else {
+    const bottom = kids.length ? Math.max(...kids.map((n) => n.position.y + estimateSize(n).h)) : 40
+    position = { x: GAP, y: bottom + GAP }
+  }
+  const node: Heading = { id: randomUUID(), type: 'heading', parentId: ref.box.id, position, width: headingWidth(title), height: HEADING_H, data: { text: title } }
+  ref.board.nodes.push(node)
+  growTo(ref.box, position.x + Math.max(node.width!, NOTE), position.y + HEADING_H + NOTE)
+  return { ref, id: node.id, existed: false }
+}
+
+/** Move a post-it under a heading (by id or text), at the bottom of that heading's cards. */
+export function moveNote(state: PrimerState, id: string, headingRef: string) {
+  const { board, node } = findNote(state, id)
+  const box = board.nodes.find((n) => n.id === node.parentId)!
+  const heads = headingsIn(board, box.id)
+  const want = headingRef.trim().toLowerCase()
+  const heading = heads.find((h) => h.id === headingRef) ?? heads.find((h) => h.data.text.trim().toLowerCase() === want)
+  if (!heading) {
+    const names = heads.map((h) => `"${h.data.text}"`).join(', ')
+    throw new PrimerError(names ? `No heading "${headingRef}" on this board. Its headings: ${names}.` : 'This board has no headings yet. Add one with add_heading (only if the person wants sections).')
+  }
+  const under = childrenOf(board, box.id).filter((n) => n.id !== node.id && n.type !== 'heading' && headingOf(heads, n, estimateSize(n).w) === heading)
+  const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + HEADING_H - 8
+  node.position = { x: heading.position.x, y: bottom + 16 }
+  growTo(box, node.position.x + NOTE, node.position.y + NOTE)
+  return { heading: heading.data.text, box }
 }
 
 /** Rename a board. A board in ~/Pelota has its folder renamed to match when nothing runs in it (persist). */

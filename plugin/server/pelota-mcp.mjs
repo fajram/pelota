@@ -21842,6 +21842,23 @@ function tidyReason(notes, now = Date.now()) {
 	const stale = notes.filter((n) => isStale(n, now)).length;
 	return [...notes.length > 12 ? [`${notes.length} post-its`] : [], ...stale ? [`${stale} unchanged for ${7} days or more`] : []].join(", ");
 }
+/** How wide a heading's column is at least, whatever its text (a post-it's width). */
+const HEADING_COLUMN = 160;
+/**
+* The heading a card is under: of the headings above it whose column it overlaps, the nearest.
+* A heading's column runs from its left edge across its width (at least HEADING_COLUMN), and down
+* to the next heading. Cards above every heading, or beside them, are under none.
+*/
+function headingOf(headings, card, cardW) {
+	let best;
+	for (const h of headings) {
+		const left = h.position.x;
+		const right = left + Math.max(h.width ?? 0, 160);
+		if (h.position.y > card.position.y || card.position.x + cardW <= left || card.position.x >= right) continue;
+		if (!best || h.position.y > best.position.y) best = h;
+	}
+	return best;
+}
 /** The file every box has: standing instructions agents read first. */
 const AGENTS_MD = "AGENTS.md";
 const boxesOf = (b) => b.nodes.filter((n) => n.type === "primer");
@@ -21873,13 +21890,25 @@ function boxToMarkdown({ board, box }, files, opts = {}) {
 	const talks = all.filter((n) => n.data.kind === "conversation").sort((a, b) => (b.data.at ?? "").localeCompare(a.data.at ?? ""));
 	const sketches = kids.filter((n) => n.type === "drawing");
 	const sources = boxSources(board, box.id);
+	const headings = kids.filter((n) => n.type === "heading" && !!n.data.text.trim()).sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y);
+	const noteLine = (n) => `- ${n.data.text.trim().replace(/\n+/g, " ")} [id ${n.id}${byLine(n.data)}]`;
+	const under = new Map(notes.map((n) => [n.id, headingOf(headings, n, n.width ?? 160)]));
+	const loose = notes.filter((n) => !under.get(n.id));
+	const sections = headings.map((h) => ({
+		h,
+		notes: notes.filter((n) => under.get(n.id) === h)
+	}));
 	const out = [`# ${title || "Untitled"} (Pelota board)`, `Canvas: ${board.name || "Untitled canvas"} · id: ${box.id}`];
 	const rules = agentsMd ? files.text(agentsMd)?.trim() : "";
 	const body = rules?.replace(/^#\s*(AGENTS|CLAUDE)\.md\s*\n+/i, "").trim();
 	if (body && guide === "inline") out.push(`## ${agentsMd.data.name} (follow these instructions)\n\n${body.replace(/^#/gm, "###")}`);
 	else if (body && guide === "path") out.push(`## ${agentsMd.data.name} (follow these instructions)\n\nRead it first: ${files.path(agentsMd)} (${rules.length} characters).`);
 	else if (body) out.push(`## ${agentsMd.data.name}\n\nAlready in your context (loaded from the folder); follow it.`);
-	out.push(`## Post-its\n\n${notes.length ? notes.map((n) => `- ${n.data.text.trim().replace(/\n+/g, " ")} [id ${n.id}${byLine(n.data)}]`).join("\n") : "(none yet)"}${tidyReason(notes.map((n) => n.data)) ? `\n\nThis board needs tidying (${tidyReason(notes.map((n) => n.data))}). When you next update it, call tidy_board and clean it up.` : ""}`);
+	out.push(`## Post-its\n\n${!notes.length && !headings.length ? "(none yet)" : [
+		...headings.length ? ["The board has headings; each holds the post-its below it in its column."] : [],
+		...loose.length ? [loose.map(noteLine).join("\n")] : [],
+		...sections.map(({ h, notes: ns }) => `### ${h.data.text.trim()} [heading id ${h.id}]\n\n${ns.length ? ns.map(noteLine).join("\n") : "(none)"}`)
+	].join("\n\n")}${tidyReason(notes.map((n) => n.data)) ? `\n\nThis board needs tidying (${tidyReason(notes.map((n) => n.data))}). When you next update it, call tidy_board and clean it up.` : ""}`);
 	if (texts.length) out.push(`## Files\n\n${texts.map((n) => {
 		const body = files.text(n) ?? "";
 		const head = `### ${n.data.name} [id ${n.id}${byLine(n.data)}]\nPath: ${files.path(n)}`;
@@ -21905,6 +21934,42 @@ var PrimerError = class extends Error {};
 
 // src/tidy.ts
 const TIDY_GAP = 16;
+/** New positions for `cards` (at least two), by id, `gap` apart. */
+function tidy(cards, gap = 16) {
+	const out = /* @__PURE__ */ new Map();
+	const left = Math.min(...cards.map((c) => c.x));
+	const top = Math.min(...cards.map((c) => c.y));
+	const right = Math.max(...cards.map((c) => c.x + c.w));
+	const minW = Math.min(...cards.map((c) => c.w));
+	const minH = Math.min(...cards.map((c) => c.h));
+	const colW = Math.max(...cards.map((c) => c.w));
+	const cols = Math.round((right - left + gap) / (colW + gap));
+	const packed = masonryAsIs(cards, left, top, cols, void 0, gap);
+	if (packed) return packed;
+	if (Math.max(...cards.map((c) => c.y)) - top < minH / 2) {
+		let x = left;
+		for (const c of [...cards].sort((a, b) => a.x - b.x)) {
+			out.set(c.id, {
+				x,
+				y: top
+			});
+			x += c.w + gap;
+		}
+		return out;
+	}
+	if (Math.max(...cards.map((c) => c.x)) - left < minW / 2) {
+		let y = top;
+		for (const c of [...cards].sort((a, b) => a.y - b.y)) {
+			out.set(c.id, {
+				x: left,
+				y
+			});
+			y += c.h + gap;
+		}
+		return out;
+	}
+	return pack(cards, left, top, cols, void 0, gap);
+}
 /** The cards' own positions if they already are a masonry of `cols` columns from (left, top), else null. */
 function masonryAsIs(cards, left, top, cols, first, gap = 16) {
 	const placed = [...cards].sort((a, b) => a.y - b.y || a.x - b.x);
@@ -21955,6 +22020,94 @@ function masonry(order, left, top, cols, gap = 16) {
 	}
 	return out;
 }
+/** What each stack holds, in the order stacks are laid out. AGENTS.md stays on its own. */
+const STACKS = [
+	["AGENTS.md", (n) => n.type === "file" && !!n.data.guide],
+	["post-its", (n) => n.type === "idea"],
+	["conversations", (n) => n.type === "file" && n.data.kind === "conversation"],
+	["files", (n) => n.type === "file" && (n.data.kind === "text" || n.data.kind === "other")],
+	["images and sketches", (n) => n.type === "drawing" || n.type === "file" && n.data.kind === "image"],
+	["links and MCP servers", (n) => n.type === "source"]
+];
+/** How far a messy pile of post-its spreads, each card's step in a neat stack, and how many a stack holds. */
+const SPREAD = 36;
+const DECK = 6;
+const PER_STACK = 10;
+/** Where each post-it lands in a messy pile, as if dropped by hand: never two in a row alike. */
+const SCATTER = [
+	[14, 12],
+	[30, 2],
+	[2, 26],
+	[34, 30],
+	[8, 0],
+	[24, 34],
+	[0, 10],
+	[36, 16],
+	[18, 28],
+	[6, 36],
+	[28, 20],
+	[12, 4]
+];
+/**
+* Stack cards, one stack per kind (STACKS): post-its in a messy pile (each a little off), the
+* rest in neat stacks, each card a step further down and right (later ones on top), every card's
+* edge showing: past 10, another stack of the same kind starts beside it. Stacks go left to right
+* from (left, top), wrapping before `right`. Cards of no kind (headings) are left out.
+*/
+function stack(cards, left, top, right, gap = 16) {
+	const groups = STACKS.map(([kind]) => ({
+		kind,
+		cards: []
+	}));
+	for (const n of cards) groups[STACKS.findIndex(([, is]) => is(n))]?.cards.push(n);
+	const made = groups.filter((g) => g.cards.length);
+	const at = /* @__PURE__ */ new Map();
+	let x = left;
+	let y = top;
+	let rowH = 0;
+	let maxX = left;
+	for (const g of made) {
+		const messy = g.kind === "post-its";
+		const runs = [];
+		for (let i = 0; i < g.cards.length; i += messy ? g.cards.length : PER_STACK) runs.push(g.cards.slice(i, i + (messy ? g.cards.length : PER_STACK)));
+		for (const run of runs) {
+			const extra = messy ? SPREAD : (run.length - 1) * DECK;
+			const w = Math.max(...run.map((n) => n.w)) + extra;
+			const h = Math.max(...run.map((n) => n.h)) + extra;
+			if (x > left && x + w > right) {
+				x = left;
+				y += rowH + gap * 2;
+				rowH = 0;
+			}
+			run.forEach((n, i) => {
+				const [sx, sy] = SCATTER[i % SCATTER.length];
+				const off = messy ? {
+					x: sx,
+					y: sy
+				} : {
+					x: i * DECK,
+					y: i * DECK
+				};
+				at.set(n.id, {
+					x: x + off.x,
+					y: y + off.y
+				});
+			});
+			maxX = Math.max(maxX, x + w);
+			x += w + gap * 2;
+			rowH = Math.max(rowH, h);
+		}
+	}
+	return {
+		at,
+		stacks: made.map((g) => ({
+			kind: g.kind,
+			count: g.cards.length
+		})),
+		right: maxX,
+		bottom: y + rowH
+	};
+}
 
 // server/place.ts
 const PAD = 24;
@@ -21973,6 +22126,10 @@ const estimateSize = (n) => {
 	if (n.type === "file" || n.type === "drawing") return {
 		w: n.width ?? 200,
 		h: n.height ?? 132
+	};
+	if (n.type === "heading") return {
+		w: n.width ?? 200,
+		h: 32
 	};
 	return {
 		w: n.width ?? 420,
@@ -22012,17 +22169,18 @@ function place(board, boxId, node) {
 		position
 	};
 }
-const GAP = 16;
+const GAP$1 = 16;
 const MIN_W = 420;
 const MIN_H = 260;
 /**
 * Tidy a whole board: the same masonry as Tidy on the canvas (src/tidy.ts), in reading order with
 * AGENTS.md first, as many columns as fit the board's width. The board grows to fit, and its height
-* fits them. Returns how many cards moved.
+* fits them. With `only` (the cards the person selected on the canvas), just those, where they are,
+* exactly as Tidy does there. Returns how many cards moved.
 */
-function arrange(board, boxId) {
+function arrange(board, boxId, only) {
 	const box = board.nodes.find((n) => n.id === boxId);
-	const cards = childrenOf(board, boxId);
+	const cards = childrenOf(board, boxId).filter((n) => n.type !== "heading" && (!only || only.has(n.id)));
 	if (!cards.length) return 0;
 	const rects = cards.map((n) => ({
 		id: n.id,
@@ -22030,10 +22188,24 @@ function arrange(board, boxId) {
 		y: n.position.y,
 		...estimateSize(n)
 	}));
+	if (only) {
+		if (cards.length < 2) return 0;
+		const at = tidy(rects, GAP$1);
+		let moved = 0;
+		for (const n of cards) {
+			const p = at.get(n.id);
+			if (n.position.x !== p.x || n.position.y !== p.y) moved++;
+			n.position = p;
+			const { w, h } = estimateSize(n);
+			box.width = Math.max(box.width ?? 420, p.x + w + PAD);
+			box.height = Math.max(box.height ?? 260, p.y + h + PAD);
+		}
+		return moved;
+	}
 	const colW = Math.max(...rects.map((r) => r.w));
 	const inner = (box.width ?? 420) - 48;
 	const guide = cards.find((n) => n.type === "file" && n.data.guide)?.id;
-	const at = pack(rects, PAD, HEADER, Math.floor((inner + GAP) / (colW + GAP)), guide);
+	const at = pack(rects, PAD, HEADER, Math.floor((inner + GAP$1) / (colW + GAP$1)), guide);
 	let moved = 0;
 	let right = 0;
 	let bottom = HEADER;
@@ -22049,85 +22221,35 @@ function arrange(board, boxId) {
 	box.height = Math.max(MIN_H, bottom + PAD);
 	return moved;
 }
-/** Where each post-it lands in a messy pile, as if dropped by hand: never two in a row alike. */
-const SCATTER = [
-	[14, 12],
-	[30, 2],
-	[2, 26],
-	[34, 30],
-	[8, 0],
-	[24, 34],
-	[0, 10],
-	[36, 16],
-	[18, 28],
-	[6, 36],
-	[28, 20],
-	[12, 4]
-];
-/** What each pile holds, in the order piles are laid out. AGENTS.md stays on its own. */
-const PILES = [
-	["AGENTS.md", (n) => n.type === "file" && !!n.data.guide],
-	["post-its", (n) => n.type === "idea"],
-	["conversations", (n) => n.type === "file" && n.data.kind === "conversation"],
-	["files", (n) => n.type === "file" && (n.data.kind === "text" || n.data.kind === "other")],
-	["images and sketches", (n) => n.type === "drawing" || n.type === "file" && n.data.kind === "image"],
-	["links and MCP servers", (n) => n.type === "source"]
-];
-const SPREAD = 36;
-const DECK = 6;
 /**
-* Consolidate a board into piles, one per kind of card: post-its in a messy pile (each a little
-* off), conversations, files, images and
-* sketches, and links in neat decks, AGENTS.md on its own first. Piles go left to right and wrap
-* at the board's width; the board then fits them snugly. Returns the piles made (kind and count).
+* Stack a board's cards, one stack per kind (`stack` in src/tidy.ts): post-its in a messy pile,
+* the rest in neat stacks, AGENTS.md on its own first; the board then fits them snugly. With
+* `only` (the cards the person selected on the canvas), just those, where they are now.
+* Returns the stacks made (kind and count).
 */
-function pile(board, boxId) {
+function stackBoard(board, boxId, only) {
 	const box = board.nodes.find((n) => n.id === boxId);
-	const cards = childrenOf(board, boxId);
-	const piles = PILES.map(([kind]) => ({
-		kind,
-		cards: []
+	const cards = childrenOf(board, boxId).filter((n) => !only || only.has(n.id));
+	const rects = cards.map((n) => ({
+		id: n.id,
+		type: n.type,
+		data: n.data,
+		x: n.position.x,
+		y: n.position.y,
+		...estimateSize(n)
 	}));
-	for (const n of cards) piles[PILES.findIndex(([, is]) => is(n))]?.cards.push(n);
-	const made = piles.filter((p) => p.cards.length);
-	const inner = (box.width ?? 420) - PAD;
-	let x = PAD;
-	let y = HEADER;
-	let rowH = 0;
-	let right = 0;
-	for (const p of made) {
-		const extra = p.kind === "post-its" ? SPREAD : Math.min(p.cards.length - 1, 4) * DECK;
-		const w = Math.max(...p.cards.map((n) => estimateSize(n).w)) + extra;
-		const h = Math.max(...p.cards.map((n) => estimateSize(n).h)) + extra;
-		if (x > PAD && x + w > inner) {
-			x = PAD;
-			y += rowH + 32;
-			rowH = 0;
-		}
-		p.cards.forEach((n, i) => {
-			const [sx, sy] = SCATTER[i % SCATTER.length];
-			const off = p.kind === "post-its" ? {
-				x: sx,
-				y: sy
-			} : {
-				x: Math.min(i, 4) * DECK,
-				y: Math.min(i, 4) * DECK
-			};
-			n.position = {
-				x: x + off.x,
-				y: y + off.y
-			};
-		});
-		right = Math.max(right, x + w);
-		x += w + 32;
-		rowH = Math.max(rowH, h);
+	const left = only ? Math.min(...rects.map((r) => r.x)) : PAD;
+	const top = only ? Math.min(...rects.map((r) => r.y)) : HEADER;
+	const r = stack(rects, left, top, (box.width ?? 420) - PAD, GAP$1);
+	for (const n of cards) n.position = r.at.get(n.id) ?? n.position;
+	if (only) {
+		box.width = Math.max(box.width ?? 420, r.right + PAD);
+		box.height = Math.max(box.height ?? 260, r.bottom + PAD);
+	} else {
+		box.width = Math.max(MIN_W, r.right + PAD);
+		box.height = Math.max(MIN_H, r.bottom + PAD);
 	}
-	box.width = Math.max(MIN_W, right + PAD);
-	box.height = Math.max(MIN_H, y + rowH + PAD);
-	return made.map((p) => ({
-		kind: p.kind,
-		count: p.cards.length
-	}));
+	return r.stacks;
 }
 
 // server/folders.ts
@@ -22563,9 +22685,17 @@ const safeHead = (abs) => {
 /** The board's own file: title and where each card sits. */
 function readMeta(folder) {
 	const m = readJson$1(join(folder, META));
+	const headings = {};
+	for (const [id, h] of Object.entries(m?.headings && typeof m.headings === "object" ? m.headings : {})) if (h && typeof h.text === "string" && Number.isFinite(h.x) && Number.isFinite(h.y)) headings[id] = {
+		text: h.text,
+		x: h.x,
+		y: h.y,
+		...Number.isFinite(h.w) ? { w: h.w } : {}
+	};
 	return {
 		title: typeof m?.title === "string" ? m.title : "",
-		cards: m?.cards && typeof m.cards === "object" ? m.cards : {}
+		cards: m?.cards && typeof m.cards === "object" ? m.cards : {},
+		headings
 	};
 }
 /** A folder's board title, if it already has one (a cloned repo, or a board made before). */
@@ -22583,6 +22713,7 @@ function canvasPlaces(folder, boxId) {
 	const oy = group ? Math.round(group.y) : 0;
 	const at = (n) => ({
 		id: n.id,
+		...n.type === "text" && typeof n.text === "string" ? { text: n.text } : {},
 		x: Math.round(n.x) - ox,
 		y: Math.round(n.y) - oy,
 		...Number.isFinite(n.width) ? { w: Math.round(n.width) } : {},
@@ -22640,7 +22771,8 @@ function readBox(entry, cache, now) {
 		box,
 		kids: [],
 		locs,
-		dirty: false
+		dirty: false,
+		...inWorkspaces(folder) ? { gone: true } : {}
 	};
 	let dirty = false;
 	const rels = scan(folder);
@@ -22795,6 +22927,42 @@ function readBox(entry, cache, now) {
 		}
 		dirty = true;
 	}
+	for (const [id, h] of Object.entries(meta.headings)) {
+		const c = byId.get(id);
+		const text = c?.text !== void 0 ? headingText(c.text) : h.text;
+		const x = c?.x ?? h.x;
+		const y = c?.y ?? h.y;
+		const w = c?.w ?? h.w;
+		if (text !== h.text || x !== h.x || y !== h.y || w !== h.w) dirty = true;
+		kids.push({
+			id,
+			type: "heading",
+			parentId: entry.id,
+			position: {
+				x,
+				y
+			},
+			...w ? { width: w } : {},
+			height: 32,
+			data: { text }
+		});
+	}
+	for (const c of byId.values()) {
+		if (meta.headings[c.id] || c.text === void 0 || !/^#{1,6}\s+\S[^\n]*\n?$/.test(c.text.trim() + "\n")) continue;
+		kids.push({
+			id: c.id,
+			type: "heading",
+			parentId: entry.id,
+			position: {
+				x: c.x,
+				y: c.y
+			},
+			...c.w ? { width: c.w } : {},
+			height: 32,
+			data: { text: headingText(c.text) }
+		});
+		dirty = true;
+	}
 	const slots = kids.flatMap((n, i) => n.type === "idea" ? [i] : []);
 	const notes = slots.map((i) => kids[i]).sort((a, b) => edited(a).localeCompare(edited(b)));
 	slots.forEach((slot, k) => kids[slot] = notes[k]);
@@ -22805,6 +22973,8 @@ function readBox(entry, cache, now) {
 		dirty
 	};
 }
+/** A heading's text from a JSON Canvas text node: its first line, without Markdown's #s. */
+const headingText = (md) => (md.split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#+\s*/, "").trim();
 const edited = (n) => n.type === "idea" ? n.data.edited ?? n.data.at ?? "" : "";
 function free(board, boxId, r) {
 	return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y);
@@ -22822,6 +22992,17 @@ function assemble(index, cache, now = Date.now()) {
 		const kids = [];
 		for (const entry of c.boxes) {
 			const r = readBox(entry, cache, now);
+			if (r.gone) {
+				(cache.boards ??= {})[entry.id] = {
+					folder: entry.folder,
+					to: "",
+					whole: true,
+					at: now,
+					removed: true
+				};
+				dirty = true;
+				continue;
+			}
 			nodes.push(r.box);
 			kids.push(...r.kids);
 			for (const [id, l] of r.locs) locs.set(id, l);
@@ -22876,6 +23057,43 @@ function workspaceFor(taken, title) {
 	for (let i = 2; taken(dir); i++) dir = join(workspaceRoot(), `${name} ${i}`);
 	return dir;
 }
+/**
+* A board left the canvas: its files go to the Trash, so the board and its folder stay in step.
+* A folder Pelota made (~/Pelota/<title>) goes whole; a project keeps everything but its pelota/
+* folder (its code and AGENTS.md are the project's). Undo brings them back (restoreBoard).
+*/
+function trashBoard(cache, boxId, folder, now) {
+	const whole = inWorkspaces(folder) && !folderInUse(folder);
+	const from = whole ? folder : join(folder, DIR);
+	if (!existsSync(from)) {
+		(cache.boards ??= {})[boxId] = {
+			folder,
+			to: "",
+			whole,
+			at: now
+		};
+		return;
+	}
+	const name = whole ? basename(folder) : `${basename(folder)} board`;
+	let to = join(trashDir(), name);
+	for (let i = 2; existsSync(to); i++) to = join(trashDir(), `${name} ${i}`);
+	move(from, to);
+	(cache.boards ??= {})[boxId] = {
+		folder,
+		to,
+		whole,
+		at: now
+	};
+}
+/** A deleted board coming back (Undo): its files come out of the Trash. Returns its folder. */
+function restoreBoard(cache, boxId) {
+	const t = cache.boards?.[boxId];
+	if (!t) return null;
+	delete cache.boards[boxId];
+	const into = t.whole ? t.folder : join(t.folder, DIR);
+	if (t.to && existsSync(t.to) && !existsSync(into)) move(t.to, into);
+	return t.folder;
+}
 function trash(cache, boxId, id, folder, rel, now) {
 	const from = join(folder, rel);
 	if (!existsSync(from)) return;
@@ -22906,7 +23124,8 @@ const layoutOf = (n) => {
 };
 const metaJson = (m) => `${JSON.stringify({
 	title: m.title,
-	cards: Object.fromEntries(Object.keys(m.cards).sort().map((k) => [k, m.cards[k]]))
+	cards: Object.fromEntries(Object.keys(m.cards).sort().map((k) => [k, m.cards[k]])),
+	...Object.keys(m.headings).length ? { headings: Object.fromEntries(Object.keys(m.headings).sort().map((k) => [k, m.headings[k]])) } : {}
 }, null, 1)}\n`;
 /**
 * Write a changed state back: each board's cards into its folder (new ones get files, changed
@@ -22925,6 +23144,8 @@ function persist(before, after, index, cache, now = Date.now()) {
 		const entries = [];
 		for (const box of board.nodes.filter((n) => n.type === "primer")) {
 			const d = box.data;
+			if (cache.boards?.[box.id]?.removed) continue;
+			if (!prevFolder.has(box.id) && cache.boards?.[box.id]) d.folder = restoreBoard(cache, box.id) ?? d.folder;
 			if (!d.folder) d.folder = workspaceFor(taken, d.title);
 			const want = d.title.trim() && inWorkspaces(d.folder) ? workspaceFor((dir) => dir !== d.folder && taken(dir), d.title) : d.folder;
 			if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want) && !folderInUse(d.folder)) {
@@ -22973,7 +23194,12 @@ function persist(before, after, index, cache, now = Date.now()) {
 			boxes: entries
 		});
 	}
-	for (const id of Object.keys(cache.boxes)) if (!canvases.some((c) => c.boxes.some((e) => e.id === id))) delete cache.boxes[id];
+	const live = new Set(canvases.flatMap((c) => c.boxes.map((e) => e.id)));
+	const inUse = canvases.flatMap((c) => c.boxes.map((e) => e.folder));
+	const shared = (folder) => inUse.some((f) => f === folder || f.startsWith(folder + sep) || folder.startsWith(f + sep));
+	for (const [id, folder] of prevFolder) if (!live.has(id) && folder && !shared(folder)) trashBoard(cache, id, folder, now);
+	for (const [id, t] of Object.entries(cache.boards ?? {})) if (now - t.at > TRASH_KEEP_MS) delete cache.boards[id];
+	for (const id of Object.keys(cache.boxes)) if (!live.has(id)) delete cache.boxes[id];
 	return {
 		format: 2,
 		version: index.version,
@@ -22990,8 +23216,24 @@ function writeBox(box, board, o) {
 	const bc = boxCache(o.cache, box.id);
 	const claimed = new Set([...o.locs.values()].filter((l) => l.box === box.id).map((l) => l.rel));
 	const cards = {};
+	const headings = {};
 	const placed = [];
 	for (const kid of childrenOf(board, box.id)) {
+		if (kid.type === "heading") {
+			const text = kid.data.text.trim();
+			if (!text) continue;
+			headings[kid.id] = {
+				text,
+				x: Math.round(kid.position.x),
+				y: Math.round(kid.position.y),
+				...kid.width ? { w: Math.round(kid.width) } : {}
+			};
+			placed.push({
+				kid,
+				rel: ""
+			});
+			continue;
+		}
 		let loc = o.locs.get(kid.id);
 		const prev = o.prevNodes.get(kid.id);
 		if (loc && loc.box !== box.id) {
@@ -23042,10 +23284,12 @@ function writeBox(box, board, o) {
 		trash(o.cache, box.id, id, folder, loc.rel, o.now);
 	}
 	for (const [id, t] of Object.entries(bc.trashed)) if (o.now - t.at > TRASH_KEEP_MS) delete bc.trashed[id];
-	const before = new Set(Object.values(readMeta(folder).cards).map((l) => l.id));
+	const was = readMeta(folder);
+	const before = /* @__PURE__ */ new Set([...Object.values(was.cards).map((l) => l.id), ...Object.keys(was.headings)]);
 	writeIfChanged(join(folder, META), metaJson({
 		title: box.data.title,
-		cards
+		cards,
+		headings
 	}));
 	writeCanvas(folder, box, placed, before);
 }
@@ -23080,15 +23324,17 @@ function writeCanvas(folder, box, placed, before) {
 			width: Math.round(size.w),
 			height: Math.round(size.h)
 		};
+		const heading = kid.type === "heading";
 		const node = {
 			id: kid.id,
-			type: link ? "link" : "file",
+			type: heading ? "text" : link ? "link" : "file",
 			...geo
 		};
+		const what = heading ? { text: `## ${kid.data.text.trim()}` } : link ? { url: kid.data.url } : { file: rel };
 		Object.assign(node, prevNodes.find((n) => n.id === kid.id), {
 			id: kid.id,
 			type: node.type
-		}, link ? { url: kid.data.url } : { file: rel }, geo, kid.type === "idea" ? { color: "3" } : {});
+		}, what, geo, kid.type === "idea" ? { color: "3" } : {});
 		nodes.push(node);
 	}
 	const ours = new Set(nodes.map((n) => n.id));
@@ -23384,6 +23630,84 @@ function updateNote(state, id, text, by) {
 	node.data = {
 		text: text.trim(),
 		...stamp(by)
+	};
+}
+const GAP = 24;
+const headingsIn = (board, boxId) => childrenOf(board, boxId).filter((n) => n.type === "heading");
+/** A heading's width for its text (its column is at least a post-it wide). */
+const headingWidth = (text) => Math.min(480, Math.max(160, Math.round(text.length * 10.5) + 8));
+const growTo = (box, right, bottom) => {
+	box.width = Math.max(box.width ?? 420, right + GAP);
+	box.height = Math.max(box.height ?? 260, bottom + GAP);
+};
+/**
+* Add a heading to a board. The first goes below the cards, at the left; each one after goes to the
+* right of the last, past its cards, so headings make lanes (Todo | In progress | Done).
+*/
+function addHeading(state, boxRef, text) {
+	const ref = findBox(state, boxRef);
+	const title = text.trim().replace(/\s+/g, " ").slice(0, 80);
+	if (!title) throw new PrimerError("A heading needs some text, like \"Todo\".");
+	const kids = childrenOf(ref.board, ref.box.id);
+	const heads = headingsIn(ref.board, ref.box.id);
+	const same = heads.find((h) => h.data.text.trim().toLowerCase() === title.toLowerCase());
+	if (same) return {
+		ref,
+		id: same.id,
+		existed: true
+	};
+	let position;
+	if (heads.length) {
+		const row = Math.max(...heads.map((h) => h.position.y));
+		position = {
+			x: Math.max(...kids.filter((n) => n.type === "heading" ? n.position.y === row : n.position.y >= row).map((n) => n.position.x + estimateSize(n).w)) + GAP,
+			y: row
+		};
+	} else {
+		const bottom = kids.length ? Math.max(...kids.map((n) => n.position.y + estimateSize(n).h)) : 40;
+		position = {
+			x: GAP,
+			y: bottom + GAP
+		};
+	}
+	const node = {
+		id: randomUUID(),
+		type: "heading",
+		parentId: ref.box.id,
+		position,
+		width: headingWidth(title),
+		height: 32,
+		data: { text: title }
+	};
+	ref.board.nodes.push(node);
+	growTo(ref.box, position.x + Math.max(node.width, 160), position.y + 32 + 160);
+	return {
+		ref,
+		id: node.id,
+		existed: false
+	};
+}
+/** Move a post-it under a heading (by id or text), at the bottom of that heading's cards. */
+function moveNote(state, id, headingRef) {
+	const { board, node } = findNote(state, id);
+	const box = board.nodes.find((n) => n.id === node.parentId);
+	const heads = headingsIn(board, box.id);
+	const want = headingRef.trim().toLowerCase();
+	const heading = heads.find((h) => h.id === headingRef) ?? heads.find((h) => h.data.text.trim().toLowerCase() === want);
+	if (!heading) {
+		const names = heads.map((h) => `"${h.data.text}"`).join(", ");
+		throw new PrimerError(names ? `No heading "${headingRef}" on this board. Its headings: ${names}.` : "This board has no headings yet. Add one with add_heading (only if the person wants sections).");
+	}
+	const under = childrenOf(board, box.id).filter((n) => n.id !== node.id && n.type !== "heading" && headingOf(heads, n, estimateSize(n).w) === heading);
+	const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + 32 - 8;
+	node.position = {
+		x: heading.position.x,
+		y: bottom + 16
+	};
+	growTo(box, node.position.x + 160, node.position.y + 160);
+	return {
+		heading: heading.data.text,
+		box
 	};
 }
 /** Rename a board. A board in ~/Pelota has its folder renamed to match when nothing runs in it (persist). */
@@ -23832,6 +24156,18 @@ function readBytes(state, id) {
 	}
 }
 
+// server/selection.ts
+const file = () => join(pelotaHome(), "selection.json");
+/** The cards selected on this board, when there are two or more. */
+function selectionOn(boxId) {
+	try {
+		const s = JSON.parse(readFileSync(file(), "utf8"));
+		return s.box === boxId && Array.isArray(s.ids) && s.ids.length >= 2 ? new Set(s.ids) : void 0;
+	} catch {
+		return;
+	}
+}
+
 // server/mcp.ts
 const server = new McpServer({
 	name: "pelota",
@@ -23843,6 +24179,7 @@ const server = new McpServer({
 	"Do this before you finish a meaningful piece of work. Change post-its others wrote only when they are clearly out of date.",
 	`Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${12} post-its, or ones unchanged for ${7} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
 	"Look at the board's images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail.",
+	"Some boards have headings (sections like Todo, In progress, Done); get_board lists post-its under them. Keep post-its under the right one: move_note when work starts or finishes, and after add_note when a new post-it belongs in a section. Add headings (add_heading) only when the person asks for sections.",
 	"To show a structure (architecture, a flow, states), write a Mermaid diagram into a board file (write_file, a .mmd file or a ```mermaid block in Markdown): its card draws it."
 ].join("\n") });
 /** The client's name, used to sign the post-its it writes. */
@@ -23914,6 +24251,28 @@ server.registerTool("add_note", {
 	const { result } = mutate((s) => addNote(s, box, note, agent || clientName()));
 	return `Added a post-it to "${result.ref.box.data.title}" (id ${result.id}).`;
 }));
+server.registerTool("add_heading", {
+	title: "Add a heading",
+	description: "Add a heading to a board: a section, like \"Todo\", \"In progress\" or \"Done\", that holds the post-its below it. The first goes below the cards, each next one to its right, so they make lanes. Only when the person asks for sections. A heading with the same text is reused.",
+	inputSchema: {
+		board: boxArg,
+		text: string().min(1).max(80).describe("The heading, e.g. \"Todo\".")
+	}
+}, tool(({ board: box, text }) => {
+	const { result } = mutate((s) => addHeading(s, box, text));
+	return result.existed ? `"${result.ref.box.data.title}" already has that heading (id ${result.id}).` : `Added the heading to "${result.ref.box.data.title}" (id ${result.id}). Move post-its under it with move_note.`;
+}));
+server.registerTool("move_note", {
+	title: "Move a post-it under a heading",
+	description: "Move a post-it under one of its board's headings (by its text or id), at the bottom of that section. Use it to mark work started or finished, e.g. from \"In progress\" to \"Done\". Ids come from get_board.",
+	inputSchema: {
+		id: string(),
+		heading: string().min(1).describe("The heading's text (e.g. \"Done\") or id.")
+	}
+}, tool(({ id, heading }) => {
+	const { result } = mutate((s) => moveNote(s, id, heading));
+	return `Moved the post-it under "${result.heading}".`;
+}));
 server.registerTool("update_note", {
 	title: "Update a post-it",
 	description: "Rewrite a post-it that changed (e.g. \"Next: search page\" → \"Search page done; next: filters\"). Ids come from get_board.",
@@ -23970,34 +24329,40 @@ server.registerTool("tidy_board", {
 }));
 server.registerTool("arrange_board", {
 	title: "Arrange a board",
-	description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in tidy columns (masonry, the same as Tidy on the canvas), keeping their reading order, with AGENTS.md first. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
+	description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in tidy columns (masonry, the same as Tidy on the canvas), keeping their reading order, with AGENTS.md first. When the person has two or more cards selected on the board in Pelota, only those are tidied, where they are. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
 	inputSchema: { board: boxArg },
 	annotations: { idempotentHint: true }
 }, tool(({ board }) => {
 	const { result } = mutate((s) => {
 		const ref = findBox(s, board);
+		const only = selectionOn(ref.box.id);
 		return {
 			title: ref.box.data.title,
-			moved: arrange(ref.board, ref.box.id)
+			only: only?.size,
+			moved: arrange(ref.board, ref.box.id, only)
 		};
 	});
+	if (result.only) return `Tidied the ${result.only} cards selected on "${result.title}" (the rest stay as they are; ${result.moved} moved).`;
 	return result.moved ? `Arranged "${result.title}" in columns (${result.moved} ${result.moved === 1 ? "card" : "cards"} moved).` : `"${result.title}" was already tidy.`;
 }));
-server.registerTool("pile_board", {
-	title: "Pile up a board",
-	description: "Consolidate a board into piles, one per kind of card: the post-its in one messy pile (like real ones), and conversations, files, images and sketches, and links each in a neat deck, with AGENTS.md on its own. Only when the person asks (e.g. /pelota:consolidate). It changes positions only; arrange_board spreads them out again.",
+server.registerTool("stack_board", {
+	title: "Stack a board",
+	description: "Stack a board's cards, one stack per kind: the post-its in one messy pile (like real ones), and conversations, files, images and sketches, and links each in a neat stack, with AGENTS.md on its own. When the person has two or more cards selected on the board in Pelota, only those are stacked, where they are. Only when the person asks (e.g. /pelota:stack). It changes positions only; arrange_board spreads them out again.",
 	inputSchema: { board: boxArg },
 	annotations: { idempotentHint: true }
 }, tool(({ board }) => {
 	const { result } = mutate((s) => {
 		const ref = findBox(s, board);
+		const only = selectionOn(ref.box.id);
 		return {
 			title: ref.box.data.title,
-			piles: pile(ref.board, ref.box.id)
+			only: only?.size,
+			stacks: stackBoard(ref.board, ref.box.id, only)
 		};
 	});
-	if (!result.piles.length) return `"${result.title}" has no cards to pile up.`;
-	return `Piled up "${result.title}": ${result.piles.map((p) => `${p.kind} (${p.count})`).join(", ")}.`;
+	if (!result.stacks.length) return `"${result.title}" has no cards to stack.`;
+	const made = result.stacks.map((p) => `${p.kind} (${p.count})`).join(", ");
+	return result.only ? `Stacked the ${result.only} cards selected on "${result.title}": ${made}. The rest stay as they are.` : `Stacked "${result.title}": ${made}.`;
 }));
 server.registerTool("add_source", {
 	title: "Add a source",

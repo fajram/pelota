@@ -28,10 +28,12 @@ whether to start when you log in (Enter means yes), so you can close Terminal.
 
 ## Commands
 
-| Claude Code           | Codex                 | What it does                                                                           |
-| --------------------- | --------------------- | -------------------------------------------------------------------------------------- |
-| `/pelota:tidy`        | `$pelota-tidy`        | Saves what changed as post-its, removes what's done, and lines the cards up in a grid. |
-| `/pelota:consolidate` | `$pelota-consolidate` | Piles the post-its up, and stacks the other cards by kind.                             |
+| Claude Code     | Codex           | What it does                                                                            |
+| --------------- | --------------- | --------------------------------------------------------------------------------------- |
+| `/pelota:tidy`  | `$pelota-tidy`  | Saves what changed as post-its, removes what's done, and lines the cards up in a grid.  |
+| `/pelota:stack` | `$pelota-stack` | Piles the post-its up, and stacks the other cards by kind.                              |
+
+Select a few cards on the canvas first, and both work on just those.
 
 ## On the canvas
 

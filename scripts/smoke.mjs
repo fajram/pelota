@@ -70,6 +70,9 @@ const CLAUDE_LOG = join(HOME, 'claude-calls.txt')
 mkdirSync(join(FAKE_HOME, '.codex'), { recursive: true })
 writeFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "other"\n')
 writeFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), '# My rules\n\nUse British spelling.\n')
+// A skill an older Pelota wrote (consolidate is now stack): connecting again removes it
+mkdirSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-consolidate'), { recursive: true })
+writeFileSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-consolidate', 'SKILL.md'), '---\nname: pelota-consolidate\n---\n')
 writeFileSync(join(FAKE_HOME, '.codex', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } }))
 mkdirSync(BIN)
 writeFileSync(join(BIN, 'codex'), '#!/bin/sh\nexit 0\n')
@@ -272,6 +275,68 @@ try {
   writeFileSync(canvasFile, JSON.stringify(back, null, '\t'))
   await until(() => diskNodes().find((m) => m.id === cvNote.id)?.position.x === diskNote.position.x)
 
+  // 6d. Headings: text on a board that holds the post-its below it, kept in .board.json and board.canvas
+  const metaFile = join(REPO, 'pelota', '.board.json')
+  const headBox = await box('Website relaunch').boundingBox()
+  await page.mouse.move(headBox.x + headBox.width - 120, headBox.y + headBox.height - 60)
+  await page.keyboard.press('h')
+  await page.waitForSelector('.heading input:focus')
+  await page.keyboard.type('Todo')
+  await page.keyboard.press('Enter')
+  const headingId = () => Object.keys(JSON.parse(readFileSync(metaFile, 'utf8')).headings ?? {})[0]
+  check(
+    (await page.locator('.heading h3', { hasText: 'Todo' }).count()) === 1 &&
+      (await until(() => headingId() && JSON.parse(readFileSync(metaFile, 'utf8')).headings[headingId()].text === 'Todo' && readCanvas().nodes.some((n) => n.id === headingId() && n.type === 'text' && n.text === '## Todo'))),
+    'H makes a heading on the board under the pointer, kept in .board.json and as a JSON Canvas text node',
+  )
+  // Dragged, it stays where it's dropped; ⌘Z puts it back
+  const headAt = () => JSON.parse(readFileSync(metaFile, 'utf8')).headings?.[headingId()]
+  const start = { ...headAt() }
+  const hdBox = await page.locator('.heading').boundingBox()
+  await page.mouse.move(hdBox.x + 20, hdBox.y + 16)
+  await page.mouse.down()
+  await page.mouse.move(hdBox.x - 40, hdBox.y + 30, { steps: 8 })
+  await page.mouse.up()
+  check(await until(() => headAt()?.x < start.x - 20 && headAt().y > start.y) && (await page.locator('.heading').count()) === 1, 'a dragged heading stays where it was dropped')
+  await page.keyboard.press('Meta+z')
+  check(await until(() => headAt()?.x === start.x && headAt().y === start.y), '⌘Z undoes the move')
+  // Renamed and moved above a post-it in board.canvas (as Obsidian would): the post-it is under it for agents
+  const hc = readCanvas()
+  const g = hc.nodes[0]
+  hc.nodes = hc.nodes.map((n) => (n.id === headingId() ? { ...n, text: '## Next up', x: g.x + diskNote.position.x, y: g.y + diskNote.position.y - 40 } : n))
+  writeFileSync(canvasFile, JSON.stringify(hc, null, '\t'))
+  check(await until(() => page.locator('.heading h3', { hasText: 'Next up' }).count().then((c) => c === 1)), 'renaming a heading in board.canvas renames it on the canvas')
+  {
+    // An older Pelota (an agent's MCP server from before headings) saves .board.json without them,
+    // keeping board.canvas's text node: the heading is read back from there
+    const id = headingId()
+    const meta = JSON.parse(readFileSync(metaFile, 'utf8'))
+    delete meta.headings
+    writeFileSync(metaFile, JSON.stringify(meta, null, 2))
+    check(
+      (await until(() => JSON.parse(readFileSync(metaFile, 'utf8')).headings?.[id]?.text === 'Next up')) && (await page.locator('.heading h3', { hasText: 'Next up' }).count()) === 1,
+      "a heading lost from .board.json by an older Pelota comes back from board.canvas",
+    )
+  }
+  const section = async () => {
+    const t = (await call('get_board', { board: 'site' })).text
+    const at = t.indexOf('### Next up')
+    return at < 0 ? '' : t.slice(at, t.indexOf('\n## ', at) < 0 ? undefined : t.indexOf('\n## ', at)).split('\n### ')[0]
+  }
+  check(await until(async () => (await section()).includes(diskNote.data.text.trim().split('\n')[0])), "get_board lists a post-it under the heading above it in its column")
+  // Deleting it leaves the cards where they are
+  await page.locator('.heading', { hasText: 'Next up' }).click()
+  await page.keyboard.press('Backspace')
+  check(
+    await until(() => !JSON.parse(readFileSync(metaFile, 'utf8')).headings && !readCanvas().nodes.some((n) => n.type === 'text' && n.text === '## Next up') && diskNodes().find((m) => m.id === cvNote.id)?.position.y === diskNote.position.y),
+    'deleting a heading removes it from both files and moves no cards',
+  )
+  await page.keyboard.press('Meta+z')
+  check(await until(() => JSON.parse(readFileSync(metaFile, 'utf8')).headings?.[headingId()]?.text === 'Next up'), '⌘Z brings a deleted heading back')
+  await page.locator('.heading', { hasText: 'Next up' }).click()
+  await page.keyboard.press('Backspace')
+  await until(() => !JSON.parse(readFileSync(metaFile, 'utf8')).headings)
+
   // 7. The person edits AGENTS.md and an agent's post-it
   const card = (id) => page.locator(`.react-flow__node[data-id="${id}"]`)
   await card(agentsFile('site').id).dblclick()
@@ -343,20 +408,59 @@ try {
   check((await page.locator('.tidy-button').count()) === 0, 'Tidy is not offered for a single card')
   await tidyNote('Tidy two').click({ modifiers: ['Meta'] })
   await tidyNote('Tidy three').click({ modifiers: ['Meta'] })
-  check(await until(() => page.locator('.tidy-button').isVisible()), 'selecting several cards on a board offers Tidy above them')
+  check(await until(() => page.locator('.tidy-button[aria-label="Tidy up"]').isVisible()), 'selecting several cards on a board offers Tidy above them')
   check(!(await page.locator('.react-flow__nodesselection-rect').isVisible().catch(() => false)), 'several selected cards keep their own highlight, with no box drawn around them all')
   const scattered = JSON.stringify(diskTidy())
-  await page.locator('.tidy-button').click()
+  await page.locator('.tidy-button[aria-label="Tidy up"]').click()
   check(await until(() => JSON.stringify(diskTidy()) !== scattered), 'Tidy moves them, and saves')
   const t = diskTidy(), rs = Object.values(t).map((p) => ({ ...p, w: 160, h: 160 }))
   const overlaps = rs.some((a, i) => rs.some((b, j) => i < j && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h))
   check(!overlaps && t['Tidy three'].x === t['Tidy one'].x && t['Tidy three'].y > t['Tidy one'].y && t['Tidy two'].y === t['Tidy one'].y, 'into masonry columns in reading order, without overlaps')
   await page.locator('.toast button', { hasText: 'Undo' }).click()
   check(await until(() => JSON.stringify(diskTidy()) === scattered), 'Undo puts the tidied cards back where they were')
+  check((await page.evaluate(() => window.primerStore.getState().nodes.filter((n) => n.selected).length)) === 3, 'and keeps them selected, to try again')
+  await page.evaluate(() => window.primerStore.setState((s) => ({ nodes: s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)) }))) // as clicking away does
   await tidyNote('Tidy one').click()
   await tidyNote('Tidy three').click({ modifiers: ['Meta'] })
   await page.keyboard.press('Control+Alt+KeyT')
   check(await until(() => page.locator('.toast', { hasText: 'Tidied 2 cards' }).count().then((c) => c === 1)) && (await until(() => diskTidy()['Tidy three'].y === diskTidy()['Tidy one'].y || diskTidy()['Tidy three'].x === diskTidy()['Tidy one'].x)), '⌃⌥T tidies the selected cards too (two nearly in line: lined up)')
+  // Stack, beside Tidy (each with its icon), and agents' tidy and stack follow the selection
+  const stackButton = page.locator('.tidy-button[aria-label="Stack"]')
+  check(await stackButton.isVisible(), 'Stack sits beside Tidy above the selected cards')
+  const SELECTION = join(HOME, 'selection.json')
+  check(await until(() => existsSync(SELECTION) && JSON.parse(readFileSync(SELECTION, 'utf8')).ids.length === 2), 'the canvas tells the server which cards are selected')
+  const twoAt = diskTidy()['Tidy two']
+  const agentStacked = (await call('stack_board', { board: 'Brand refresh' })).text
+  check(agentStacked.startsWith('Stacked the 2 cards selected on "Brand refresh": post-its (2)') && JSON.stringify(diskTidy()['Tidy two']) === JSON.stringify(twoAt), `an agent's stack_board stacks only the selected cards (${agentStacked})`)
+  const agentTidied = (await call('arrange_board', { board: 'Brand refresh' })).text
+  check(agentTidied.startsWith('Tidied the 2 cards selected on "Brand refresh"') && JSON.stringify(diskTidy()['Tidy two']) === JSON.stringify(twoAt), `and arrange_board tidies only them (${agentTidied})`)
+  const spread = JSON.stringify(diskTidy())
+  // The canvas has the agent's moves before the person stacks
+  const canvasTidy = () => page.evaluate(() => Object.fromEntries(window.primerStore.getState().nodes.filter((n) => /^Tidy /.test(n.data?.text ?? '')).map((n) => [n.data.text, n.position])))
+  await until(async () => JSON.stringify(await canvasTidy()) === spread)
+  await stackButton.click()
+  check(
+    (await until(() => page.locator('.toast', { hasText: 'Stacked 2 post-its' }).count().then((c) => c === 1))) &&
+      (await until(() => { const d = diskTidy(); return Math.abs(d['Tidy one'].x - d['Tidy three'].x) <= 36 && Math.abs(d['Tidy one'].y - d['Tidy three'].y) <= 36 && JSON.stringify(d['Tidy two']) === JSON.stringify(twoAt) })),
+    'Stack on the canvas piles the selected post-its where they are, and saves',
+  )
+  await page.keyboard.press('Meta+z')
+  check(await until(() => JSON.stringify(diskTidy()) === spread), '⌘Z unstacks them')
+  await page.keyboard.press('Control+Alt+KeyS')
+  check(await until(() => JSON.stringify(diskTidy()) !== spread), '⌃⌥S stacks the selection too')
+  await page.keyboard.press('Meta+z')
+  await until(() => JSON.stringify(diskTidy()) === spread)
+  {
+    // A neat stack holds 10, each card a step further down and right; the 11th starts another beside it
+    const { stack } = await import('../src/tidy.ts')
+    const convs = Array.from({ length: 12 }, (_, i) => ({ id: `c${i}`, type: 'file', data: { kind: 'conversation' }, x: 0, y: 0, w: 200, h: 132 }))
+    const { at, stacks } = stack(convs, 0, 0, 2000)
+    const p = (i) => at.get(`c${i}`)
+    check(stacks.length === 1 && p(9).x === 54 && p(9).y === 54 && p(10).y === 0 && p(10).x > p(9).x + 200 && p(11).x === p(10).x + 6, 'a stack holds 10 cards, each stepped, then another starts beside it')
+  }
+  await page.evaluate(() => window.primerStore.setState((s) => ({ nodes: s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)) }))) // as clicking away does
+  await tidyNote('Tidy one').click()
+  check(await until(() => !existsSync(SELECTION)), 'with one card selected, agents see no selection (they work on the whole board)')
   // Tidy boards: select two boards (⌘-click), Tidy lines them up; Undo puts them back
   await call('create_board', { title: 'Tidy board', canvas: 'Client work' })
   await until(() => page.locator('.primer', { hasText: 'Tidy board' }).count().then((c) => c === 1))
@@ -364,9 +468,9 @@ try {
   await page.keyboard.press('Escape')
   await page.locator('.primer', { hasText: 'Brand refresh' }).locator('.primer-title').first().click()
   await page.locator('.primer', { hasText: 'Tidy board' }).locator('.primer-title').first().click({ modifiers: ['Meta'] })
-  check(await until(() => page.locator('.tidy-button').isVisible()), 'selecting two boards offers Tidy above them')
+  check(await until(() => page.locator('.tidy-button[aria-label="Tidy up"]').isVisible()), 'selecting two boards offers Tidy above them')
   const boardsBefore = boardsAt()
-  await page.locator('.tidy-button').click()
+  await page.locator('.tidy-button[aria-label="Tidy up"]').click()
   check(await until(() => page.locator('.toast', { hasText: 'Tidied 2 boards' }).count().then((c) => c === 1)) && (await until(() => boardsAt() !== boardsBefore)), 'Tidy arranges the boards, and saves')
   const [tb1, tb2] = disk().boards.find((b) => b.name === 'Client work').nodes.filter((n) => n.type === 'primer')
   const apart = (a, b) => a.position.x + (a.width ?? 420) <= b.position.x || b.position.x + (b.width ?? 420) <= a.position.x || a.position.y + (a.height ?? 260) <= b.position.y || b.position.y + (b.height ?? 260) <= a.position.y
@@ -406,14 +510,15 @@ try {
   check(guide.includes('Use British spelling.') && guide.includes('call `get_board`') && guide.includes('add_note'), "Codex's AGENTS.md tells it to load the box and keep it current, keeping the person's rules")
   const skill = readFileSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-tidy', 'SKILL.md'), 'utf8')
   check(skill.startsWith('---\nname: pelota-tidy\n') && skill.includes('arrange_board') && skill.includes('tidy_board') && !skill.includes('$ARGUMENTS') && guide.includes('pelota-tidy'), 'Codex gets the same tidy as Claude Code, as a skill ($pelota-tidy)')
-  const skill2 = readFileSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-consolidate', 'SKILL.md'), 'utf8')
-  check(skill2.startsWith('---\nname: pelota-consolidate\n') && skill2.includes('pile_board') && guide.includes('pelota-consolidate'), 'and the same consolidate ($pelota-consolidate)')
+  const skill2 = readFileSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-stack', 'SKILL.md'), 'utf8')
+  check(skill2.startsWith('---\nname: pelota-stack\n') && skill2.includes('stack_board') && guide.includes('pelota-stack'), 'and the same stack ($pelota-stack)')
+  check(!existsSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-consolidate')), "and the old consolidate skill (now stack) is removed")
   const codexHooks = () => JSON.parse(readFileSync(join(FAKE_HOME, '.codex', 'hooks.json'), 'utf8')).hooks
   const hookCmds = (event) => (codexHooks()[event] ?? []).flatMap((g) => g.hooks.map((h) => h.command))
   check(hookCmds('SessionStart').some((c) => c.includes('pelota-hook.mjs')) && hookCmds('Stop').some((c) => c.includes('pelota-stop.mjs')) && hookCmds('Stop').includes('say done'), "Codex gets Pelota's SessionStart and Stop hooks, keeping its other hooks")
   check(statusOf(await agentsApi({ id: 'codex', off: true }), 'codex') === 'ready', 'Disconnect works')
   check(JSON.stringify(codexHooks()) === JSON.stringify({ Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] }), "and takes only Pelota's hooks out of Codex's hooks.json")
-  check(!existsSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-tidy')) && !existsSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-consolidate')), 'and removes the skills')
+  check(!existsSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-tidy')) && !existsSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-stack')), 'and removes the skills')
   const toml2 = readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8')
   const guide2 = readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8')
   check(!toml2.includes('pelota') && toml2.includes('[mcp_servers.other]') && !guide2.includes('pelota') && guide2.includes('British'), 'and removes only what Pelota added')
@@ -642,9 +747,9 @@ try {
     return !overlap && tops.size < r.length
   }), 'on the canvas the cards sit in columns, none overlapping')
   check((await call('arrange_board', { board: 'app' })).text.includes('already tidy'), 'arranging again changes nothing')
-  // Consolidate: one messy pile of post-its, a neat stack for each other kind.
-  const piledText = (await call('pile_board', { board: 'app' })).text
-  check(/^Piled up "Mobile app": AGENTS\.md \(1\), post-its \(\d+\)/.test(piledText), `pile_board makes a pile per kind of card (${piledText})`)
+  // Stack: one messy pile of post-its, a neat stack for each other kind.
+  const piledText = (await call('stack_board', { board: 'app' })).text
+  check(/^Stacked "Mobile app": AGENTS\.md \(1\), post-its \(\d+\)/.test(piledText), `stack_board makes a stack per kind of card (${piledText})`)
   const noteIds = appCards().filter((n) => n.type === 'idea').map((n) => n.id)
   check(await until(async () => {
     const r = await Promise.all(noteIds.map((id) => page.locator(`.react-flow__node[data-id="${id}"]`).boundingBox()))
@@ -1058,7 +1163,20 @@ try {
   await box('landing').locator('.primer-title').click()
   await page.keyboard.press('Backspace')
   check(await until(() => landingCards().then((c) => c.length === 0)), 'deleting a board removes all its cards, AGENTS.md included')
-  check(await until(() => !disk().boards.flatMap((b) => b.nodes).some((n) => n.id === landing.id || n.parentId === landing.id)) && existsSync(join(LANDING, 'pelota', 'notes', 'hello.md')), "and the board's folder keeps its files")
+  check(
+    (await until(() => !disk().boards.flatMap((b) => b.nodes).some((n) => n.id === landing.id || n.parentId === landing.id) && !existsSync(join(LANDING, 'pelota')))) &&
+      existsSync(join(LANDING, 'README.md')) && existsSync(join(TRASH, 'landing board', 'notes', 'hello.md')) &&
+      (await page.locator('.toast', { hasText: 'its board files are in the Trash' }).count()) === 1,
+    "and its pelota/ folder goes to the Trash, while the project's own files stay",
+  )
+  await page.keyboard.press('Meta+z')
+  check(
+    await until(() => existsSync(join(LANDING, 'pelota', 'notes', 'hello.md')) && disk().boards.flatMap((b) => b.nodes).some((n) => n.id === landing.id && n.data.folder === LANDING) && page.locator('.idea', { hasText: 'Hello from the folder' }).count().then((c) => c === 1)),
+    '⌘Z brings the board back, with its files out of the Trash, in the same folder',
+  )
+  await box('landing').locator('.primer-title').click()
+  await page.keyboard.press('Backspace')
+  await until(() => !existsSync(join(LANDING, 'pelota')))
 
   // 21. Choosing a folder that already has a board shows that board's cards (the old folder keeps its own)
   const SHARED = join(HOME, 'code', 'shared')
@@ -1136,7 +1254,7 @@ try {
   check(await until(() => otherRow.locator('.board-delete').evaluate((b) => getComputedStyle(b).opacity === '1')), 'and shows when you do')
   page.once('dialog', (d) => d.accept())
   await otherRow.locator('.board-delete').click()
-  check(await until(() => !disk().boards.some((b) => b.name === otherName)) && (await page.evaluate((b) => window.primerStore.getState().boardId === b, canvasBefore)) && existsSync(join(FRESH, 'pelota', '.board.json')), "deleting another canvas keeps you where you are, and its boards' folders stay")
+  check(await until(() => !disk().boards.some((b) => b.name === otherName)) && (await page.evaluate((b) => window.primerStore.getState().boardId === b, canvasBefore)) && !existsSync(join(FRESH, 'pelota')) && existsSync(FRESH), "deleting another canvas keeps you where you are, and its boards' files go to the Trash (the projects stay)")
 
   // Start at login, on by default: the first run of `pelota` turns it on (a launch agent that runs
   // this Pelota through run.sh, so it finds Node, with no browser); --no-login turns it off for good.
@@ -1441,6 +1559,76 @@ try {
     check(['AGENTS.md', 'tip.js', 'tip.test.js', 'package.json'].every((f) => existsSync(join(SAMPLE, f))) && tests.status === 0 && /pass 4/.test(tests.stdout) && log.stdout.trim().split('\n').length === 1, `its folder in ~/Pelota is a real project: its 4 tests pass and git has one commit${tests.status ? ` (${tests.stdout.slice(-300)})` : ''}`)
     const again = await page.evaluate(async () => (await fetch('/api/sample', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ x: 0, y: 0 }) })).json())
     check(again.existed && (await sampleBox.count()) === 1, 'asking again shows the same sample board instead of making another')
+    // Agents: add_heading makes lanes, move_note puts a post-it at the bottom of one
+    const sampleMeta = join(SAMPLE, 'pelota', '.board.json')
+    const heads = () => JSON.parse(readFileSync(sampleMeta, 'utf8')).headings ?? {}
+    const todo = await call('add_heading', { board: 'Tip calculator', text: 'Todo' })
+    const done = await call('add_heading', { board: 'Tip calculator', text: 'Done' })
+    const same = await call('add_heading', { board: 'Tip calculator', text: 'done' })
+    const [ht, hd] = ['Todo', 'Done'].map((t) => Object.values(heads()).find((h) => h.text === t))
+    check(!todo.error && !done.error && same.text.includes('already has') && ht && hd && hd.y === ht.y && hd.x > ht.x, 'an agent adds headings side by side, as lanes, and reuses one with the same text')
+    const noteId = /Rounding is in[^\n]*\[id ([^,\]]+)/.exec((await call('get_board', { board: 'Tip calculator' })).text)?.[1]
+    const moved2 = await call('move_note', { id: noteId, heading: 'done' })
+    const sampleCanvas = disk().boards.find((bd) => bd.nodes.some((n) => n.id === noteId))
+    const movedNote = sampleCanvas?.nodes.find((n) => n.id === noteId)
+    check(!moved2.error && movedNote?.position.x === hd.x && movedNote.position.y > hd.y, 'move_note puts a post-it at the top of an empty section')
+    const doneSection = (await call('get_board', { board: 'Tip calculator' })).text.split('### Done')[1]?.split('\n### ')[0] ?? ''
+    check(doneSection.includes(noteId), 'and get_board lists it under that heading')
+    check(await until(() => page.locator('.heading h3', { hasText: 'Done' }).count().then((c) => c === 1)), 'headings an agent adds show on the canvas')
+    const wrong = await call('move_note', { id: noteId, heading: 'Shipped' })
+    check(wrong.error && wrong.text.includes('"Todo"') && wrong.text.includes('"Done"'), "a heading that isn't there says which ones are")
+    // ⌘Z undoes the person's last step and keeps what an agent did since
+    const todoAt = () => Object.values(heads()).find((h) => h.text === 'Todo')
+    const t0 = { ...todoAt() }
+    const tb = await page.locator('.heading', { hasText: 'Todo' }).boundingBox()
+    await page.mouse.move(tb.x + 10, tb.y + 16)
+    await page.mouse.down()
+    await page.mouse.move(tb.x + 10, tb.y + 76, { steps: 8 })
+    await page.mouse.up()
+    await until(() => todoAt().y > t0.y)
+    const added = await call('add_note', { board: 'Tip calculator', text: 'Added by an agent meanwhile' })
+    await until(() => page.locator('.idea', { hasText: 'Added by an agent meanwhile' }).count().then((c) => c === 1))
+    await page.keyboard.press('Meta+z')
+    check(
+      !added.error && (await until(() => todoAt().y === t0.y)) && (await page.waitForTimeout(800), (await page.locator('.idea', { hasText: 'Added by an agent meanwhile' }).count()) === 1),
+      "⌘Z undoes the person's last step and keeps an agent's post-it added since",
+    )
+    // A board in ~/Pelota goes to the Trash whole when it's deleted
+    await sampleBox.locator('.primer-title').click()
+    await page.keyboard.press('Backspace')
+    check(
+      (await until(() => !existsSync(SAMPLE) && existsSync(join(TRASH, 'Tip calculator', 'tip.js')))) && (await page.locator('.toast', { hasText: 'its folder is in the Trash' }).count()) === 1,
+      'deleting a board Pelota made moves its whole folder in ~/Pelota to the Trash',
+    )
+    // The other way: a board's folder deleted in Finder (moved to the Trash) takes the board with it
+    await call('create_board', { title: 'Deleted in Finder', canvas: 'Try it' })
+    await call('add_note', { board: 'Deleted in Finder', text: 'Soon in the Trash' })
+    const finderGone = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.type === 'primer' && n.data.title === 'Deleted in Finder')
+    await until(() => page.locator('.primer', { hasText: 'Deleted in Finder' }).count().then((c) => c === 1))
+    await call('add_note', { board: 'Deleted in Finder', text: 'One more' }) // the board grows, so the canvas saves it
+    renameSync(finderGone.data.folder, join(TRASH, 'Deleted in Finder'))
+    check(await until(() => !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.id === finderGone.id), 20000), "a board whose ~/Pelota folder is moved to the Trash in Finder goes too")
+    check(await until(() => page.locator('.primer', { hasText: 'Deleted in Finder' }).count().then((c) => c === 0)), 'and leaves the canvas')
+    check(await until(() => page.locator('.toast', { hasText: 'is gone' }).count().then((c) => c === 1)), 'saying why')
+    check(!existsSync(finderGone.data.folder), "and its folder isn't made again")
+    // Moved somewhere Pelota can't see, a project's board says Folder missing, and can be deleted in red
+    const MOVING = join(HOME, 'code', 'moving')
+    mkdirSync(MOVING, { recursive: true })
+    await call('create_board', { title: 'Moving project', canvas: 'Try it' })
+    await call('link_folder', { board: 'Moving project', folder: MOVING })
+    await until(() => existsSync(join(MOVING, 'pelota')))
+    renameSync(MOVING, join(HOME, 'code', 'moved-away'))
+    const movingBox = page.locator('.primer').filter({ has: page.locator('.primer-title', { hasText: /^moving$/ }) }) // named after its folder once linked
+    await page.evaluate(() => fetch('/api/version'))
+    check(await until(() => movingBox.locator('.folder-badge', { hasText: 'Folder missing' }).count().then((c) => c === 1), 20000), "a project's folder that's gone (moved, or deleted) shows Folder missing")
+    await movingBox.locator('.folder-badge').click()
+    const del = page.locator('.folder-menu button.danger', { hasText: 'Delete board' })
+    check(await until(() => del.evaluate((b) => getComputedStyle(b).color === 'rgb(229, 72, 77)')), 'its menu offers Delete board, in red')
+    await del.click()
+    check(
+      (await until(async () => (await movingBox.count()) === 0 && !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.data.title === 'moving'))) && existsSync(join(HOME, 'code', 'moved-away', 'pelota')),
+      'which deletes the board and leaves the moved folder alone',
+    )
   }
 
   // `pelota --uninstall` removes everything Pelota installed, in one go, and leaves the boards.

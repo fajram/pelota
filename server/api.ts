@@ -32,6 +32,7 @@ import { extOf, IMAGE_MIME } from './folders.ts'
 import { applyPatch, boardOp, findBox, PrimerError } from './ops.ts'
 import { closeTerm, followTerm, listTerms, termInput, termResize } from './terminal.ts'
 import { runningAgents } from './running.ts'
+import { writeSelection } from './selection.ts'
 import { ensureWatching, onVersion } from './watch.ts'
 import type { StoredNode } from '../src/model.ts'
 
@@ -41,7 +42,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 
 const Patch = z.object({
   boardId: z.string(),
-  upserts: z.array(z.object({ id: z.string(), type: z.enum(['idea', 'source', 'primer', 'file', 'drawing']) }).passthrough()).max(5000),
+  upserts: z.array(z.object({ id: z.string(), type: z.enum(['idea', 'source', 'primer', 'file', 'drawing', 'heading']) }).passthrough()).max(5000),
   removes: z.array(z.string()).max(5000),
 })
 const BoardOp = z.discriminatedUnion('op', [
@@ -166,6 +167,11 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         const p = Patch.parse(body)
         const { version } = mutate((s) => applyPatch(s, p.boardId, p.upserts as unknown as StoredNode[], p.removes))
         return send(res, 200, { version })
+      }
+      if (path === '/selection') {
+        const s = z.object({ box: z.string().nullable(), ids: z.array(z.string()).max(1000) }).parse(body)
+        writeSelection(s.box, s.ids)
+        return send(res, 200, {})
       }
       if (path === '/boards') {
         const op = BoardOp.parse(body)

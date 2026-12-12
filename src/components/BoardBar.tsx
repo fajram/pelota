@@ -93,7 +93,7 @@ export function BoardBar() {
                   className="board-delete"
                   aria-label={`Delete “${nameOf(b.name, i)}”`}
                   onClick={() => {
-                    if (window.confirm(`Delete “${nameOf(b.name, i)}”? Its boards’ folders and files stay where they are.`)) deleteBoard(b.id)
+                    if (window.confirm(`Delete “${nameOf(b.name, i)}” and its boards? Their board files go to the Trash; your projects’ own files stay.`)) deleteBoard(b.id)
                     setMenu(false)
                   }}
                 >

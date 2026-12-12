@@ -1,9 +1,10 @@
 import type { NodeChangeset, XYPosition } from '@xyflow/react'
 import { create } from 'zustand'
-import type { AppNode, DrawingNode, IdeaNode, PrimerData, PrimerNode, SourceData, SourceNode } from './types'
+import type { AppNode, DrawingNode, HeadingNode, IdeaNode, PrimerData, PrimerNode, SourceData, SourceNode } from './types'
+import { HEADING_H } from './model'
 import { newId } from './util'
 import { loadSeen, saveSeen, snapshot, type Seen } from './seen'
-import { BOARD_GAP, TIDY_GAP, tidy } from './tidy'
+import { BOARD_GAP, TIDY_GAP, stack, tidy } from './tidy'
 import { loadAgentsIn, saveAgentsIn, type AgentsIn } from './panel'
 
 
@@ -47,6 +48,18 @@ type Store = {
   setAgentsIn: (where: AgentsIn) => void
   /** What each board's cards said when you last looked (seen.ts). */
   seen: Seen
+  /** The canvas before each of the person's last steps, newest last, for ⌘Z (see checkpoint). */
+  history: AppNode[][]
+  /** Remember the canvas as it is, before a step the person takes (a move, an edit, a new card). */
+  checkpoint: () => void
+  /** Put back the canvas as it was before the last step. Returns whether there was one. */
+  undo: () => boolean
+  /**
+   * Changes that came from elsewhere (an agent, git, Finder) go into every remembered step too, so
+   * ⌘Z puts back only what the person did. `changed`: id → the card now, or null if it's gone.
+   */
+  rebaseHistory: (changed: Map<string, AppNode | null>) => void
+  clearHistory: () => void
 
   onNodesChange: (changes: NodeChangeset<AppNode>) => void
   setNodes: (nodes: AppNode[]) => void
@@ -62,6 +75,8 @@ type Store = {
 
   addIdea: (position: XYPosition, parentId?: string) => string
   updateIdea: (id: string, text: string) => void
+  addHeading: (position: XYPosition, parentId: string) => string
+  updateHeading: (id: string, text: string) => void
   addSource: (position: XYPosition, parentId?: string, data?: SourceData) => string
   updateSource: (id: string, data: SourceData) => void
   addDrawing: (position: XYPosition, parentId: string | undefined, paths: string[], size: { w: number; h: number }) => string
@@ -72,12 +87,20 @@ type Store = {
   bringToFront: (id: string) => void
   /** Tidy the selected cards (two or more, on one board) or boards; Undo puts them back. */
   tidySelection: () => boolean
+  /** Stack the selected cards on one board by kind (not boards). False when there's nothing to stack. */
+  stackSelection: () => boolean
 }
 
 /** Layers per box: its own, then one per card inside (selection lifts by 1000). */
 export const LAYER_BAND = 10_000
 
 const clean = (nodes: AppNode[]) => nodes.map((n) => ({ ...n, selected: false }))
+
+/** ⌘Z goes back this many steps at most. */
+const UNDO_STEPS = 30
+/** What a card is, for telling steps apart (not React Flow's UI state). */
+const shape = (nodes: AppNode[]) =>
+  JSON.stringify(nodes.map((n) => [n.id, n.parentId, Math.round(n.position.x), Math.round(n.position.y), n.width, n.height, n.data]))
 
 /** What Tidy can arrange: two or more selected cards on one board, or two or more boards (not both). */
 export function tidyable(nodes: AppNode[]): AppNode[] | null {
@@ -106,6 +129,7 @@ export const DEFAULT_SIZE = {
   source: { w: 200, h: 58 },
   file: { w: 200, h: 132 },
   drawing: { w: 120, h: 80 },
+  heading: { w: 200, h: HEADING_H },
 } as const
 
 /**
@@ -159,6 +183,45 @@ export const useStore = create<Store>()((set, get) => ({
     set({ agentsIn })
   },
   seen: loadSeen(),
+  history: [],
+  checkpoint: () => {
+    const { nodes, history } = get()
+    const last = history.at(-1)
+    if (last && shape(last) === shape(nodes)) return
+    set({ history: [...history, clean(nodes)].slice(-UNDO_STEPS) })
+  },
+  undo: () => {
+    const { history, nodes } = get()
+    // Skip steps that changed nothing (a click that started no drag, an edit left as it was)
+    let rest = history
+    while (rest.length && shape(rest.at(-1)!) === shape(nodes)) rest = rest.slice(0, -1)
+    const back = rest.at(-1)
+    if (!back) {
+      if (rest !== history) set({ history: rest })
+      return false
+    }
+    const now = new Map(nodes.map((n) => [n.id, n]))
+    // Keep what React Flow measured, so restored cards don't flicker, and what's selected (undo a Stack, try Tidy)
+    set({ nodes: back.map((n) => ({ ...n, measured: now.get(n.id)?.measured ?? n.measured, selected: now.get(n.id)?.selected ?? false })), history: rest.slice(0, -1), editingId: null, toast: null })
+    return true
+  },
+  rebaseHistory: (changed) => {
+    if (!changed.size || !get().history.length) return
+    const history = get().history.map((step) => {
+      const out: AppNode[] = []
+      const seen = new Set<string>()
+      for (const n of step) {
+        seen.add(n.id)
+        if (!changed.has(n.id)) out.push(n)
+        else if (changed.get(n.id)) out.push({ ...changed.get(n.id)!, selected: false })
+      }
+      // Cards that arrived since: after their board, as React Flow needs
+      for (const [id, n] of changed) if (n && !seen.has(id)) out.push({ ...n, selected: false })
+      return out
+    })
+    set({ history })
+  },
+  clearHistory: () => set({ history: [] }),
 
   onNodesChange: (changes) => {
     const before = get().nodes
@@ -173,23 +236,36 @@ export const useStore = create<Store>()((set, get) => ({
       const ids = new Set(nodes.map((n) => n.id))
       nodes = nodes.filter((n) => !n.parentId || ids.has(n.parentId))
     }
+    if (removed) set({ history: [...get().history, clean(before)].slice(-UNDO_STEPS) })
     set({ nodes })
     if (removed) {
-      get().showToast(removed === 1 ? 'Deleted' : `Deleted ${removed} items`, { undo: before })
+      // A deleted board's files go to the Trash with it (server/folders.ts trashBoard): say so
+      const boards = before.filter((n): n is PrimerNode => n.type === 'primer' && !nodes.some((m) => m.id === n.id))
+      const one = boards.length === 1 ? boards[0]! : null
+      const message = one
+        ? `Deleted “${one.data.title || 'Untitled'}”: ${one.data.workspace ? 'its folder is' : 'its board files are'} in the Trash`
+        : boards.length
+          ? `Deleted ${boards.length} boards: their board files are in the Trash`
+          : removed === 1
+            ? 'Deleted'
+            : `Deleted ${removed} items`
+      get().showToast(message, { undo: before })
       const { openFileId } = get()
       if (openFileId && !nodes.some((n) => n.id === openFileId)) set({ openFileId: null })
     }
   },
   setNodes: (nodes) => set({ nodes }),
-  setEditing: (editingId) => set({ editingId }),
+  setEditing: (editingId) => {
+    if (editingId) get().checkpoint() // an edit is one step
+    set({ editingId })
+  },
   setDropTarget: (id) => get().dropTargetId !== id && set({ dropTargetId: id }),
   setOpenFile: (openFileId) => set({ openFileId }),
   setTool: (tool) => set({ tool }),
   showToast: (message, opts) => set({ toast: { id: newId(), message, ...opts } }),
   dismissToast: () => set({ toast: null }),
   undoToast: () => {
-    const undo = get().toast?.undo
-    if (undo) set({ nodes: clean(undo), toast: null, editingId: null })
+    if (get().toast?.undo) get().undo()
   },
   tidySelection: () => {
     const before = get().nodes
@@ -212,8 +288,31 @@ export const useStore = create<Store>()((set, get) => ({
     })
     if (!moved) return true
     if (!boards) nodes = fitBoxes(nodes, [cards[0]!.parentId!])
+    get().checkpoint()
     set({ nodes })
     get().showToast(`Tidied ${cards.length} ${boards ? 'boards' : 'cards'}`, { undo: before })
+    return true
+  },
+  stackSelection: () => {
+    const before = get().nodes
+    const cards = tidyable(before)?.filter((n) => n.type !== 'heading')
+    if (!cards || cards.length < 2 || cards[0]!.type === 'primer') return false
+    const box = before.find((n) => n.id === cards[0]!.parentId)
+    const rects = cards.map((n) => {
+      const d = DEFAULT_SIZE[n.type as keyof typeof DEFAULT_SIZE] ?? { w: 200, h: 132 }
+      return { id: n.id, type: n.type, data: n.data as { kind?: string; guide?: boolean }, x: n.position.x, y: n.position.y, w: n.measured?.width ?? n.width ?? d.w, h: n.measured?.height ?? n.height ?? d.h }
+    })
+    const left = Math.min(...rects.map((r) => r.x))
+    const top = Math.min(...rects.map((r) => r.y))
+    const { at, stacks } = stack(rects, left, top, Math.max((box?.measured?.width ?? box?.width ?? 420) - 24, left + 1))
+    // Above the board's other cards, each stack's later cards on top (bringToFront renumbers them in its band)
+    const order = new Map([...at.keys()].map((id, i) => [id, i]))
+    let nodes = before.map((n) => (at.has(n.id) ? { ...n, position: at.get(n.id)!, zIndex: 1e9 + order.get(n.id)! } : n))
+    nodes = fitBoxes(nodes, [cards[0]!.parentId!])
+    get().checkpoint()
+    set({ nodes })
+    get().bringToFront(cards[0]!.parentId!)
+    get().showToast(stacks.length === 1 ? `Stacked ${cards.length} ${stacks[0]!.kind}` : `Stacked ${cards.length} cards in ${stacks.length} stacks`, { undo: before })
     return true
   },
   markSeen: (boxId, ids) => {
@@ -233,16 +332,27 @@ export const useStore = create<Store>()((set, get) => ({
   },
 
   addIdea: (position, parentId) => {
+    get().checkpoint()
     const id = newId()
     const node: IdeaNode = { id, type: 'idea', position, parentId, data: { text: '' } }
     set({ nodes: [...clean(get().nodes), node], editingId: id })
     get().bringToFront(id)
     return id
   },
+  addHeading: (position, parentId) => {
+    get().checkpoint()
+    const id = newId()
+    const node: HeadingNode = { id, type: 'heading', position, parentId, width: DEFAULT_SIZE.heading.w, height: HEADING_H, data: { text: '' } }
+    set({ nodes: [...clean(get().nodes), node], editingId: id })
+    get().bringToFront(id)
+    return id
+  },
+  updateHeading: (id, text) => set({ nodes: get().nodes.map((n) => (n.id === id && n.type === 'heading' ? { ...n, data: { text } } : n)) }),
   // Editing a post-it makes it yours.
   updateIdea: (id, text) =>
     set({ nodes: get().nodes.map((n) => (n.id === id && n.type === 'idea' ? { ...n, data: { text } } : n)) }),
   addSource: (position, parentId, data) => {
+    get().checkpoint()
     const id = newId()
     const node: SourceNode = { id, type: 'source', position, parentId, data: data ?? { kind: 'mcp', name: '', url: '' } }
     set({ nodes: [...clean(get().nodes), node], editingId: data ? null : id })
@@ -252,6 +362,7 @@ export const useStore = create<Store>()((set, get) => ({
   updateSource: (id, data) =>
     set({ nodes: get().nodes.map((n) => (n.id === id && n.type === 'source' ? { ...n, data } : n)) }),
   addDrawing: (position, parentId, paths, size) => {
+    get().checkpoint()
     const id = newId()
     const node: DrawingNode = { id, type: 'drawing', position, parentId, width: size.w, height: size.h, data: { paths } }
     const nodes = [...clean(get().nodes), node]
@@ -260,6 +371,7 @@ export const useStore = create<Store>()((set, get) => ({
     return id
   },
   addPrimer: (position) => {
+    get().checkpoint()
     const id = newId()
     const node: PrimerNode = {
       id,

@@ -3,7 +3,7 @@
 // - changes from agents, Finder and editors are pushed by the server (/api/events) and appear at
 //   once; polling is only the fallback while that stream is down.
 import { nextBoardName, storedFields, type PrimerState, type StoredNode } from './model'
-import { LAYER_BAND, useStore, type TermInfo } from './store'
+import { LAYER_BAND, tidyable, useStore, type TermInfo } from './store'
 import type { AppNode } from './types'
 
 const SAVE_DELAY_MS = 300
@@ -118,6 +118,21 @@ function applyBoard(state: PrimerState & { file?: string; root?: string }, board
   })
   if (editing && !nodes.some((n) => n.id === editing.id)) nodes.push(editing)
   restack(nodes, local)
+  // What changed on the server since it was last seen (an agent, git, Finder) goes into the undo
+  // history, so ⌘Z only undoes the person's own steps. Another canvas starts a fresh history.
+  if (board.id !== s.boardId) s.clearHistory()
+  else {
+    // A board that went without the person deleting it here: its ~/Pelota folder was removed in Finder
+    const ids = new Set(board.nodes.map((n) => n.id))
+    const gone = s.nodes.filter((n) => n.type === 'primer' && !ids.has(n.id) && synced.has(n.id))
+    if (gone.length === 1 && gone[0]!.type === 'primer') s.showToast(`“${gone[0]!.data.title || 'Untitled'}” is gone: its folder was removed from ~/Pelota`)
+    else if (gone.length > 1) s.showToast(`${gone.length} boards are gone: their folders were removed from ~/Pelota`)
+    const now = new Map(nodes.map((n) => [n.id, n]))
+    const changed = new Map<string, AppNode | null>()
+    for (const n of board.nodes) if (synced.get(n.id) !== json(n)) changed.set(n.id, now.get(n.id) ?? null)
+    for (const id of synced.keys()) if (!now.has(id)) changed.set(id, null)
+    s.rebaseHistory(changed)
+  }
   applyingRemote = true
   useStore.setState({
     nodes,
@@ -222,6 +237,18 @@ export async function startSync() {
   const last = localStorage.getItem(LAST_BOARD_KEY)
   wantedBoard = state.boards.some((b) => b.id === last) ? last! : state.boards[0]!.id
   applyBoard(state, wantedBoard)
+  // Tell the server which cards are selected (two or more on one board), so an agent asked to
+  // tidy or stack works on just those (server/selection.ts). Cleared when the canvas closes.
+  let sentSelection = ''
+  useStore.subscribe((s) => {
+    const sel = tidyable(s.nodes)
+    const cards = sel && sel[0]!.type !== 'primer' ? sel : null
+    const key = cards ? `${cards[0]!.parentId} ${cards.map((n) => n.id).join(' ')}` : ''
+    if (key === sentSelection) return
+    sentSelection = key
+    void api('/selection', { box: cards?.[0]!.parentId ?? null, ids: cards?.map((n) => n.id) ?? [] }).catch(() => undefined)
+  })
+  addEventListener('pagehide', () => navigator.sendBeacon('/api/selection', new Blob([JSON.stringify({ box: null, ids: [] })], { type: 'application/json' })))
   useStore.subscribe((s, prev) => {
     if (s.nodes === prev.nodes || applyingRemote || !s.loaded) return
     localEdits++

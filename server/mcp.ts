@@ -11,10 +11,13 @@ import { mutate, readState, setFolder } from './db.ts'
 import { boxMarkdown, pathOf, putFile, readBytes, writeText } from './files.ts'
 import { basename } from 'node:path'
 import { existingTitle, IMAGE_MIME, extOf, safeName } from './folders.ts'
-import { arrange, pile } from './place.ts'
+import { arrange, stackBoard } from './place.ts'
+import { selectionOn } from './selection.ts'
 import {
+  addHeading,
   addNote,
   addSource,
+  moveNote,
   boxForFolder,
   createBox,
   findBox,
@@ -35,6 +38,7 @@ const server = new McpServer(
       'Do this before you finish a meaningful piece of work. Change post-its others wrote only when they are clearly out of date.',
       `Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${TIDY_OVER} post-its, or ones unchanged for ${STALE_DAYS} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
       'Look at the board\'s images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail.',
+      'Some boards have headings (sections like Todo, In progress, Done); get_board lists post-its under them. Keep post-its under the right one: move_note when work starts or finishes, and after add_note when a new post-it belongs in a section. Add headings (add_heading) only when the person asks for sections.',
       'To show a structure (architecture, a flow, states), write a Mermaid diagram into a board file (write_file, a .mmd file or a ```mermaid block in Markdown): its card draws it.',
     ].join('\n'),
   },
@@ -129,6 +133,36 @@ server.registerTool(
 )
 
 server.registerTool(
+  'add_heading',
+  {
+    title: 'Add a heading',
+    description:
+      'Add a heading to a board: a section, like "Todo", "In progress" or "Done", that holds the post-its below it. The first goes below the cards, each next one to its right, so they make lanes. Only when the person asks for sections. A heading with the same text is reused.',
+    inputSchema: { board: boxArg, text: z.string().min(1).max(80).describe('The heading, e.g. "Todo".') },
+  },
+  tool(({ board: box, text }: { board: string; text: string }) => {
+    const { result } = mutate((s) => addHeading(s, box, text))
+    return result.existed
+      ? `"${result.ref.box.data.title}" already has that heading (id ${result.id}).`
+      : `Added the heading to "${result.ref.box.data.title}" (id ${result.id}). Move post-its under it with move_note.`
+  }),
+)
+
+server.registerTool(
+  'move_note',
+  {
+    title: 'Move a post-it under a heading',
+    description:
+      'Move a post-it under one of its board\'s headings (by its text or id), at the bottom of that section. Use it to mark work started or finished, e.g. from "In progress" to "Done". Ids come from get_board.',
+    inputSchema: { id: z.string(), heading: z.string().min(1).describe('The heading\'s text (e.g. "Done") or id.') },
+  },
+  tool(({ id, heading }: { id: string; heading: string }) => {
+    const { result } = mutate((s) => moveNote(s, id, heading))
+    return `Moved the post-it under "${result.heading}".`
+  }),
+)
+
+server.registerTool(
   'update_note',
   {
     title: 'Update a post-it',
@@ -196,34 +230,38 @@ server.registerTool(
   'arrange_board',
   {
     title: 'Arrange a board',
-    description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in tidy columns (masonry, the same as Tidy on the canvas), keeping their reading order, with AGENTS.md first. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
+    description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in tidy columns (masonry, the same as Tidy on the canvas), keeping their reading order, with AGENTS.md first. When the person has two or more cards selected on the board in Pelota, only those are tidied, where they are. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
     inputSchema: { board: boxArg },
     annotations: { idempotentHint: true },
   },
   tool(({ board }: { board: string }) => {
     const { result } = mutate((s) => {
       const ref = findBox(s, board)
-      return { title: ref.box.data.title, moved: arrange(ref.board, ref.box.id) }
+      const only = selectionOn(ref.box.id)
+      return { title: ref.box.data.title, only: only?.size, moved: arrange(ref.board, ref.box.id, only) }
     })
+    if (result.only) return `Tidied the ${result.only} cards selected on "${result.title}" (the rest stay as they are; ${result.moved} moved).`
     return result.moved ? `Arranged "${result.title}" in columns (${result.moved} ${result.moved === 1 ? 'card' : 'cards'} moved).` : `"${result.title}" was already tidy.`
   }),
 )
 
 server.registerTool(
-  'pile_board',
+  'stack_board',
   {
-    title: 'Pile up a board',
-    description: "Consolidate a board into piles, one per kind of card: the post-its in one messy pile (like real ones), and conversations, files, images and sketches, and links each in a neat deck, with AGENTS.md on its own. Only when the person asks (e.g. /pelota:consolidate). It changes positions only; arrange_board spreads them out again.",
+    title: 'Stack a board',
+    description: "Stack a board's cards, one stack per kind: the post-its in one messy pile (like real ones), and conversations, files, images and sketches, and links each in a neat stack, with AGENTS.md on its own. When the person has two or more cards selected on the board in Pelota, only those are stacked, where they are. Only when the person asks (e.g. /pelota:stack). It changes positions only; arrange_board spreads them out again.",
     inputSchema: { board: boxArg },
     annotations: { idempotentHint: true },
   },
   tool(({ board }: { board: string }) => {
     const { result } = mutate((s) => {
       const ref = findBox(s, board)
-      return { title: ref.box.data.title, piles: pile(ref.board, ref.box.id) }
+      const only = selectionOn(ref.box.id)
+      return { title: ref.box.data.title, only: only?.size, stacks: stackBoard(ref.board, ref.box.id, only) }
     })
-    if (!result.piles.length) return `"${result.title}" has no cards to pile up.`
-    return `Piled up "${result.title}": ${result.piles.map((p) => `${p.kind} (${p.count})`).join(', ')}.`
+    if (!result.stacks.length) return `"${result.title}" has no cards to stack.`
+    const made = result.stacks.map((p) => `${p.kind} (${p.count})`).join(', ')
+    return result.only ? `Stacked the ${result.only} cards selected on "${result.title}": ${made}. The rest stay as they are.` : `Stacked "${result.title}": ${made}.`
   }),
 )
 

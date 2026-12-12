@@ -84,8 +84,9 @@ button { cursor: pointer; }
 .react-flow__nodesselection-rect { display: none; }
 
 /* ---------- Tidy (above two or more selected cards) ---------- */
+.tidy-bar { display: flex; gap: 4px; }
 .tidy-button {
-  height: 22px; padding: 0 9px;
+  height: 22px; padding: 0 9px 2px; /* the label sits 1px above centre, which looks centred */
   border: 1px solid var(--line); border-radius: 99px; color: var(--ink-2);
   background: color-mix(in srgb, var(--card) 85%, transparent);
   backdrop-filter: blur(16px) saturate(160%); -webkit-backdrop-filter: blur(16px) saturate(160%);
@@ -863,6 +864,12 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .idea textarea { font-family: var(--font-draw); }
 .idea footer { font-family: var(--font-ui); }
 .idea.is-selected, .idea.is-editing { box-shadow: 0 0 0 1.5px var(--accent), var(--shadow); }
+
+/* Headings: plain text on the board, no card around them */
+.heading { height: 100%; display: flex; align-items: center; padding: 0 2px; border-radius: 4px; color: var(--ink); }
+.heading h3, .heading input { margin: 0; font: 600 21px/1.2 var(--font-ui); letter-spacing: -0.01em; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.heading input { width: 100%; padding: 0; border: 0; outline: 0; background: none; }
+.heading input::placeholder { color: var(--ink-3); }
 
 /* Cards: 6px radius, tldraw's small shadow, a hairline instead of a border */
 .source, .file-card { border-radius: var(--r-card); border: 0; box-shadow: var(--shadow); background: var(--card); }

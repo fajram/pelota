@@ -38,6 +38,10 @@ const estimateSize = (n) => {
 		w: n.width ?? 200,
 		h: n.height ?? 132
 	};
+	if (n.type === "heading") return {
+		w: n.width ?? 200,
+		h: 32
+	};
 	return {
 		w: n.width ?? 420,
 		h: n.height ?? 260
@@ -481,9 +485,17 @@ const safeHead = (abs) => {
 /** The board's own file: title and where each card sits. */
 function readMeta(folder) {
 	const m = readJson$1(join(folder, META));
+	const headings = {};
+	for (const [id, h] of Object.entries(m?.headings && typeof m.headings === "object" ? m.headings : {})) if (h && typeof h.text === "string" && Number.isFinite(h.x) && Number.isFinite(h.y)) headings[id] = {
+		text: h.text,
+		x: h.x,
+		y: h.y,
+		...Number.isFinite(h.w) ? { w: h.w } : {}
+	};
 	return {
 		title: typeof m?.title === "string" ? m.title : "",
-		cards: m?.cards && typeof m.cards === "object" ? m.cards : {}
+		cards: m?.cards && typeof m.cards === "object" ? m.cards : {},
+		headings
 	};
 }
 const isCanvasNode = (n) => !!n && typeof n === "object" && typeof n.id === "string" && typeof n.type === "string" && Number.isFinite(n.x) && Number.isFinite(n.y);
@@ -499,6 +511,7 @@ function canvasPlaces(folder, boxId) {
 	const oy = group ? Math.round(group.y) : 0;
 	const at = (n) => ({
 		id: n.id,
+		...n.type === "text" && typeof n.text === "string" ? { text: n.text } : {},
 		x: Math.round(n.x) - ox,
 		y: Math.round(n.y) - oy,
 		...Number.isFinite(n.width) ? { w: Math.round(n.width) } : {},
@@ -556,7 +569,8 @@ function readBox(entry, cache, now) {
 		box,
 		kids: [],
 		locs,
-		dirty: false
+		dirty: false,
+		...inWorkspaces(folder) ? { gone: true } : {}
 	};
 	let dirty = false;
 	const rels = scan(folder);
@@ -711,6 +725,42 @@ function readBox(entry, cache, now) {
 		}
 		dirty = true;
 	}
+	for (const [id, h] of Object.entries(meta.headings)) {
+		const c = byId.get(id);
+		const text = c?.text !== void 0 ? headingText(c.text) : h.text;
+		const x = c?.x ?? h.x;
+		const y = c?.y ?? h.y;
+		const w = c?.w ?? h.w;
+		if (text !== h.text || x !== h.x || y !== h.y || w !== h.w) dirty = true;
+		kids.push({
+			id,
+			type: "heading",
+			parentId: entry.id,
+			position: {
+				x,
+				y
+			},
+			...w ? { width: w } : {},
+			height: 32,
+			data: { text }
+		});
+	}
+	for (const c of byId.values()) {
+		if (meta.headings[c.id] || c.text === void 0 || !/^#{1,6}\s+\S[^\n]*\n?$/.test(c.text.trim() + "\n")) continue;
+		kids.push({
+			id: c.id,
+			type: "heading",
+			parentId: entry.id,
+			position: {
+				x: c.x,
+				y: c.y
+			},
+			...c.w ? { width: c.w } : {},
+			height: 32,
+			data: { text: headingText(c.text) }
+		});
+		dirty = true;
+	}
 	const slots = kids.flatMap((n, i) => n.type === "idea" ? [i] : []);
 	const notes = slots.map((i) => kids[i]).sort((a, b) => edited$1(a).localeCompare(edited$1(b)));
 	slots.forEach((slot, k) => kids[slot] = notes[k]);
@@ -721,6 +771,8 @@ function readBox(entry, cache, now) {
 		dirty
 	};
 }
+/** A heading's text from a JSON Canvas text node: its first line, without Markdown's #s. */
+const headingText = (md) => (md.split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#+\s*/, "").trim();
 const edited$1 = (n) => n.type === "idea" ? n.data.edited ?? n.data.at ?? "" : "";
 function free(board, boxId, r) {
 	return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y);
@@ -738,6 +790,17 @@ function assemble(index, cache, now = Date.now()) {
 		const kids = [];
 		for (const entry of c.boxes) {
 			const r = readBox(entry, cache, now);
+			if (r.gone) {
+				(cache.boards ??= {})[entry.id] = {
+					folder: entry.folder,
+					to: "",
+					whole: true,
+					at: now,
+					removed: true
+				};
+				dirty = true;
+				continue;
+			}
 			nodes.push(r.box);
 			kids.push(...r.kids);
 			for (const [id, l] of r.locs) locs.set(id, l);
@@ -792,6 +855,43 @@ function workspaceFor(taken, title) {
 	for (let i = 2; taken(dir); i++) dir = join(workspaceRoot(), `${name} ${i}`);
 	return dir;
 }
+/**
+* A board left the canvas: its files go to the Trash, so the board and its folder stay in step.
+* A folder Pelota made (~/Pelota/<title>) goes whole; a project keeps everything but its pelota/
+* folder (its code and AGENTS.md are the project's). Undo brings them back (restoreBoard).
+*/
+function trashBoard(cache, boxId, folder, now) {
+	const whole = inWorkspaces(folder) && !folderInUse(folder);
+	const from = whole ? folder : join(folder, DIR);
+	if (!existsSync(from)) {
+		(cache.boards ??= {})[boxId] = {
+			folder,
+			to: "",
+			whole,
+			at: now
+		};
+		return;
+	}
+	const name = whole ? basename(folder) : `${basename(folder)} board`;
+	let to = join(trashDir(), name);
+	for (let i = 2; existsSync(to); i++) to = join(trashDir(), `${name} ${i}`);
+	move(from, to);
+	(cache.boards ??= {})[boxId] = {
+		folder,
+		to,
+		whole,
+		at: now
+	};
+}
+/** A deleted board coming back (Undo): its files come out of the Trash. Returns its folder. */
+function restoreBoard(cache, boxId) {
+	const t = cache.boards?.[boxId];
+	if (!t) return null;
+	delete cache.boards[boxId];
+	const into = t.whole ? t.folder : join(t.folder, DIR);
+	if (t.to && existsSync(t.to) && !existsSync(into)) move(t.to, into);
+	return t.folder;
+}
 function trash(cache, boxId, id, folder, rel, now) {
 	const from = join(folder, rel);
 	if (!existsSync(from)) return;
@@ -822,7 +922,8 @@ const layoutOf = (n) => {
 };
 const metaJson = (m) => `${JSON.stringify({
 	title: m.title,
-	cards: Object.fromEntries(Object.keys(m.cards).sort().map((k) => [k, m.cards[k]]))
+	cards: Object.fromEntries(Object.keys(m.cards).sort().map((k) => [k, m.cards[k]])),
+	...Object.keys(m.headings).length ? { headings: Object.fromEntries(Object.keys(m.headings).sort().map((k) => [k, m.headings[k]])) } : {}
 }, null, 1)}\n`;
 /**
 * Write a changed state back: each board's cards into its folder (new ones get files, changed
@@ -841,6 +942,8 @@ function persist(before, after, index, cache, now = Date.now()) {
 		const entries = [];
 		for (const box of board.nodes.filter((n) => n.type === "primer")) {
 			const d = box.data;
+			if (cache.boards?.[box.id]?.removed) continue;
+			if (!prevFolder.has(box.id) && cache.boards?.[box.id]) d.folder = restoreBoard(cache, box.id) ?? d.folder;
 			if (!d.folder) d.folder = workspaceFor(taken, d.title);
 			const want = d.title.trim() && inWorkspaces(d.folder) ? workspaceFor((dir) => dir !== d.folder && taken(dir), d.title) : d.folder;
 			if (want !== d.folder && dirname(want) === dirname(d.folder) && existsSync(d.folder) && !existsSync(want) && !folderInUse(d.folder)) {
@@ -889,7 +992,12 @@ function persist(before, after, index, cache, now = Date.now()) {
 			boxes: entries
 		});
 	}
-	for (const id of Object.keys(cache.boxes)) if (!canvases.some((c) => c.boxes.some((e) => e.id === id))) delete cache.boxes[id];
+	const live = new Set(canvases.flatMap((c) => c.boxes.map((e) => e.id)));
+	const inUse = canvases.flatMap((c) => c.boxes.map((e) => e.folder));
+	const shared = (folder) => inUse.some((f) => f === folder || f.startsWith(folder + sep) || folder.startsWith(f + sep));
+	for (const [id, folder] of prevFolder) if (!live.has(id) && folder && !shared(folder)) trashBoard(cache, id, folder, now);
+	for (const [id, t] of Object.entries(cache.boards ?? {})) if (now - t.at > TRASH_KEEP_MS) delete cache.boards[id];
+	for (const id of Object.keys(cache.boxes)) if (!live.has(id)) delete cache.boxes[id];
 	return {
 		format: 2,
 		version: index.version,
@@ -906,8 +1014,24 @@ function writeBox(box, board, o) {
 	const bc = boxCache(o.cache, box.id);
 	const claimed = new Set([...o.locs.values()].filter((l) => l.box === box.id).map((l) => l.rel));
 	const cards = {};
+	const headings = {};
 	const placed = [];
 	for (const kid of childrenOf(board, box.id)) {
+		if (kid.type === "heading") {
+			const text = kid.data.text.trim();
+			if (!text) continue;
+			headings[kid.id] = {
+				text,
+				x: Math.round(kid.position.x),
+				y: Math.round(kid.position.y),
+				...kid.width ? { w: Math.round(kid.width) } : {}
+			};
+			placed.push({
+				kid,
+				rel: ""
+			});
+			continue;
+		}
 		let loc = o.locs.get(kid.id);
 		const prev = o.prevNodes.get(kid.id);
 		if (loc && loc.box !== box.id) {
@@ -958,10 +1082,12 @@ function writeBox(box, board, o) {
 		trash(o.cache, box.id, id, folder, loc.rel, o.now);
 	}
 	for (const [id, t] of Object.entries(bc.trashed)) if (o.now - t.at > TRASH_KEEP_MS) delete bc.trashed[id];
-	const before = new Set(Object.values(readMeta(folder).cards).map((l) => l.id));
+	const was = readMeta(folder);
+	const before = /* @__PURE__ */ new Set([...Object.values(was.cards).map((l) => l.id), ...Object.keys(was.headings)]);
 	writeIfChanged(join(folder, META), metaJson({
 		title: box.data.title,
-		cards
+		cards,
+		headings
 	}));
 	writeCanvas(folder, box, placed, before);
 }
@@ -996,15 +1122,17 @@ function writeCanvas(folder, box, placed, before) {
 			width: Math.round(size.w),
 			height: Math.round(size.h)
 		};
+		const heading = kid.type === "heading";
 		const node = {
 			id: kid.id,
-			type: link ? "link" : "file",
+			type: heading ? "text" : link ? "link" : "file",
 			...geo
 		};
+		const what = heading ? { text: `## ${kid.data.text.trim()}` } : link ? { url: kid.data.url } : { file: rel };
 		Object.assign(node, prevNodes.find((n) => n.id === kid.id), {
 			id: kid.id,
 			type: node.type
-		}, link ? { url: kid.data.url } : { file: rel }, geo, kid.type === "idea" ? { color: "3" } : {});
+		}, what, geo, kid.type === "idea" ? { color: "3" } : {});
 		nodes.push(node);
 	}
 	const ours = new Set(nodes.map((n) => n.id));

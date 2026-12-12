@@ -45,10 +45,13 @@ function watchFolder(folder: string): FSWatcher[] {
 }
 
 /** Start (or update) watching: called on start and whenever the canvas polls. Cheap when nothing changed. */
+/** How many watchers a board folder needs now: its pelota/ and itself, or fewer if they're gone. */
+const needs = (folder: string) => (existsSync(join(folder, DIR)) ? 2 : existsSync(folder) ? 1 : 0)
+
 export function ensureWatching() {
   const want = new Set(boardFolders())
   for (const [folder, ws] of watchers) {
-    if (want.has(folder) && ws.length === (existsSync(join(folder, DIR)) ? 2 : existsSync(folder) ? 1 : 0)) continue
+    if (want.has(folder) && ws.length === needs(folder)) continue
     for (const w of ws) w.close()
     watchers.delete(folder)
   }
@@ -58,6 +61,17 @@ export function ensureWatching() {
     syncFromDisk() // remembers how the boards read now
     // A board renamed while an agent ran in its ~/Pelota folder: the folder follows once it's free.
     setInterval(() => {
+      // A board folder (or its pelota/) that disappeared, say moved to the Trash in Finder, may not
+      // have said so, nor one not watched yet (just linked by an agent): read the boards again (a
+      // deleted one goes, a moved one shows Folder missing), and watch what's there now.
+      if (boardFolders().some((f) => !watchers.has(f)) || [...watchers].some(([folder, ws]) => ws.length !== needs(folder))) {
+        try {
+          syncFromDisk()
+        } catch {
+          // busy: next time
+        }
+        ensureWatching()
+      }
       try {
         renameIfFree()
       } catch {

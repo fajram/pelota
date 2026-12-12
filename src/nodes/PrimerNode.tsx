@@ -78,7 +78,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
       .then((r) => r?.how === 'shown' && showToast(`Showing the board in ${folderName(r.folder)}. The old folder keeps its files.`))
       .catch(fail)
   }
-  const { screenToFlowPosition, getInternalNode } = useReactFlow()
+  const { screenToFlowPosition, getInternalNode, deleteElements } = useReactFlow()
   const ref = useRef<HTMLInputElement>(null)
   useFocusWhenVisible(ref, editing)
 
@@ -90,6 +90,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
     <>
       <NodeResizer
         isVisible={selected}
+        onResizeStart={() => useStore.getState().checkpoint()}
         minWidth={minWidth}
         minHeight={minHeight}
         lineClassName="frame-resize-line"
@@ -188,6 +189,19 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
                         }}
                       >
                         Show in Finder
+                      </button>
+                    )}
+                    {data.missing && (
+                      // Its folder isn't anywhere Pelota can see: let it go (Undo brings it back)
+                      <button
+                        role="menuitem"
+                        className="danger"
+                        onClick={() => {
+                          setFolderMenu(null)
+                          void deleteElements({ nodes: [{ id }] })
+                        }}
+                      >
+                        Delete board
                       </button>
                     )}
                   </div>,
