@@ -862,12 +862,33 @@ try {
   check(await until(() => page.locator('.file-card', { hasText: 'Copy deck.md' }).count().then((c) => c === 1)), 'and shows on the canvas')
   await page.locator('.file-card', { hasText: 'Copy deck.md' }).click()
   await page.keyboard.press('Meta+c')
-  await page.mouse.move(over.x - 100, over.y - 60)
+  // Paste at the edge so the board grows. Hold its save response until after
+  // Undo, forcing the board refresh to race the pending removal.
+  const releaseCopy = Promise.withResolvers()
+  await page.route('**/api/patch', async (route) => {
+    if (!route.request().postDataJSON().upserts.some((n) => n.data.copyFrom)) return route.continue()
+    const response = await route.fetch()
+    await releaseCopy.promise
+    await route.fulfill({ response })
+  })
+  await page.mouse.move(over.x + 100, over.y)
   await page.keyboard.press('Meta+v')
   const duplicateDeck = join(REPO, 'pelota', 'Copy deck 2.md')
   check(await until(() => readFileSync(duplicateDeck, 'utf8') === readFileSync(join(REPO, 'pelota', 'Copy deck.md'), 'utf8')), 'a file duplicate has its own complete contents')
   await page.keyboard.press('Meta+z')
-  check(await until(() => !existsSync(duplicateDeck) && existsSync(join(REPO, 'pelota', 'Copy deck.md'))), 'undo removes only the duplicate file')
+  releaseCopy.resolve()
+  check(await until(() => !existsSync(duplicateDeck) && existsSync(join(REPO, 'pelota', 'Copy deck.md'))), 'undo removes only the duplicate file even with its save in flight')
+  await page.unroute('**/api/patch')
+  const fileRect = await page.locator('.file-card', { hasText: 'Copy deck.md' }).boundingBox()
+  await page.mouse.move(fileRect.x + 35, fileRect.y + 30)
+  await page.keyboard.down('Alt')
+  await page.mouse.down()
+  await page.mouse.move(fileRect.x - 60, fileRect.y - 20, { steps: 6 })
+  await page.mouse.up()
+  await page.keyboard.up('Alt')
+  check(await until(() => readFileSync(duplicateDeck).equals(readFileSync(join(REPO, 'pelota', 'Copy deck.md')))), 'Option-drag creates a second file in the folder')
+  await page.keyboard.press('Meta+z')
+  check(await until(() => !existsSync(duplicateDeck)), 'undo removes the Option-drag file from disk')
   // Paste an image
   await page.mouse.move(siteBox.x + siteBox.width - 60, siteBox.y + siteBox.height - 60)
   await page.evaluate(async () => {
@@ -1816,6 +1837,52 @@ try {
     check(await until(() => del.evaluate((b) => getComputedStyle(b).color === 'rgb(229, 72, 77)')), 'its menu offers Delete board, in red')
     await del.click()
     check(await until(async () => (await offlineBox.count()) === 0 && !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.id === offline.id)), 'which deletes the board')
+  }
+
+  // A paste can reach the server in the very same patch as its new board.
+  {
+    await call('create_board', { title: 'Copy originals', canvas: 'Try it' })
+    const from = join(WORKSPACES, 'Copy originals', 'pelota')
+    const into = join(WORKSPACES, 'Copy destination', 'pelota')
+    const originals = {
+      'notes/test.md': 'A test note\n',
+      'links/example.webloc': '<plist><dict><key>URL</key><string>https://example.org</string></dict></plist>',
+      'mcp/example.json': JSON.stringify({ name: 'Example', url: 'https://example.org/mcp' }),
+      'sketches/test.svg': '<svg data-pelota-sketch="1" width="50" height="50"><path d="M 0 0 L 25 25"/></svg>',
+      'conversations/Chat.md': '# Chat\n',
+      'Photo.jpg': readFileSync('public/sample/casio.jpg'),
+      'Brief.md': 'Complete content '.repeat(200),
+      'Other.bin': Buffer.from([0, 127, 255]),
+    }
+    for (const [rel, data] of Object.entries(originals)) {
+      const path = join(from, rel)
+      mkdirSync(join(path, '..'), { recursive: true })
+      writeFileSync(path, data)
+    }
+    await call('add_heading', { board: 'Copy originals', text: 'Copy section' })
+    await page.reload()
+    await page.waitForSelector('.heading h3')
+    const ids = await page.evaluate(async () => {
+      const { duplicate, snapshotCards } = await import('/src/duplicate.ts')
+      const st = window.primerStore.getState()
+      const source = st.nodes.find((n) => n.data.title === 'Copy originals')
+      const cards = snapshotCards(st.nodes.map((n) => ({ ...n, selected: n.parentId === source.id })))
+      const dest = st.addPrimer({ x: 0, y: 0 })
+      st.updatePrimer(dest, { title: 'Copy destination' })
+      st.setEditing(null)
+      duplicate(cards, dest, { x: 25, y: 70 })
+      return window.primerStore.getState().nodes.filter((n) => n.parentId === dest).map((n) => n.id)
+    })
+    check(await until(() => {
+      const meta = JSON.parse(readFileSync(join(into, '.board.json'), 'utf8'))
+      const layout = JSON.parse(readFileSync(join(into, 'board.canvas'), 'utf8'))
+      const saved = [...Object.values(meta.cards).map((c) => c.id), ...Object.keys(meta.headings)]
+      return ids.length === 9 && ids.every((id) => saved.includes(id) && layout.nodes.some((n) => n.id === id)) &&
+        Object.entries(meta.cards).filter(([, c]) => ids.includes(c.id)).every(([rel]) => existsSync(join(into, '..', rel)))
+    }), 'a mixed paste creates every card on disk with its new board, including the heading in both layouts')
+    check(['Photo.jpg', 'Brief.md', 'Other.bin', 'conversations/Chat.md'].every((rel) => existsSync(join(into, rel)) && readFileSync(join(into, rel)).equals(readFileSync(join(from, rel)))), 'file copies preserve complete bytes in the destination')
+    await page.reload()
+    check(await until(() => page.evaluate((ids) => ids.every((id) => window.primerStore.getState().nodes.some((n) => n.id === id)), ids)), 'all nine copies retain their identities after reload')
   }
 
   // `pelota --uninstall` removes everything Pelota installed, in one go, and leaves the boards.

@@ -7136,6 +7136,18 @@ function writeBox(box, board, o) {
 			} else {
 				const rel = newRel(folder, kid, claimed);
 				if (!rel) continue;
+				if (kid.type === "file" && kid.data.copyFrom) {
+					const id = kid.data.copyFrom;
+					const source = o.locs.get(id) ?? o.beforeLocs.get(id);
+					if (!source) throw new PrimerError("The original file is no longer available.");
+					const from = o.cache.boxes[source.box]?.trashed[id]?.to ?? join(o.folderOf(source.box), source.rel);
+					const path = join(folder, rel);
+					mkdirSync(dirname(path), { recursive: true });
+					copyFileSync(from, path, constants.COPYFILE_EXCL);
+					kid.data.at = new Date(statSync(path).mtimeMs).toISOString();
+					kid.data.name = basename(path);
+					delete kid.data.copyFrom;
+				}
 				loc = {
 					box: box.id,
 					rel
@@ -8451,25 +8463,37 @@ function readBytes(state, id) {
 		return null;
 	}
 }
-/** Resolve pending copies under the patch lock, using only server-known paths and metadata. */
-function copyFiles(state, boardId, upserts) {
-	if (!upserts.some((n) => n.type === "file" && n.data.copyFrom)) return [];
-	const existing = new Set(state.boards.flatMap((b) => b.nodes.map((n) => n.id)));
-	const copies = [];
-	for (const n of upserts) {
-		if (n.type !== "file" || !n.data.copyFrom || existing.has(n.id) || !n.parentId) continue;
-		const source = findFile(state, n.data.copyFrom);
-		const dest = findBox(state, n.parentId);
-		if (source.data.guide || dest.board.id !== boardId || dest.box.id !== n.parentId || dest.box.data.missing) throw new PrimerError("Choose a regular file and an available board.");
-		n.data = { ...source.data };
+const fileExists = (state, node) => {
+	try {
+		return statSync(pathOf(state, node.id)).isFile();
+	} catch {
+		return false;
+	}
+};
+/** Validate the whole selection before writing any files. The destination board
+* can be new in this patch, so writeBox assigns each copy its final path. */
+function prepareCopies(state, boardId, upserts) {
+	const copies = upserts.filter((n) => n.type === "file" && !!n.data.copyFrom);
+	if (!copies.length) return copies;
+	const canvas = state.boards.find((b) => b.id === boardId);
+	if (!canvas) throw new PrimerError("That canvas no longer exists.");
+	const targets = new Set(canvas.nodes.filter((n) => n.type === "primer" && !n.data.missing).map((n) => n.id));
+	const existing = new Map(state.boards.flatMap((b) => b.nodes).map((n) => [n.id, n]));
+	for (const n of upserts) if (n.type === "primer" && !existing.has(n.id)) targets.add(n.id);
+	for (const n of copies) {
+		if (!n.parentId || !targets.has(n.parentId)) throw new PrimerError("Choose an available board for the copy.");
+		const saved = existing.get(n.id);
+		if (saved?.type === "file") {
+			n.data = saved.data;
+			continue;
+		}
+		const source = existing.get(n.data.copyFrom);
+		if (source?.type !== "file" || source.data.guide || !fileExists(state, source)) throw new PrimerError("The original file is unavailable. Undo the paste and copy again.");
+		n.data = {
+			...source.data,
+			copyFrom: source.id
+		};
 		delete n.data.session;
-		const path = claimPath(state, n.parentId, n);
-		mkdirSync(dirname(path), { recursive: true });
-		copyFileSync(pathOf(state, source.id), path, constants.COPYFILE_EXCL);
-		n.data.at = new Date(statSync(path).mtimeMs).toISOString();
-		n.data.name = basename(path);
-		copies.push(n);
-		existing.add(n.id);
 	}
 	return copies;
 }
@@ -9507,7 +9531,7 @@ const handler = async (req, res, next) => {
 				const p = Patch.parse(body);
 				const { version, result: copies } = mutate((s) => {
 					const upserts = p.upserts;
-					const files = copyFiles(s, p.boardId, upserts);
+					const files = prepareCopies(s, p.boardId, upserts);
 					applyPatch(s, p.boardId, upserts, p.removes);
 					return files;
 				});

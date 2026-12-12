@@ -86,7 +86,8 @@ no content (see Storage). It has:
 **⌘C / ⌘V and Option-drag** duplicate only the selected cards, preserving spacing across boards.
 Selecting a heading alone copies just that heading. Boards and their guide cards are excluded.
 The clipboard holds a token for the current tab. File copies are resolved by source id during
-the first patch (`copyFiles` in `server/files.ts`), with independent files and no session link.
+the first patch (`prepareCopies` in `server/files.ts`). Both paste and Option-drop flush immediately.
+`writeBox` copies the bytes after the destination folder exists, with no session link.
 Each duplication is one undo step.
 
 **⌘Z** undoes the person's last steps on the canvas (up to 30: a move, a resize, an edit, a new or

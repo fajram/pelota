@@ -1,4 +1,4 @@
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -1277,6 +1277,18 @@ function writeBox(box, board, o) {
 			} else {
 				const rel = newRel(folder, kid, claimed);
 				if (!rel) continue;
+				if (kid.type === "file" && kid.data.copyFrom) {
+					const id = kid.data.copyFrom;
+					const source = o.locs.get(id) ?? o.beforeLocs.get(id);
+					if (!source) throw new PrimerError("The original file is no longer available.");
+					const from = o.cache.boxes[source.box]?.trashed[id]?.to ?? join(o.folderOf(source.box), source.rel);
+					const path = join(folder, rel);
+					mkdirSync(dirname(path), { recursive: true });
+					copyFileSync(from, path, constants.COPYFILE_EXCL);
+					kid.data.at = new Date(statSync(path).mtimeMs).toISOString();
+					kid.data.name = basename(path);
+					delete kid.data.copyFrom;
+				}
 				loc = {
 					box: box.id,
 					rel

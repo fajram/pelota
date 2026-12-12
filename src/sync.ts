@@ -160,6 +160,7 @@ function applyBoard(state: PrimerState & { file?: string; root?: string }, board
 }
 
 let refreshSeq = 0
+let refreshAfterSave = false
 /** The board the person asked for last; background refreshes show this one, never an older choice. */
 let wantedBoard = ''
 /** Reload from the server. Only the latest call applies, so a slow refresh can't undo a board switch. */
@@ -171,11 +172,12 @@ async function refresh(boardId?: string) {
   if (seq !== refreshSeq) return
   // The person changed something meanwhile (an Undo, a move): their pending save refreshes again.
   if (edits !== localEdits && !boardId) return
+  refreshAfterSave = false
   applyBoard(state, wantedBoard || useStore.getState().boardId)
 }
 
 /** Save the open board's changed cards. */
-function flush(): Promise<void> {
+export function flush(): Promise<void> {
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = null
   if (inflight) return inflight.then(flush)
@@ -185,12 +187,18 @@ function flush(): Promise<void> {
   const ids = new Set(nodes.map((n) => n.id))
   const removes = [...synced.keys()].filter((id) => !ids.has(id))
   if (!upserts.length && !removes.length) {
-    if (announced > version) void refresh() // a change arrived while this save was waiting
+    if (refreshAfterSave || announced > version) return refresh()
     return Promise.resolve()
   }
 
+  const editsAtSave = localEdits
   inflight = api<{ version: number; copies?: StoredNode[] }>('/patch', { boardId, upserts, removes })
     .then(async (res) => {
+      const editedMeanwhile = editsAtSave !== localEdits
+      const confirmed = new Set(res.copies?.map((n) => n.id))
+      if (upserts.some((n) => n.type === 'file' && n.data.copyFrom && !confirmed.has(n.id))) {
+        throw new Error('Pelota did not confirm the file copies. Restart the server and try again.')
+      }
       for (const n of upserts) synced.set(n.id, JSON.stringify(n))
       // Keep the server-assigned filenames in existing undo steps, without adding
       // a duplicate to steps before the paste or reviving one already undone.
@@ -208,7 +216,10 @@ function flush(): Promise<void> {
       version = res.version
       // A board's own save can change it on the server too (a new board's folder, a workspace
       // renamed with its title): show that.
-      if (missed || upserts.some((n) => n.type === 'primer')) await refresh()
+      // An Undo or another paste may already be queued, even when its timer has
+      // fired and is waiting for this request. Don't reload over those changes.
+      if (missed || upserts.some((n) => n.type === 'primer')) refreshAfterSave = true
+      if (refreshAfterSave && !editedMeanwhile) await refresh()
     })
     .catch((e: unknown) => {
       useStore.setState({ offline: true })
@@ -217,7 +228,7 @@ function flush(): Promise<void> {
     })
     .finally(() => {
       inflight = null
-      if (announced > version && !saveTimer) void refresh()
+      if (announced > version && !saveTimer && editsAtSave === localEdits) void refresh()
     })
   return inflight
 }

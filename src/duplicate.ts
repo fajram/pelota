@@ -1,5 +1,6 @@
 import { BOX_HEADER, CARD_PAD, fitBoxes, useStore } from './store'
 import type { AppNode } from './types'
+import { flush } from './sync'
 import { newId } from './util'
 
 type Point = { x: number; y: number }
@@ -38,6 +39,8 @@ export function duplicate(cards: Cards, parentId: string | null, at: Point) {
   store.checkpoint()
   store.setNodes(fitBoxes([...store.nodes.map((n) => n.selected ? { ...n, selected: false } : n), ...copies], [box.id]))
   store.bringToFront(copies.at(-1)!.id)
+  // A paste or Option-drop is a complete action. Start writing it immediately.
+  void flush()
 }
 
 // Keep real cards stationary throughout an Option-drag, even if a save runs mid-drag.

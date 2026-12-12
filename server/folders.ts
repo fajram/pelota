@@ -16,7 +16,7 @@
 // and a cache (inodes and hashes, so renamed files keep their place). Both run under db's lock.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, cpSync, realpathSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, copyFileSync, cpSync, realpathSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { allBoxes, AGENTS_MD, childrenOf, HEADING_H, type Board, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
@@ -898,6 +898,19 @@ function writeBox(
       } else {
         const rel = newRel(folder, kid, claimed)
         if (!rel) continue // still empty; written once it has content
+        if (kid.type === 'file' && kid.data.copyFrom) {
+          const id = kid.data.copyFrom
+          const source = o.locs.get(id) ?? o.beforeLocs.get(id)
+          if (!source) throw new PrimerError('The original file is no longer available.')
+          // The source may have moved or been deleted earlier in this same save.
+          const from = o.cache.boxes[source.box]?.trashed[id]?.to ?? join(o.folderOf(source.box), source.rel)
+          const path = join(folder, rel)
+          mkdirSync(dirname(path), { recursive: true })
+          copyFileSync(from, path, constants.COPYFILE_EXCL)
+          kid.data.at = new Date(statSync(path).mtimeMs).toISOString()
+          kid.data.name = basename(path)
+          delete kid.data.copyFrom
+        }
         loc = { box: box.id, rel }
       }
       o.locs.set(kid.id, loc)
