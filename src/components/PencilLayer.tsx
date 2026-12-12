@@ -1,17 +1,38 @@
 import { useReactFlow, useViewport } from '@xyflow/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { pathOf, type Pt } from '../sketch'
 
 /**
  * Draw on the canvas. Strokes are kept in canvas coordinates while the pencil is on; when it's
  * put away they become one sketch (handed to `onDone`).
  */
-export function PencilLayer({ onDone }: { onDone: (strokes: Pt[][]) => void }) {
+export type PencilHistory = { undo: () => void; redo: () => void }
+
+export function PencilLayer({ onDone, ref }: { onDone: (strokes: Pt[][]) => void; ref: Ref<PencilHistory> }) {
   const { screenToFlowPosition } = useReactFlow()
   const { x, y, zoom } = useViewport()
   const [strokes, setStrokes] = useState<Pt[][]>([])
   const live = useRef<Pt[] | null>(null)
   const all = useRef<Pt[][]>([])
+  const undone = useRef<Pt[][]>([])
+  // The pencil owns both shortcuts until it is put away. Undoing mid-stroke
+  // detaches the pointer so further moves and pointerup won't restore the line.
+  useImperativeHandle(ref, () => ({
+    undo() {
+      const stroke = live.current ?? all.current.at(-1)
+      if (!stroke) return
+      if (live.current) live.current = null
+      else all.current = all.current.slice(0, -1)
+      undone.current.push(stroke)
+      setStrokes(all.current)
+    },
+    redo() {
+      const stroke = undone.current.pop()
+      if (!stroke) return
+      all.current = [...all.current, stroke]
+      setStrokes(all.current)
+    },
+  }), [])
   const done = useRef(onDone)
   useEffect(() => {
     done.current = onDone
@@ -23,20 +44,26 @@ export function PencilLayer({ onDone }: { onDone: (strokes: Pt[][]) => void }) {
     <div
       className="pencil-layer"
       onPointerDown={(e) => {
-        if (e.button !== 0) return
+        if (e.button !== 0 || !e.isPrimary) return
+        undone.current = []
         e.currentTarget.setPointerCapture(e.pointerId)
         live.current = [at(e)]
         setStrokes([...all.current, live.current])
       }}
       onPointerMove={(e) => {
-        if (!live.current) return
+        if (!e.isPrimary || !live.current) return
         const p = at(e)
         const last = live.current[live.current.length - 1]!
         if (Math.hypot(p.x - last.x, p.y - last.y) < 1.5 / zoom) return
         live.current = [...live.current, p]
         setStrokes([...all.current, live.current])
       }}
-      onPointerUp={() => {
+      onPointerCancel={() => {
+        live.current = null
+        setStrokes(all.current)
+      }}
+      onPointerUp={(e) => {
+        if (!e.isPrimary) return
         if (live.current) all.current = [...all.current, live.current]
         live.current = null
         setStrokes(all.current)

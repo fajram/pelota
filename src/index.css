@@ -866,10 +866,13 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .idea.is-selected, .idea.is-editing { box-shadow: 0 0 0 1.5px var(--accent), var(--shadow); }
 
 /* Headings: plain text on the board, no card around them */
-.heading { height: 100%; display: flex; align-items: center; padding: 0 2px; border-radius: 4px; color: var(--ink); }
-.heading h3, .heading input { margin: 0; font: 600 21px/1.2 var(--font-ui); letter-spacing: -0.01em; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.heading input { width: 100%; padding: 0; border: 0; outline: 0; background: none; }
-.heading input::placeholder { color: var(--ink-3); }
+.heading { position: relative; width: max-content; padding: 3px 4px; color: var(--ink); }
+.heading.is-selected, .heading.is-editing { outline: 1px solid var(--accent); }
+.heading h3, .heading textarea { margin: 0; font: 600 21px/26px var(--font-ui); letter-spacing: -0.01em; color: inherit; white-space: pre; }
+.heading.is-editing { min-width: 100px; }
+.heading.is-editing h3 { visibility: hidden; }
+.heading textarea { position: absolute; inset: 0; width: 100%; height: 100%; padding: 3px 4px; border: 0; outline: 0; background: none; resize: none; overflow: hidden; }
+.heading textarea::placeholder { color: var(--ink-3); }
 
 /* Cards: 6px radius, tldraw's small shadow, a hairline instead of a border */
 .source, .file-card { border-radius: var(--r-card); border: 0; box-shadow: var(--shadow); background: var(--card); }
@@ -993,3 +996,14 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 /* The chrome's tooltip, below the pill and right-aligned (it sits at the screen's edge); a line per agent */
 .panel-reopen .tip { top: calc(100% + 8px); left: auto; right: 0; transform: translate(0, -2px); white-space: pre; text-align: left; }
 .panel-reopen:is(:hover, :focus-visible) > .tip { opacity: 1; transform: translate(0, 0); transition-delay: 250ms; }
+
+.copy-preview { position: fixed; inset: 0; z-index: 1000; opacity: .8; }
+.copy-preview, .copy-preview * { pointer-events: none !important; }
+body.copying, body.copying * { cursor: copy !important; }
+
+/* The canvas background is a place, not a button: React Flow gives a drag-to-select pane a pointer */
+.react-flow__pane, .react-flow__pane.selection { cursor: default; }
+.react-flow__pane.dragging { cursor: grabbing; }
+
+/* A drag-to-select passing over Tidy and Stack doesn't select their labels */
+.tidy-bar { user-select: none; -webkit-user-select: none; }

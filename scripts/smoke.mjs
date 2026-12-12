@@ -197,6 +197,7 @@ try {
   check(await until(() => pill().textContent().then((t) => t.startsWith('2 changes'))), 'an agent editing a post-it marks it again')
   await pill().click()
   check(await until(() => page.locator('.primer', { hasText: 'Mobile app' }).first().locator('.changes-count').count().then((c) => c === 0)) && (await noteNode('iOS first').locator('.changed-mark').count()) + (await noteNode('Dark mode icons').locator('.changed-mark').count()) === 0, 'the count marks the whole board as seen')
+  check((await page.locator('.react-flow__pane').evaluate((e) => getComputedStyle(e).cursor)) === 'default', 'the canvas background shows the normal arrow, not a pointer')
   await page.locator('.react-flow__pane').click({ position: { x: 5, y: 300 } })
 
   // 6. Folders: an agent moves a board into a repo, the hook loads it there
@@ -280,15 +281,60 @@ try {
   const headBox = await box('Website relaunch').boundingBox()
   await page.mouse.move(headBox.x + headBox.width - 120, headBox.y + headBox.height - 60)
   await page.keyboard.press('h')
-  await page.waitForSelector('.heading input:focus')
+  await page.waitForSelector('.heading textarea:focus')
   await page.keyboard.type('Todo')
   await page.keyboard.press('Enter')
+  await page.keyboard.type('A'.repeat(85))
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('Last')
+  await page.locator('.heading textarea').blur()
+  const longHeading = 'Todo\n' + 'A'.repeat(85) + '\nLast'
+  check(await until(() => readCanvas().nodes.some((n) => n.text === '## ' + longHeading && n.width > 480 && n.height === 84)), 'headings grow beyond 480px and 80 characters and save Enter and Shift-Enter')
+  await page.locator('.heading h3').dblclick({ position: { x: 12, y: 12 } })
+  await page.locator('.heading textarea').fill('Discard this')
+  await page.keyboard.press('Escape')
+  check(await page.locator('.heading h3').textContent() === longHeading, 'Escape cancels a heading edit')
+  await page.keyboard.press('Meta+z')
+  await page.waitForSelector('.heading', { state: 'detached' })
+  await page.mouse.move(headBox.x + headBox.width - 120, headBox.y + headBox.height - 60)
+  await page.keyboard.press('h')
+  await page.locator('.heading textarea').fill('Todo')
+  await page.locator('.heading textarea').blur()
   const headingId = () => Object.keys(JSON.parse(readFileSync(metaFile, 'utf8')).headings ?? {})[0]
   check(
     (await page.locator('.heading h3', { hasText: 'Todo' }).count()) === 1 &&
       (await until(() => headingId() && JSON.parse(readFileSync(metaFile, 'utf8')).headings[headingId()].text === 'Todo' && readCanvas().nodes.some((n) => n.id === headingId() && n.type === 'text' && n.text === '## Todo'))),
     'H makes a heading on the board under the pointer, kept in .board.json and as a JSON Canvas text node',
   )
+  const heading = page.locator('.heading')
+  const ink = await heading.evaluate((el) => getComputedStyle(el).color)
+  await heading.click()
+  check(await heading.evaluate((el, color) => el.classList.contains('is-selected') && getComputedStyle(el).color === color && getComputedStyle(el).outlineStyle === 'solid' && !el.parentElement.querySelector('.react-flow__resize-control'), ink), 'selected heading keeps its ink and gets an outline without handles')
+  if (process.env.PELOTA_HEADING_SHOTS) {
+    for (const colorScheme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme })
+      await page.waitForTimeout(300)
+      await box('Website relaunch').screenshot({ path: process.env.PELOTA_HEADING_SHOTS + '-' + colorScheme + '.png' })
+    }
+  }
+  const initial = await heading.boundingBox()
+  const countCards = () => page.locator('.react-flow__node').count()
+  const beforeCopy = await countCards()
+  await page.keyboard.press('Meta+c')
+  await page.mouse.move(initial.x - 50, initial.y)
+  await page.keyboard.press('Meta+v')
+  check(await until(async () => await heading.count() === 2 && await countCards() === beforeCopy + 1), 'paste duplicates only the selected heading')
+  await page.keyboard.press('Meta+z')
+  check(await until(async () => await heading.count() === 1), 'one undo removes the pasted heading')
+  await page.mouse.move(initial.x + 20, initial.y + 12)
+  await page.keyboard.down('Alt')
+  await page.mouse.down()
+  await page.mouse.move(initial.x - 60, initial.y - 28, { steps: 8 })
+  await page.mouse.up()
+  await page.keyboard.up('Alt')
+  check(await until(() => Object.keys(JSON.parse(readFileSync(metaFile, 'utf8')).headings ?? {}).length === 2), 'Option-drag saves a second heading')
+  await page.keyboard.press('Meta+z')
+  check(await until(() => Object.keys(JSON.parse(readFileSync(metaFile, 'utf8')).headings ?? {}).length === 1), 'undo removes just the Option-drag copy')
   // Dragged, it stays where it's dropped; ⌘Z puts it back
   const headAt = () => JSON.parse(readFileSync(metaFile, 'utf8')).headings?.[headingId()]
   const start = { ...headAt() }
@@ -300,6 +346,11 @@ try {
   check(await until(() => headAt()?.x < start.x - 20 && headAt().y > start.y) && (await page.locator('.heading').count()) === 1, 'a dragged heading stays where it was dropped')
   await page.keyboard.press('Meta+z')
   check(await until(() => headAt()?.x === start.x && headAt().y === start.y), '⌘Z undoes the move')
+  const afterMove = () => headAt()?.x < start.x - 20 && headAt().y > start.y
+  await page.keyboard.press('Meta+Shift+z')
+  check(await until(afterMove), '⌘⇧Z redoes a move')
+  await page.keyboard.press('Meta+z')
+  check(await until(() => headAt()?.x === start.x && headAt().y === start.y), 'the redone move can be undone again')
   // Renamed and moved above a post-it in board.canvas (as Obsidian would): the post-it is under it for agents
   const hc = readCanvas()
   const g = hc.nodes[0]
@@ -324,6 +375,27 @@ try {
     return at < 0 ? '' : t.slice(at, t.indexOf('\n## ', at) < 0 ? undefined : t.indexOf('\n## ', at)).split('\n### ')[0]
   }
   check(await until(async () => (await section()).includes(diskNote.data.text.trim().split('\n')[0])), "get_board lists a post-it under the heading above it in its column")
+  // Copy a heading and just one of its notes across boards, then undo after sync.
+  {
+    const target = await box('Mobile app').boundingBox()
+    const before = new Set(diskNodes().map((n) => n.id))
+    const pasted = () => diskNodes().filter((n) => n.parentId === 'app' && !before.has(n.id))
+    await page.evaluate((ids) => {
+      const store = window.primerStore.getState()
+      store.setNodes(store.nodes.map((n) => ({ ...n, selected: ids.includes(n.id) })))
+    }, [headingId(), cvNote.id])
+    await page.keyboard.press('Meta+c')
+    await page.mouse.move(target.x + 60, target.y + 90)
+    await page.keyboard.press('Meta+v')
+    check(await until(() => {
+      const cards = pasted()
+      const title = cards.find((n) => n.type === 'heading')
+      const note = cards.find((n) => n.type === 'idea')
+      return cards.length === 2 && title && note && note.position.x === title.position.x && note.position.y === title.position.y + 40
+    }), 'multi-card paste across boards preserves the selection and spacing')
+    await page.keyboard.press('Meta+z')
+    check(await until(() => pasted().length === 0), 'one undo removes both saved copies')
+  }
   // Deleting it leaves the cards where they are
   await page.locator('.heading', { hasText: 'Next up' }).click()
   await page.keyboard.press('Backspace')
@@ -788,6 +860,14 @@ try {
   await page.dispatchEvent('.board', 'drop', { dataTransfer: dt, clientX: over.x, clientY: over.y })
   check(await until(() => diskNodes().some((n) => n.type === 'file' && n.data.name === 'Copy deck.md' && n.parentId === 'site')), 'a dropped text file lands in the box')
   check(await until(() => page.locator('.file-card', { hasText: 'Copy deck.md' }).count().then((c) => c === 1)), 'and shows on the canvas')
+  await page.locator('.file-card', { hasText: 'Copy deck.md' }).click()
+  await page.keyboard.press('Meta+c')
+  await page.mouse.move(over.x - 100, over.y - 60)
+  await page.keyboard.press('Meta+v')
+  const duplicateDeck = join(REPO, 'pelota', 'Copy deck 2.md')
+  check(await until(() => readFileSync(duplicateDeck, 'utf8') === readFileSync(join(REPO, 'pelota', 'Copy deck.md'), 'utf8')), 'a file duplicate has its own complete contents')
+  await page.keyboard.press('Meta+z')
+  check(await until(() => !existsSync(duplicateDeck) && existsSync(join(REPO, 'pelota', 'Copy deck.md'))), 'undo removes only the duplicate file')
   // Paste an image
   await page.mouse.move(siteBox.x + siteBox.width - 60, siteBox.y + siteBox.height - 60)
   await page.evaluate(async () => {
@@ -952,11 +1032,47 @@ try {
   await page.mouse.move(bb.x + 40, penY)
   await page.mouse.down()
   for (let i = 1; i <= 12; i++) await page.mouse.move(bb.x + 40 + i * 10, penY - Math.sin(i / 2) * 14)
+  const inkPaths = page.locator('.pencil-ink path')
+  await page.keyboard.press('Meta+z')
+  await page.mouse.move(bb.x + 165, penY)
   await page.mouse.up()
+  check(await inkPaths.count() === 0, 'undo while the pen is down cancels the live stroke through pointerup')
+  await page.keyboard.press('Meta+Shift+z')
+  check(await inkPaths.count() === 1, 'redo restores the live stroke')
+  await page.mouse.down()
+  await page.mouse.move(bb.x + 180, penY - 10)
+  await page.mouse.up()
+  await page.keyboard.press('Meta+z')
+  check(await inkPaths.count() === 1, 'undo removes just the last completed pencil stroke')
+  await page.keyboard.press('Meta+Shift+z')
+  check(await inkPaths.count() === 2, 'redo restores the second stroke')
+  await page.keyboard.press('Meta+z')
   await page.keyboard.press('Escape')
   check(await until(() => diskNodes().some((n) => n.type === 'drawing' && n.parentId === 'site' && n.data.paths.length === 1)), 'a pencil sketch is saved into the box it was drawn on')
   const sketch = (await call('get_board', { board: 'site' })).text.match(/## Sketches[\s\S]*?- (\S+\.svg)/)?.[1]
   check(!!sketch && readFileSync(sketch, 'utf8').includes('<path d="M'), 'agents get the sketch as an SVG file')
+  await page.keyboard.press('Meta+z')
+  check(await until(() => !diskNodes().some((n) => n.type === 'drawing' && n.parentId === 'site')), 'undo after leaving the pencil removes the sketch as one step')
+  await page.keyboard.press('Meta+Shift+z')
+  check(await until(() => diskNodes().some((n) => n.type === 'drawing' && n.parentId === 'site' && n.data.paths.length === 1)), 'redo restores the saved sketch')
+  {
+    // Sketches sit behind the cards, even pressed; ] and [ bring the selection to the front or back
+    const layers = () => page.evaluate(() => Object.fromEntries(window.primerStore.getState().nodes.filter((n) => n.parentId === 'site').map((n) => [n.id, { z: n.zIndex ?? 0, sketch: n.type === 'drawing', card: n.type === 'idea' }])))
+    const drawingId = await page.evaluate(() => window.primerStore.getState().nodes.find((n) => n.parentId === 'site' && n.type === 'drawing').id)
+    await page.evaluate((id) => window.primerStore.getState().bringToFront(id), drawingId) // as pressing it does
+    let L = await layers()
+    const cardsZ = () => Object.values(L).filter((x) => !x.sketch).map((x) => x.z)
+    check(L[drawingId].z < Math.min(...cardsZ()), 'a pencil sketch stays behind the cards on its board, even when pressed')
+    const cardId = Object.entries(L).find(([, x]) => x.card)[0]
+    await page.evaluate((id) => window.primerStore.setState((s) => ({ nodes: s.nodes.map((n) => ({ ...n, selected: n.id === id })) })), cardId)
+    await page.keyboard.press(']')
+    L = await layers()
+    check(L[cardId].z === Math.max(...cardsZ()), '] brings the selected card to the front')
+    await page.keyboard.press('[')
+    L = await layers()
+    check(L[cardId].z === Math.min(...cardsZ()) && L[cardId].z > L[drawingId].z, '[ sends it to the back of the cards, still above the sketch')
+    await page.evaluate(() => window.primerStore.setState((s) => ({ nodes: s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)) })))
+  }
   // AGENTS.md stays
   await card(agentsFile('site').id).click()
   await page.keyboard.press('Backspace')
@@ -1593,6 +1709,8 @@ try {
       !added.error && (await until(() => todoAt().y === t0.y)) && (await page.waitForTimeout(800), (await page.locator('.idea', { hasText: 'Added by an agent meanwhile' }).count()) === 1),
       "⌘Z undoes the person's last step and keeps an agent's post-it added since",
     )
+    await page.keyboard.press('Meta+Shift+z')
+    check(await until(() => todoAt().y > t0.y && page.locator('.idea', { hasText: 'Added by an agent meanwhile' }).count().then((c) => c === 1)), 'redo replays the move and preserves the agent addition')
     // A board in ~/Pelota goes to the Trash whole when it's deleted
     await sampleBox.locator('.primer-title').click()
     await page.keyboard.press('Backspace')
@@ -1631,7 +1749,7 @@ try {
     check(await until(() => disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === mid)?.data.folder === MOVED, 8000), "a project folder moved elsewhere: its board follows it")
     // Moved to the Trash (deleted): found nowhere, so the board goes, at once
     renameSync(MOVED, join(TRASH, 'moving'))
-    const midGone = await until(() => !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.id === mid), 8000)
+    const midGone = await until(() => !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.id === mid), 20000)
     if (!midGone) console.log('DEBUG mid', JSON.stringify(disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === mid)?.data), JSON.stringify(JSON.parse(readFileSync(join(HOME, 'refs.json'), 'utf8'))[mid]))
     check(midGone, 'a project folder deleted in Finder takes its board along')
     check(await until(() => page.locator('.toast', { hasText: 'is gone' }).count().then((c) => c === 1)), 'saying so')

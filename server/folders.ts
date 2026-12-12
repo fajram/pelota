@@ -30,7 +30,7 @@ export type BoxEntry = { id: string; folder: string; x: number; y: number; w: nu
 export type Index = { format: 2; version: number; canvases: { id: string; name: string; boxes: BoxEntry[] }[] }
 type Layout = { id: string; x: number; y: number; w?: number; h?: number; by?: string; at?: string; session?: string }
 /** A heading: no file, so its text is kept with its place. */
-type HeadingLayout = { text: string; x: number; y: number; w?: number }
+type HeadingLayout = { h?: number; text: string; x: number; y: number; w?: number }
 type Meta = { title: string; cards: Record<string, Layout>; headings: Record<string, HeadingLayout> }
 type Stat = { ino: number; size: number; mtime: number; hash?: string }
 type Orphan = Layout & { rel: string; ino?: number; hash?: string; gone: number }
@@ -420,7 +420,7 @@ function readMeta(folder: string): Meta {
   const m = readJson<Partial<Meta>>(join(folder, META))
   const headings: Record<string, HeadingLayout> = {}
   for (const [id, h] of Object.entries(m?.headings && typeof m.headings === 'object' ? m.headings : {})) {
-    if (h && typeof h.text === 'string' && Number.isFinite(h.x) && Number.isFinite(h.y)) headings[id] = { text: h.text, x: h.x, y: h.y, ...(Number.isFinite(h.w) ? { w: h.w } : {}) }
+    if (h && typeof h.text === 'string' && Number.isFinite(h.x) && Number.isFinite(h.y)) headings[id] = { ...(Number.isFinite(h.h) ? { h: h.h } : {}), text: h.text, x: h.x, y: h.y, ...(Number.isFinite(h.w) ? { w: h.w } : {}) }
   }
   return { title: typeof m?.title === 'string' ? m.title : '', cards: m?.cards && typeof m.cards === 'object' ? m.cards : {}, headings }
 }
@@ -628,14 +628,14 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     const y = c?.y ?? h.y
     const w = c?.w ?? h.w
     if (text !== h.text || x !== h.x || y !== h.y || w !== h.w) dirty = true
-    kids.push({ id, type: 'heading', parentId: entry.id, position: { x, y }, ...(w ? { width: w } : {}), height: HEADING_H, data: { text } })
+    kids.push({ id, type: 'heading', parentId: entry.id, position: { x, y }, ...(w ? { width: w } : {}), height: c?.h ?? h.h ?? HEADING_H, data: { text } })
   }
-  // A heading only board.canvas has ("## Todo", one line): written there by another canvas app, or
+  // A heading only board.canvas has ("## Todo"): written there by another canvas app, or
   // kept there by an older Pelota (an agent's MCP server started before headings) that saved
   // .board.json without it. It's a heading all the same.
   for (const c of byId.values()) {
-    if (meta.headings[c.id] || c.text === undefined || !/^#{1,6}\s+\S[^\n]*\n?$/.test(c.text.trim() + '\n')) continue
-    kids.push({ id: c.id, type: 'heading', parentId: entry.id, position: { x: c.x, y: c.y }, ...(c.w ? { width: c.w } : {}), height: HEADING_H, data: { text: headingText(c.text) } })
+    if (meta.headings[c.id] || c.text === undefined || !/^#{1,6}\s+\S/.test(c.text.trim())) continue
+    kids.push({ id: c.id, type: 'heading', parentId: entry.id, position: { x: c.x, y: c.y }, ...(c.w ? { width: c.w } : {}), height: c.h ?? HEADING_H, data: { text: headingText(c.text) } })
     dirty = true
   }
   // Post-its oldest first, so the newest is drawn on top (in a pile, it's the one you read).
@@ -644,8 +644,8 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
   slots.forEach((slot, k) => (kids[slot] = notes[k]!))
   return { box, kids, locs, dirty }
 }
-/** A heading's text from a JSON Canvas text node: its first line, without Markdown's #s. */
-const headingText = (md: string) => (md.split('\n').find((l) => l.trim()) ?? '').replace(/^\s*#+\s*/, '').trim()
+/** A heading's text from a JSON Canvas text node: without Markdown's #s. */
+const headingText = (md: string) => md.replace(/^\s*#+\s*/, '').trim()
 const edited = (n: Node) => (n.type === 'idea' ? (n.data.edited ?? n.data.at ?? '') : '')
 function free(board: Board, boxId: string, r: { x: number; y: number; w: number; h: number }) {
   return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y)
@@ -873,7 +873,7 @@ function writeBox(
       // No file: its text and place go in .board.json (an empty one isn't kept, like a blank post-it).
       const text = kid.data.text.trim()
       if (!text) continue
-      headings[kid.id] = { text, x: Math.round(kid.position.x), y: Math.round(kid.position.y), ...(kid.width ? { w: Math.round(kid.width) } : {}) }
+      headings[kid.id] = { ...(kid.height && kid.height !== HEADING_H ? { h: kid.height } : {}), text, x: Math.round(kid.position.x), y: Math.round(kid.position.y), ...(kid.width ? { w: Math.round(kid.width) } : {}) }
       placed.push({ kid, rel: '' })
       continue
     }

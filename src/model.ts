@@ -41,6 +41,8 @@ export type SourceData = NewSource
  * other file (opens in its own app). The bytes live in the board's folder; the node keeps a preview.
  */
 export type FileData = {
+  /** Pending canvas duplicate. The server resolves the file by id on first save. */
+  copyFrom?: string
   name: string
   kind: 'text' | 'image' | 'conversation' | 'other'
   /** First few hundred characters, for the canvas (text and conversations). */

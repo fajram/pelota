@@ -22129,7 +22129,7 @@ const estimateSize = (n) => {
 	};
 	if (n.type === "heading") return {
 		w: n.width ?? 200,
-		h: 32
+		h: n.height ?? 32
 	};
 	return {
 		w: n.width ?? 420,
@@ -22763,6 +22763,7 @@ function readMeta(folder) {
 	const m = readJson$1(join(folder, META));
 	const headings = {};
 	for (const [id, h] of Object.entries(m?.headings && typeof m.headings === "object" ? m.headings : {})) if (h && typeof h.text === "string" && Number.isFinite(h.x) && Number.isFinite(h.y)) headings[id] = {
+		...Number.isFinite(h.h) ? { h: h.h } : {},
 		text: h.text,
 		x: h.x,
 		y: h.y,
@@ -23066,12 +23067,12 @@ function readBox(entry, cache, now) {
 				y
 			},
 			...w ? { width: w } : {},
-			height: 32,
+			height: c?.h ?? h.h ?? 32,
 			data: { text }
 		});
 	}
 	for (const c of byId.values()) {
-		if (meta.headings[c.id] || c.text === void 0 || !/^#{1,6}\s+\S[^\n]*\n?$/.test(c.text.trim() + "\n")) continue;
+		if (meta.headings[c.id] || c.text === void 0 || !/^#{1,6}\s+\S/.test(c.text.trim())) continue;
 		kids.push({
 			id: c.id,
 			type: "heading",
@@ -23081,7 +23082,7 @@ function readBox(entry, cache, now) {
 				y: c.y
 			},
 			...c.w ? { width: c.w } : {},
-			height: 32,
+			height: c.h ?? 32,
 			data: { text: headingText(c.text) }
 		});
 		dirty = true;
@@ -23096,8 +23097,8 @@ function readBox(entry, cache, now) {
 		dirty
 	};
 }
-/** A heading's text from a JSON Canvas text node: its first line, without Markdown's #s. */
-const headingText = (md) => (md.split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#+\s*/, "").trim();
+/** A heading's text from a JSON Canvas text node: without Markdown's #s. */
+const headingText = (md) => md.replace(/^\s*#+\s*/, "").trim();
 const edited = (n) => n.type === "idea" ? n.data.edited ?? n.data.at ?? "" : "";
 function free(board, boxId, r) {
 	return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y);
@@ -23346,6 +23347,7 @@ function writeBox(box, board, o) {
 			const text = kid.data.text.trim();
 			if (!text) continue;
 			headings[kid.id] = {
+				...kid.height && kid.height !== 32 ? { h: kid.height } : {},
 				text,
 				x: Math.round(kid.position.x),
 				y: Math.round(kid.position.y),
@@ -23754,7 +23756,7 @@ function updateNote(state, id, text, by) {
 const GAP = 24;
 const headingsIn = (board, boxId) => childrenOf(board, boxId).filter((n) => n.type === "heading");
 /** A heading's width for its text (its column is at least a post-it wide). */
-const headingWidth = (text) => Math.min(480, Math.max(160, Math.round(text.length * 10.5) + 8));
+const headingWidth = (lines) => Math.max(160, Math.round(lines.reduce((max, line) => Math.max(max, line.length), 0) * 10.5) + 8);
 const growTo = (box, right, bottom) => {
 	box.width = Math.max(box.width ?? 420, right + GAP);
 	box.height = Math.max(box.height ?? 260, bottom + GAP);
@@ -23765,7 +23767,7 @@ const growTo = (box, right, bottom) => {
 */
 function addHeading(state, boxRef, text) {
 	const ref = findBox(state, boxRef);
-	const title = text.trim().replace(/\s+/g, " ").slice(0, 80);
+	const title = text.trim();
 	if (!title) throw new PrimerError("A heading needs some text, like \"Todo\".");
 	const kids = childrenOf(ref.board, ref.box.id);
 	const heads = headingsIn(ref.board, ref.box.id);
@@ -23779,7 +23781,7 @@ function addHeading(state, boxRef, text) {
 	if (heads.length) {
 		const row = Math.max(...heads.map((h) => h.position.y));
 		position = {
-			x: Math.max(...kids.filter((n) => n.type === "heading" ? n.position.y === row : n.position.y >= row).map((n) => n.position.x + estimateSize(n).w)) + GAP,
+			x: Math.max(...kids.filter((n) => n.type === "heading" ? n.position.y === row : n.position.y >= row).map((n) => n.position.x + Math.max(160, estimateSize(n).w))) + GAP,
 			y: row
 		};
 	} else {
@@ -23789,17 +23791,19 @@ function addHeading(state, boxRef, text) {
 			y: bottom + GAP
 		};
 	}
+	const lines = title.split("\n");
+	const height = 32 + (lines.length - 1) * 26;
 	const node = {
 		id: randomUUID(),
 		type: "heading",
 		parentId: ref.box.id,
 		position,
-		width: headingWidth(title),
-		height: 32,
+		width: headingWidth(lines),
+		height,
 		data: { text: title }
 	};
 	ref.board.nodes.push(node);
-	growTo(ref.box, position.x + Math.max(node.width, 160), position.y + 32 + 160);
+	growTo(ref.box, position.x + Math.max(node.width, 160), position.y + height + 160);
 	return {
 		ref,
 		id: node.id,
@@ -23818,7 +23822,7 @@ function moveNote(state, id, headingRef) {
 		throw new PrimerError(names ? `No heading "${headingRef}" on this board. Its headings: ${names}.` : "This board has no headings yet. Add one with add_heading (only if the person wants sections).");
 	}
 	const under = childrenOf(board, box.id).filter((n) => n.id !== node.id && n.type !== "heading" && headingOf(heads, n, estimateSize(n).w) === heading);
-	const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + 32 - 8;
+	const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + estimateSize(heading).h - 8;
 	node.position = {
 		x: heading.position.x,
 		y: bottom + 16
@@ -24375,7 +24379,7 @@ server.registerTool("add_heading", {
 	description: "Add a heading to a board: a section, like \"Todo\", \"In progress\" or \"Done\", that holds the post-its below it. The first goes below the cards, each next one to its right, so they make lanes. Only when the person asks for sections. A heading with the same text is reused.",
 	inputSchema: {
 		board: boxArg,
-		text: string().min(1).max(80).describe("The heading, e.g. \"Todo\".")
+		text: string().min(1).describe("The heading, e.g. \"Todo\".")
 	}
 }, tool(({ board: box, text }) => {
 	const { result } = mutate((s) => addHeading(s, box, text));

@@ -1,51 +1,66 @@
 import type { NodeProps } from '@xyflow/react'
-import { useRef } from 'react'
-import { useStore } from '../store'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { fitBoxes, useStore } from '../store'
 import type { HeadingNode as HeadingNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
 
-/**
- * A heading: plain text on a board ("Todo", "In progress", "Done"), no card around it. It holds the
- * cards below it in its column (headingOf in model.ts), which is how agents see the board's sections.
- * Double-click to rename; Enter or Esc to finish; an empty heading disappears.
- */
 export function HeadingNode({ id, data, selected }: NodeProps<HeadingNodeType>) {
   const editing = useStore((s) => s.editingId === id)
   const { setEditing, updateHeading, removeNode } = useStore.getState()
-  const ref = useRef<HTMLInputElement>(null)
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const label = useRef<HTMLDivElement>(null)
+  const [draft, setDraft] = useState(data.text)
   useFocusWhenVisible(ref, editing)
 
-  const finish = () => {
-    setEditing(null)
-    if (!data.text.trim()) removeNode(id)
-  }
+  // Measure the longest line and overall height at the actual font and width, independent of canvas zoom.
+  useLayoutEffect(() => {
+    if (editing) return
+    const el = label.current!
+    const resize = new ResizeObserver(() => {
+      const height = el.offsetHeight
+      const width = el.offsetWidth
+      const { nodes, setNodes } = useStore.getState()
+      const node = nodes.find((n) => n.id === id)
+      if (!node?.parentId || (height === node.height && width === node.width) || !height) return
+      setNodes(fitBoxes(nodes.map((n) => n === node ? { ...n, width, height, measured: { width, height } } : n), [node.parentId]))
+    })
+    resize.observe(el)
+    return () => resize.disconnect()
+  }, [editing, id])
 
   return (
     <div
+      ref={label}
       className={`heading${selected ? ' is-selected' : ''}${editing ? ' is-editing' : ''}`}
       onDoubleClick={(e) => {
         e.stopPropagation()
-        setEditing(id)
+        if (!editing) {
+          setDraft(data.text)
+          setEditing(id)
+        }
       }}
     >
-      {editing ? (
-        <input
+      <h3 aria-hidden={editing}>{editing ? draft + '\u200b' : data.text}</h3>
+      {editing && (
+        <textarea
           ref={ref}
           className="nodrag"
-          value={data.text}
+          value={draft}
           placeholder="Heading"
-          maxLength={80}
-          onChange={(e) => updateHeading(id, e.target.value)}
-          onBlur={finish}
+          wrap="off"
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => {
+            setEditing(null)
+            if (draft.trim()) updateHeading(id, draft.trim())
+            else removeNode(id)
+          }}
           onKeyDown={(e) => {
-            if (e.key === 'Escape' || e.key === 'Enter') {
-              e.preventDefault()
-              e.currentTarget.blur()
-            }
+            if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
+            e.preventDefault()
+            setEditing(null)
+            if (!data.text) removeNode(id)
           }}
         />
-      ) : (
-        <h3>{data.text}</h3>
       )}
     </div>
   )

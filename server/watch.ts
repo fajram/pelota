@@ -23,9 +23,15 @@ let wanted = new Set<string>()
  * folder that's gone takes its board when the boards are read (server/folders.ts).
  */
 let following = false
-async function followMissing() {
-  if (following) return
+let again = false
+async function followMissing(): Promise<void> {
+  // One at a time; a change while one runs gets another look once it's done
+  if (following) {
+    again = true
+    return
+  }
   following = true
+  again = false
   try {
     const gone = allBoxes(readState()).filter((b) => b.box.data.missing && !b.box.data.folder.startsWith(workspaceRoot() + sep))
     if (!gone.length) return
@@ -52,9 +58,11 @@ async function followMissing() {
         })
     }
   } catch {
-    // busy: the next check tries again
+    // busy (the lock, a write mid-way): try again in a moment
+    setTimeout(() => void followMissing(), 2000).unref()
   } finally {
     following = false
+    if (again) void followMissing()
   }
 }
 let watching = false
@@ -137,6 +145,8 @@ export function ensureWatching() {
       // A board folder (or its pelota/) that disappeared, say moved to the Trash in Finder, may not
       // have said so, nor one not watched yet (just linked by an agent): read the boards again (a
       // deleted one goes, a moved one shows Folder missing), and watch what's there now.
+      // A board whose folder is still missing is looked at again too (moved, deleted, or still away)
+      if (boardFolders().some((f) => !existsSync(f))) void followMissing()
       if (boardFolders().some((f) => !watchers.has(f)) || [...watchers].some(([folder, ws]) => ws.length !== needs(folder))) {
         try {
           syncFromDisk()

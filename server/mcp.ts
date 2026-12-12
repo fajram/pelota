@@ -138,7 +138,7 @@ server.registerTool(
     title: 'Add a heading',
     description:
       'Add a heading to a board: a section, like "Todo", "In progress" or "Done", that holds the post-its below it. The first goes below the cards, each next one to its right, so they make lanes. Only when the person asks for sections. A heading with the same text is reused.',
-    inputSchema: { board: boxArg, text: z.string().min(1).max(80).describe('The heading, e.g. "Todo".') },
+    inputSchema: { board: boxArg, text: z.string().min(1).describe('The heading, e.g. "Todo".') },
   },
   tool(({ board: box, text }: { board: string; text: string }) => {
     const { result } = mutate((s) => addHeading(s, box, text))

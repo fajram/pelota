@@ -12,9 +12,11 @@ import { AgentDock } from './components/AgentDock'
 import { BoardBar } from './components/BoardBar'
 import { FileViewer } from './components/FileViewer'
 import { ZoomControl } from './components/ZoomControl'
-import { PencilLayer } from './components/PencilLayer'
+import { PencilLayer, type PencilHistory } from './components/PencilLayer'
 import { TidyBar } from './components/TidyBar'
 import { TerminalPanel } from './components/TerminalPanel'
+import { duplicate, origin, snapshotCards, startCopyDrag } from './duplicate'
+import { newId } from './util'
 import { pathOf } from './sketch'
 import { DrawingNode } from './nodes/DrawingNode'
 import { DocIcon, FileNode, ImageIcon, PencilIcon, PlugIcon } from './nodes/FileNode'
@@ -95,6 +97,8 @@ function Board() {
   const fresh = useStore((s) => s.boards.length <= 1) && nodes.length === 0
   const onNodesChange = useStore((s) => s.onNodesChange)
   const { screenToFlowPosition, getInternalNode, fitView } = useReactFlow<AppNode>()
+  const pencilHistory = useRef<PencilHistory>(null)
+  const clipboard = useRef<{ token: string; cards: ReturnType<typeof snapshotCards> } | null>(null)
   const pointer = useRef({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
 
   // A canvas's first board is centred in view, however it came (double-click, the sample, a dropped
@@ -389,13 +393,20 @@ function Board() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return
-      // ⌘Z: undo the last step (a move, an edit, a new or deleted card, a tidy)
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+      // While drawing, undo and redo operate on strokes within this sketch.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z') {
         e.preventDefault()
-        useStore.getState().undo()
+        const history = pencilHistory.current ?? useStore.getState()
+        if (e.shiftKey) history.redo()
+        else history.undo()
         return
       }
-      // ⌃⌥T: tidy the selected cards (Figma's shortcut; ⌥ changes e.key, so by the key's place)
+      // ] and [: the selection to the front or back (Figma's keys)
+      if ((e.key === '[' || e.key === ']') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (useStore.getState().restackSelection(e.key === ']' ? 'front' : 'back')) e.preventDefault()
+        return
+      }
+      // ⌃⌥S and ⌃⌥T: stack or tidy the selected cards (⌥ changes e.key, so by the key's place)
       if (e.ctrlKey && e.altKey && !e.metaKey && e.code === 'KeyS') {
         if (useStore.getState().stackSelection()) e.preventDefault()
         return
@@ -423,6 +434,16 @@ function Board() {
         store.addPrimer(screenToFlowPosition(pointer.current))
       }
     }
+    // Only an opaque token goes on the system clipboard. Keep card data in this tab.
+    const onCopy = (e: ClipboardEvent) => {
+      if (!e.clipboardData || e.defaultPrevented || (e.target as HTMLElement).closest?.('input, textarea, [contenteditable], .xterm') || window.getSelection()?.toString()) return
+      const cards = snapshotCards(useStore.getState().nodes)
+      if (!cards.length) return
+      const token = 'Pelota cards ' + newId()
+      clipboard.current = { token, cards }
+      e.clipboardData.setData('text/plain', token)
+      e.preventDefault()
+    }
     // Paste an image → image card; a URL → link card.
     const onPaste = (e: ClipboardEvent) => {
       if ((e.target as HTMLElement).closest?.('input, textarea, [contenteditable]')) return
@@ -432,6 +453,15 @@ function Board() {
         return void addFilesAt(files, pointer.current)
       }
       const text = e.clipboardData?.getData('text/plain').trim() ?? ''
+      if (clipboard.current?.token === text) {
+        e.preventDefault()
+        const point = screenToFlowPosition(pointer.current)
+        const target = targetBox(pointer.current)
+        const start = origin(clipboard.current.cards)
+        const at = boxAt(point.x, point.y) ? { x: point.x - 20, y: point.y - 20 } : { x: start.x + 24, y: start.y + 24 }
+        duplicate(clipboard.current.cards, target, at)
+        return
+      }
       if (!/^https?:\/\/\S+$/.test(text)) return
       e.preventDefault()
       addLinkAt(text, pointer.current)
@@ -444,18 +474,20 @@ function Board() {
     }
     const onFiles = (e: Event) => void addFilesAt((e as CustomEvent<File[]>).detail, center())
     window.addEventListener('keydown', onKey)
+    window.addEventListener('copy', onCopy)
     window.addEventListener('paste', onPaste)
     window.addEventListener('primer:new-text', onNewText)
     window.addEventListener('primer:new-card', onNewCard)
     window.addEventListener('primer:files', onFiles)
     return () => {
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('copy', onCopy)
       window.removeEventListener('paste', onPaste)
       window.removeEventListener('primer:new-text', onNewText)
       window.removeEventListener('primer:new-card', onNewCard)
       window.removeEventListener('primer:files', onFiles)
     }
-  }, [screenToFlowPosition, addLinkAt, addFilesAt, newTextAt, addCardAt])
+  }, [screenToFlowPosition, boxAt, targetBox, addLinkAt, addFilesAt, newTextAt, addCardAt])
 
   const pencil = useStore((s) => s.tool === 'pencil')
 
@@ -471,6 +503,14 @@ function Board() {
         st.bringToFront(id)
         // Pressing a card that changed since you last looked: now you have.
         const card = st.nodes.find((n) => n.id === id)
+        if (card?.parentId && e.altKey && e.button === 0 && !(e.target as HTMLElement).closest('input, textarea, button, .nodrag')) {
+          startCopyDrag(e, card, (cards, from, to) => {
+            const a = screenToFlowPosition(from)
+            const b = screenToFlowPosition(to)
+            const start = origin(cards)
+            duplicate(cards, boxAt(b.x, b.y)?.id ?? null, { x: start.x + b.x - a.x, y: start.y + b.y - a.y })
+          })
+        }
         if (card?.parentId && isChanged(st.seen[card.parentId], card)) st.markSeen(card.parentId, [id])
       }}
       // Drag a link in from the browser → link card.
@@ -503,6 +543,7 @@ function Board() {
       <ReactFlow<AppNode>
         key={boardId} // remount per board so each one opens fitted to its content
         proOptions={{ hideAttribution: true }} // React Flow is MIT; its corner credit is optional
+        elevateNodesOnSelect={false} // layers are ours (store.ts layer): a selected sketch stays behind cards
         nodes={nodes}
         onNodesChange={onNodesChange}
         nodeTypes={nodeTypes}
@@ -522,7 +563,7 @@ function Board() {
       >
         <TidyBar />
       </ReactFlow>
-      {pencil && <PencilLayer onDone={commitSketch} />}
+      {pencil && <PencilLayer ref={pencilHistory} onDone={commitSketch} />}
       {nodes.length === 0 && (
         <p className="board-empty">
           Drop a project folder here, or double-click to add a board.{' '}

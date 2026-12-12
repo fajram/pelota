@@ -34,7 +34,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
       <div className={classes} onDoubleClick={open} title={data.name}>
         <ChangedMark id={id} />
         <NodeResizer isVisible={selected} onResizeStart={() => useStore.getState().checkpoint()} keepAspectRatio minWidth={60} minHeight={40} lineClassName="resize-line" handleClassName="resize-handle" />
-        <img src={`/api/file/${encodeURIComponent(id)}?v=${encodeURIComponent(data.at ?? '')}`} alt={data.name} draggable={false} />
+        <img src={`/api/file/${encodeURIComponent(data.copyFrom ?? id)}?v=${encodeURIComponent(data.at ?? '')}`} alt={data.name} draggable={false} />
       </div>
     )
   }

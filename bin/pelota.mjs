@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendFileSync, chmodSync, closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
@@ -5865,7 +5865,7 @@ const estimateSize = (n) => {
 	};
 	if (n.type === "heading") return {
 		w: n.width ?? 200,
-		h: 32
+		h: n.height ?? 32
 	};
 	return {
 		w: n.width ?? 420,
@@ -6499,6 +6499,7 @@ function readMeta(folder) {
 	const m = readJson$1(join(folder, META));
 	const headings = {};
 	for (const [id, h] of Object.entries(m?.headings && typeof m.headings === "object" ? m.headings : {})) if (h && typeof h.text === "string" && Number.isFinite(h.x) && Number.isFinite(h.y)) headings[id] = {
+		...Number.isFinite(h.h) ? { h: h.h } : {},
 		text: h.text,
 		x: h.x,
 		y: h.y,
@@ -6802,12 +6803,12 @@ function readBox(entry, cache, now) {
 				y
 			},
 			...w ? { width: w } : {},
-			height: 32,
+			height: c?.h ?? h.h ?? 32,
 			data: { text }
 		});
 	}
 	for (const c of byId.values()) {
-		if (meta.headings[c.id] || c.text === void 0 || !/^#{1,6}\s+\S[^\n]*\n?$/.test(c.text.trim() + "\n")) continue;
+		if (meta.headings[c.id] || c.text === void 0 || !/^#{1,6}\s+\S/.test(c.text.trim())) continue;
 		kids.push({
 			id: c.id,
 			type: "heading",
@@ -6817,7 +6818,7 @@ function readBox(entry, cache, now) {
 				y: c.y
 			},
 			...c.w ? { width: c.w } : {},
-			height: 32,
+			height: c.h ?? 32,
 			data: { text: headingText(c.text) }
 		});
 		dirty = true;
@@ -6832,8 +6833,8 @@ function readBox(entry, cache, now) {
 		dirty
 	};
 }
-/** A heading's text from a JSON Canvas text node: its first line, without Markdown's #s. */
-const headingText = (md) => (md.split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#+\s*/, "").trim();
+/** A heading's text from a JSON Canvas text node: without Markdown's #s. */
+const headingText = (md) => md.replace(/^\s*#+\s*/, "").trim();
 const edited = (n) => n.type === "idea" ? n.data.edited ?? n.data.at ?? "" : "";
 function free(board, boxId, r) {
 	return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y);
@@ -7098,6 +7099,7 @@ function writeBox(box, board, o) {
 			const text = kid.data.text.trim();
 			if (!text) continue;
 			headings[kid.id] = {
+				...kid.height && kid.height !== 32 ? { h: kid.height } : {},
 				text,
 				x: Math.round(kid.position.x),
 				y: Math.round(kid.position.y),
@@ -8449,6 +8451,28 @@ function readBytes(state, id) {
 		return null;
 	}
 }
+/** Resolve pending copies under the patch lock, using only server-known paths and metadata. */
+function copyFiles(state, boardId, upserts) {
+	if (!upserts.some((n) => n.type === "file" && n.data.copyFrom)) return [];
+	const existing = new Set(state.boards.flatMap((b) => b.nodes.map((n) => n.id)));
+	const copies = [];
+	for (const n of upserts) {
+		if (n.type !== "file" || !n.data.copyFrom || existing.has(n.id) || !n.parentId) continue;
+		const source = findFile(state, n.data.copyFrom);
+		const dest = findBox(state, n.parentId);
+		if (source.data.guide || dest.board.id !== boardId || dest.box.id !== n.parentId || dest.box.data.missing) throw new PrimerError("Choose a regular file and an available board.");
+		n.data = { ...source.data };
+		delete n.data.session;
+		const path = claimPath(state, n.parentId, n);
+		mkdirSync(dirname(path), { recursive: true });
+		copyFileSync(pathOf(state, source.id), path, constants.COPYFILE_EXCL);
+		n.data.at = new Date(statSync(path).mtimeMs).toISOString();
+		n.data.name = basename(path);
+		copies.push(n);
+		existing.add(n.id);
+	}
+	return copies;
+}
 
 // server/sample.ts
 const TITLE = "Tip calculator";
@@ -9113,9 +9137,14 @@ let wanted = /* @__PURE__ */ new Set();
 * folder that's gone takes its board when the boards are read (server/folders.ts).
 */
 let following = false;
+let again = false;
 async function followMissing() {
-	if (following) return;
+	if (following) {
+		again = true;
+		return;
+	}
 	following = true;
+	again = false;
 	try {
 		const gone = allBoxes(readState()).filter((b) => b.box.data.missing && !b.box.data.folder.startsWith(workspaceRoot() + sep));
 		if (!gone.length) return;
@@ -9140,8 +9169,11 @@ async function followMissing() {
 				for (const b of s.boards) b.nodes = b.nodes.filter((n) => n.id !== box.id && n.parentId !== box.id);
 			});
 		}
-	} catch {} finally {
+	} catch {
+		setTimeout(() => void followMissing(), 2e3).unref();
+	} finally {
 		following = false;
+		if (again) followMissing();
 	}
 }
 let watching = false;
@@ -9208,6 +9240,7 @@ function ensureWatching() {
 		watching = true;
 		syncFromDisk();
 		setInterval(() => {
+			if (boardFolders().some((f) => !existsSync(f))) followMissing();
 			if (boardFolders().some((f) => !watchers.has(f)) || [...watchers].some(([folder, ws]) => ws.length !== needs(folder))) {
 				try {
 					syncFromDisk();
@@ -9472,8 +9505,16 @@ const handler = async (req, res, next) => {
 			const body = await readBody(req);
 			if (path === "/patch") {
 				const p = Patch.parse(body);
-				const { version } = mutate((s) => applyPatch(s, p.boardId, p.upserts, p.removes));
-				return send(res, 200, { version });
+				const { version, result: copies } = mutate((s) => {
+					const upserts = p.upserts;
+					const files = copyFiles(s, p.boardId, upserts);
+					applyPatch(s, p.boardId, upserts, p.removes);
+					return files;
+				});
+				return send(res, 200, {
+					version,
+					copies
+				});
 			}
 			if (path === "/selection") {
 				const s = object({

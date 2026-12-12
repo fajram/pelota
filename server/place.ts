@@ -11,7 +11,7 @@ export const estimateSize = (n: StoredNode) => {
   if (n.type === 'source') return { w: 200, h: 58 }
   if (n.type === 'idea') return { w: NOTE, h: NOTE }
   if (n.type === 'file' || n.type === 'drawing') return { w: n.width ?? 200, h: n.height ?? 132 }
-  if (n.type === 'heading') return { w: n.width ?? 200, h: HEADING_H }
+  if (n.type === 'heading') return { w: n.width ?? 200, h: n.height ?? HEADING_H }
   return { w: n.width ?? 420, h: n.height ?? 260 }
 }
 

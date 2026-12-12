@@ -95,6 +95,8 @@ function restack(nodes: AppNode[], local: Map<string, AppNode>) {
     const kids = nodes.map((n, i) => ({ n, i })).filter(({ n }) => n.parentId === box.id)
     if (!kids.some(({ n }) => moved(n))) continue
     const order = [...kids.filter(({ n }) => !moved(n)).sort((a, b) => (a.n.zIndex ?? 0) - (b.n.zIndex ?? 0) || a.i - b.i), ...kids.filter(({ n }) => moved(n))]
+      .map((k, rank) => ({ ...k, rank }))
+      .sort((a, b) => (a.n.type === 'drawing' ? 0 : 1) - (b.n.type === 'drawing' ? 0 : 1) || a.rank - b.rank) // sketches behind cards
     order.forEach(({ n, i }, rank) => {
       const z = box.zIndex! + 1 + rank
       if (n.zIndex !== z) nodes[i] = { ...n, zIndex: z }
@@ -129,7 +131,14 @@ function applyBoard(state: PrimerState & { file?: string; root?: string }, board
     else if (gone.length > 1) s.showToast(`${gone.length} boards are gone: their folders were deleted`)
     const now = new Map(nodes.map((n) => [n.id, n]))
     const changed = new Map<string, AppNode | null>()
-    for (const n of board.nodes) if (synced.get(n.id) !== json(n)) changed.set(n.id, now.get(n.id) ?? null)
+    for (const n of board.nodes) {
+      const saved = synced.get(n.id)
+      if (saved === json(n)) continue
+      // A freshly written note acquires its file's mtime on refresh. Treating that
+      // as an agent addition puts it into every undo step, even before the paste.
+      if (n.type === 'idea' && saved && json({ ...n, data: { ...n.data, edited: undefined } }) === saved) continue
+      changed.set(n.id, now.get(n.id) ?? null)
+    }
     for (const id of synced.keys()) if (!now.has(id)) changed.set(id, null)
     s.rebaseHistory(changed)
   }
@@ -180,9 +189,20 @@ function flush(): Promise<void> {
     return Promise.resolve()
   }
 
-  inflight = api<{ version: number }>('/patch', { boardId, upserts, removes })
+  inflight = api<{ version: number; copies?: StoredNode[] }>('/patch', { boardId, upserts, removes })
     .then(async (res) => {
       for (const n of upserts) synced.set(n.id, JSON.stringify(n))
+      // Keep the server-assigned filenames in existing undo steps, without adding
+      // a duplicate to steps before the paste or reviving one already undone.
+      if (res.copies?.length) {
+        const files = new Map(res.copies.map((n) => [n.id, n]))
+        for (const file of res.copies) synced.set(file.id, json(file))
+        const resolve = (list: AppNode[]) => list.map((n) => {
+          const file = files.get(n.id)
+          return n.type === 'file' && file?.type === 'file' ? { ...n, data: file.data } : n
+        })
+        useStore.setState((s) => ({ nodes: resolve(s.nodes), history: s.history.map(resolve), future: s.future.map(resolve) }))
+      }
       for (const id of removes) synced.delete(id)
       const missed = res.version > version + 1 // someone else (an agent) wrote in between
       version = res.version

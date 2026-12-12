@@ -27,7 +27,7 @@ import { dataFile, mutate, readState, readVersion } from './db.ts'
 import { chooseFolder, dockAgents, dropFolder, launch, openFile, revealFolder, showTerminal } from './launch.ts'
 import { makeSample } from './sample.ts'
 import { startsAtLogin, takeAutoNotice } from './login.ts'
-import { pathOf, putFile, readBytes, renameFile, writeText } from './files.ts'
+import { copyFiles, pathOf, putFile, readBytes, renameFile, writeText } from './files.ts'
 import { extOf, IMAGE_MIME } from './folders.ts'
 import { applyPatch, boardOp, findBox, PrimerError } from './ops.ts'
 import { closeTerm, followTerm, listTerms, termInput, termResize } from './terminal.ts'
@@ -165,8 +165,13 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
       const body = await readBody(req)
       if (path === '/patch') {
         const p = Patch.parse(body)
-        const { version } = mutate((s) => applyPatch(s, p.boardId, p.upserts as unknown as StoredNode[], p.removes))
-        return send(res, 200, { version })
+        const { version, result: copies } = mutate((s) => {
+          const upserts = p.upserts as unknown as StoredNode[]
+          const files = copyFiles(s, p.boardId, upserts)
+          applyPatch(s, p.boardId, upserts, p.removes)
+          return files
+        })
+        return send(res, 200, { version, copies })
       }
       if (path === '/selection') {
         const s = z.object({ box: z.string().nullable(), ids: z.array(z.string()).max(1000) }).parse(body)

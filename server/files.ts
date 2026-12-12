@@ -2,7 +2,7 @@
 // other file. Each is a real file in the board's folder (see folders.ts); the node keeps the name
 // and a preview. Functions taking `state` run inside db.mutate() (under the lock).
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, renameSync, statSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { boxToMarkdown, childrenOf, type BoxRef, type FileAccess, type MarkdownOptions, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
 import { claimPath, DIAGRAM_SIZE, diagramIn, extOf, kindOf, locsOf, MAX_FILE_BYTES, pathOfCard, relocate, safeName, writeIfChanged, imageCardSize } from './folders.ts'
@@ -139,4 +139,27 @@ export const fileExists = (state: PrimerState, node: FileNode) => {
   } catch {
     return false
   }
+}
+
+/** Resolve pending copies under the patch lock, using only server-known paths and metadata. */
+export function copyFiles(state: PrimerState, boardId: string, upserts: StoredNode[]) {
+  if (!upserts.some((n) => n.type === 'file' && n.data.copyFrom)) return []
+  const existing = new Set(state.boards.flatMap((b) => b.nodes.map((n) => n.id)))
+  const copies: FileNode[] = []
+  for (const n of upserts) {
+    if (n.type !== 'file' || !n.data.copyFrom || existing.has(n.id) || !n.parentId) continue
+    const source = findFile(state, n.data.copyFrom)
+    const dest = findBox(state, n.parentId)
+    if (source.data.guide || dest.board.id !== boardId || dest.box.id !== n.parentId || dest.box.data.missing) throw new PrimerError('Choose a regular file and an available board.')
+    n.data = { ...source.data }
+    delete n.data.session
+    const path = claimPath(state, n.parentId, n)
+    mkdirSync(dirname(path), { recursive: true })
+    copyFileSync(pathOf(state, source.id), path, constants.COPYFILE_EXCL)
+    n.data.at = new Date(statSync(path).mtimeMs).toISOString()
+    n.data.name = basename(path)
+    copies.push(n)
+    existing.add(n.id)
+  }
+  return copies
 }

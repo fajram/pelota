@@ -128,7 +128,7 @@ const estimateSize = (n) => {
 	};
 	if (n.type === "heading") return {
 		w: n.width ?? 200,
-		h: 32
+		h: n.height ?? 32
 	};
 	return {
 		w: n.width ?? 420,
@@ -658,6 +658,7 @@ function readMeta(folder) {
 	const m = readJson$1(join(folder, META));
 	const headings = {};
 	for (const [id, h] of Object.entries(m?.headings && typeof m.headings === "object" ? m.headings : {})) if (h && typeof h.text === "string" && Number.isFinite(h.x) && Number.isFinite(h.y)) headings[id] = {
+		...Number.isFinite(h.h) ? { h: h.h } : {},
 		text: h.text,
 		x: h.x,
 		y: h.y,
@@ -959,12 +960,12 @@ function readBox(entry, cache, now) {
 				y
 			},
 			...w ? { width: w } : {},
-			height: 32,
+			height: c?.h ?? h.h ?? 32,
 			data: { text }
 		});
 	}
 	for (const c of byId.values()) {
-		if (meta.headings[c.id] || c.text === void 0 || !/^#{1,6}\s+\S[^\n]*\n?$/.test(c.text.trim() + "\n")) continue;
+		if (meta.headings[c.id] || c.text === void 0 || !/^#{1,6}\s+\S/.test(c.text.trim())) continue;
 		kids.push({
 			id: c.id,
 			type: "heading",
@@ -974,7 +975,7 @@ function readBox(entry, cache, now) {
 				y: c.y
 			},
 			...c.w ? { width: c.w } : {},
-			height: 32,
+			height: c.h ?? 32,
 			data: { text: headingText(c.text) }
 		});
 		dirty = true;
@@ -989,8 +990,8 @@ function readBox(entry, cache, now) {
 		dirty
 	};
 }
-/** A heading's text from a JSON Canvas text node: its first line, without Markdown's #s. */
-const headingText = (md) => (md.split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#+\s*/, "").trim();
+/** A heading's text from a JSON Canvas text node: without Markdown's #s. */
+const headingText = (md) => md.replace(/^\s*#+\s*/, "").trim();
 const edited = (n) => n.type === "idea" ? n.data.edited ?? n.data.at ?? "" : "";
 function free(board, boxId, r) {
 	return childrenOf(board, boxId).every((n) => n.position.x >= r.x + r.w || n.position.y >= r.y + r.h || n.position.x + (n.width ?? 160) <= r.x || n.position.y + (n.height ?? 160) <= r.y);
@@ -1239,6 +1240,7 @@ function writeBox(box, board, o) {
 			const text = kid.data.text.trim();
 			if (!text) continue;
 			headings[kid.id] = {
+				...kid.height && kid.height !== 32 ? { h: kid.height } : {},
 				text,
 				x: Math.round(kid.position.x),
 				y: Math.round(kid.position.y),

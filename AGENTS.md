@@ -73,19 +73,29 @@ no content (see Storage). It has:
    isn't running (same file: matched by session).
 
 7. **Headings** (`type: 'heading'`, `HeadingNode`; **H**, or the toolbar's **H**): plain text on a board, no
-   box around it, even when selected, and **no file**: text and place live in `.board.json` (`headings`) and as a JSON Canvas
+   resize handles and **no file**: text and place live in `.board.json` (`headings`) and as a JSON Canvas
    `text` node (`## Todo`) in `board.canvas`, whose text and place win when read. A heading holds the
    cards below it in its column (`headingOf` in `src/model.ts`), and `get_board` lists post-its under
    their headings (with ids). Agents use `add_heading` (the first below the cards, the next ones to its
    right, as lanes; same text reuses it) and `move_note` (to the bottom of a heading's cards), both in
    `server/ops.ts`. Arrange and Stack leave headings where they are. Not built yet: Arrange by heading,
-   straight pencil lines (see Headings.md on the board).
+   straight pencil lines (see Headings.md on the board). Selected headings keep their ink and get a thin outline. Enter and
+   Shift-Enter add lines, clicking away saves, and Escape cancels. Width follows the longest line. Dimensions are measured
+   on the canvas and saved so agents can place notes below the whole heading.
+
+**⌘C / ⌘V and Option-drag** duplicate only the selected cards, preserving spacing across boards.
+Selecting a heading alone copies just that heading. Boards and their guide cards are excluded.
+The clipboard holds a token for the current tab. File copies are resolved by source id during
+the first patch (`copyFiles` in `server/files.ts`), with independent files and no session link.
+Each duplication is one undo step.
 
 **⌘Z** undoes the person's last steps on the canvas (up to 30: a move, a resize, an edit, a new or
 deleted card, a Tidy; `checkpoint` / `undo` in `src/store.ts`; the toasts' Undo is the same). Changes
 from elsewhere (agents, git, Finder) are written into the remembered steps as they arrive
 (`rebaseHistory`, from `applyBoard` in `src/sync.ts`), so ⌘Z never takes back an agent's work.
-Switching canvas starts a fresh history. There's no redo.
+**⌘⇧Z** redoes a step. Both histories follow external changes. A new step clears redo and
+switching canvas clears both. While drawing, these shortcuts work one stroke at a time,
+including a stroke in progress. Putting the pencil away saves the remaining strokes as one sketch.
 
 Positions, sizes and file signatures live in `pelota/.board.json` (with the
 title), so it changes in git only when cards move. The same layout is also
@@ -147,8 +157,9 @@ seen; pressing a marked card clears it, the count clears the board. A board seen
 for the first time starts clean.
 
 **There is no separate handoff log.** The board is the handoff: agents keep its
-post-its current (add decisions and next steps, update what changed, remove
-what's done). One place to look, no history to wade through. Old files with
+post-its current (add decisions and next steps, update what changed).
+On the Pelota product board, keep finished tasks and use `move_note` to put them under
+**Completed**. Split out any unfinished points so they stay visible. Old files with
 a `log` are migrated to signed post-its (`migrateLogs`).
 
 **Drag an agent onto a board to open it there** (`AgentDock`, `server/launch.ts`): it runs in

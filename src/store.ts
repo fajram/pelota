@@ -50,10 +50,12 @@ type Store = {
   seen: Seen
   /** The canvas before each of the person's last steps, newest last, for ⌘Z (see checkpoint). */
   history: AppNode[][]
+  future: AppNode[][]
   /** Remember the canvas as it is, before a step the person takes (a move, an edit, a new card). */
   checkpoint: () => void
   /** Put back the canvas as it was before the last step. Returns whether there was one. */
   undo: () => boolean
+  redo: () => boolean
   /**
    * Changes that came from elsewhere (an agent, git, Finder) go into every remembered step too, so
    * ⌘Z puts back only what the person did. `changed`: id → the card now, or null if it's gone.
@@ -85,13 +87,37 @@ type Store = {
   removeNode: (id: string) => void
   /** The last card or box clicked or dragged draws above the rest. */
   bringToFront: (id: string) => void
+  /** ] and [ : the selected cards (or boards) to the front or back of their board (sketches stay behind cards). */
+  restackSelection: (to: 'front' | 'back') => boolean
   /** Tidy the selected cards (two or more, on one board) or boards; Undo puts them back. */
   tidySelection: () => boolean
   /** Stack the selected cards on one board by kind (not boards). False when there's nothing to stack. */
   stackSelection: () => boolean
 }
 
-/** Layers per box: its own, then one per card inside (selection lifts by 1000). */
+/**
+ * Give every board its band of layers and every card a layer in its board's band: sketches lowest
+ * (a big drawing never hides the cards on it), then the rest; `front` ids on top of their group,
+ * `back` ids at its bottom, everything else in its current order.
+ */
+function layer(front: Set<string>, back: Set<string>) {
+  const nodes = useStore.getState().nodes
+  const byZ = (list: AppNode[]) =>
+    list
+      .map((n, i) => ({ n, i, sketch: n.type === 'drawing' ? 0 : 1, place: front.has(n.id) ? 2 : back.has(n.id) ? 0 : 1 }))
+      .sort((a, b) => a.sketch - b.sketch || a.place - b.place || (a.n.zIndex ?? 0) - (b.n.zIndex ?? 0) || a.i - b.i)
+      .map((x) => x.n.id)
+  const z = new Map<string, number>()
+  byZ(nodes.filter((n) => !n.parentId)).forEach((nid, k) => {
+    const base = (k + 1) * LAYER_BAND
+    z.set(nid, base)
+    byZ(nodes.filter((c) => c.parentId === nid)).forEach((cid, r) => z.set(cid, base + 1 + r))
+  })
+  if (nodes.every((n) => (n.zIndex ?? 0) === (z.get(n.id) ?? n.zIndex ?? 0))) return
+  useStore.setState({ nodes: nodes.map((n) => (z.has(n.id) && n.zIndex !== z.get(n.id) ? { ...n, zIndex: z.get(n.id) } : n)) })
+}
+
+/** Layers per box: its own, then one per card inside. */
 export const LAYER_BAND = 10_000
 
 const clean = (nodes: AppNode[]) => nodes.map((n) => ({ ...n, selected: false }))
@@ -160,6 +186,30 @@ export function fitBoxes(nodes: AppNode[], ids?: Iterable<string>, skip?: string
   return changed ? next : nodes
 }
 
+function travel(state: Store, set: (patch: Partial<Store>) => void, direction: 'history' | 'future') {
+  const { nodes } = state
+  const other = direction === 'history' ? 'future' : 'history'
+  const steps = state[direction]
+  // Skip no-op edits and steps that became identical after an external change.
+  let index = steps.length - 1
+  const current = shape(nodes)
+  while (index >= 0 && shape(steps[index]!) === current) index--
+  const target = steps[index]
+  if (!target) {
+    if (steps.length) set({ [direction]: [] })
+    return false
+  }
+  const now = new Map(nodes.map((n) => [n.id, n]))
+  set({
+    [direction]: steps.slice(0, index),
+    [other]: [...state[other], clean(nodes)].slice(-UNDO_STEPS),
+    nodes: target.map((n) => ({ ...n, measured: now.get(n.id)?.measured ?? n.measured, selected: now.get(n.id)?.selected ?? false })),
+    editingId: null,
+    toast: null,
+  })
+  return true
+}
+
 export const useStore = create<Store>()((set, get) => ({
   nodes: [],
   boards: [],
@@ -184,30 +234,21 @@ export const useStore = create<Store>()((set, get) => ({
   },
   seen: loadSeen(),
   history: [],
+  future: [],
   checkpoint: () => {
     const { nodes, history } = get()
     const last = history.at(-1)
-    if (last && shape(last) === shape(nodes)) return
-    set({ history: [...history, clean(nodes)].slice(-UNDO_STEPS) })
-  },
-  undo: () => {
-    const { history, nodes } = get()
-    // Skip steps that changed nothing (a click that started no drag, an edit left as it was)
-    let rest = history
-    while (rest.length && shape(rest.at(-1)!) === shape(nodes)) rest = rest.slice(0, -1)
-    const back = rest.at(-1)
-    if (!back) {
-      if (rest !== history) set({ history: rest })
-      return false
+    if (last && shape(last) === shape(nodes)) {
+      if (get().future.length) set({ future: [] })
+      return
     }
-    const now = new Map(nodes.map((n) => [n.id, n]))
-    // Keep what React Flow measured, so restored cards don't flicker, and what's selected (undo a Stack, try Tidy)
-    set({ nodes: back.map((n) => ({ ...n, measured: now.get(n.id)?.measured ?? n.measured, selected: now.get(n.id)?.selected ?? false })), history: rest.slice(0, -1), editingId: null, toast: null })
-    return true
+    set({ future: [], history: [...history, clean(nodes)].slice(-UNDO_STEPS) })
   },
+  undo: () => travel(get(), set, 'history'),
+  redo: () => travel(get(), set, 'future'),
   rebaseHistory: (changed) => {
-    if (!changed.size || !get().history.length) return
-    const history = get().history.map((step) => {
+    if (!changed.size) return
+    const rebase = (step: AppNode[]) => {
       const out: AppNode[] = []
       const seen = new Set<string>()
       for (const n of step) {
@@ -218,10 +259,10 @@ export const useStore = create<Store>()((set, get) => ({
       // Cards that arrived since: after their board, as React Flow needs
       for (const [id, n] of changed) if (n && !seen.has(id)) out.push({ ...n, selected: false })
       return out
-    })
-    set({ history })
+    }
+    set({ history: get().history.map(rebase), future: get().future.map(rebase) })
   },
-  clearHistory: () => set({ history: [] }),
+  clearHistory: () => set({ history: [], future: [] }),
 
   onNodesChange: (changes) => {
     const before = get().nodes
@@ -236,7 +277,7 @@ export const useStore = create<Store>()((set, get) => ({
       const ids = new Set(nodes.map((n) => n.id))
       nodes = nodes.filter((n) => !n.parentId || ids.has(n.parentId))
     }
-    if (removed) set({ history: [...get().history, clean(before)].slice(-UNDO_STEPS) })
+    if (removed) set({ future: [], history: [...get().history, clean(before)].slice(-UNDO_STEPS) })
     set({ nodes })
     if (removed) {
       // A deleted board's files go to the Trash with it (server/folders.ts trashBoard): say so
@@ -395,23 +436,19 @@ export const useStore = create<Store>()((set, get) => ({
   // card above its neighbours. Each box (or loose card) gets its own band of layers, so its
   // cards never show above a box in front of it.
   bringToFront: (id) => {
-    const nodes = get().nodes
-    const node = nodes.find((n) => n.id === id)
+    const node = get().nodes.find((n) => n.id === id)
     if (!node) return
-    const outer = node.parentId ?? node.id
-    const byZ = (list: AppNode[], last: string) =>
-      list
-        .map((n, i) => ({ n, i }))
-        .sort((a, b) => (a.n.id === last ? 1 : b.n.id === last ? -1 : (a.n.zIndex ?? 0) - (b.n.zIndex ?? 0) || a.i - b.i))
-        .map((x) => x.n.id)
-    const z = new Map<string, number>()
-    byZ(nodes.filter((n) => !n.parentId), outer).forEach((nid, k) => {
-      const base = (k + 1) * LAYER_BAND
-      z.set(nid, base)
-      byZ(nodes.filter((c) => c.parentId === nid), node.parentId === nid ? node.id : '').forEach((cid, r) => z.set(cid, base + 1 + r))
-    })
-    if (nodes.every((n) => (n.zIndex ?? 0) === (z.get(n.id) ?? n.zIndex ?? 0))) return
-    set({ nodes: nodes.map((n) => (z.has(n.id) && n.zIndex !== z.get(n.id) ? { ...n, zIndex: z.get(n.id) } : n)) })
+    // The whole board comes forward with the card, and the card above its neighbours
+    layer(new Set([id, node.parentId ?? id]), new Set())
+  },
+  restackSelection: (to) => {
+    const sel = get().nodes.filter((n) => n.selected)
+    if (!sel.length) return false
+    const ids = new Set(sel.map((n) => n.id))
+    // A board sent back goes behind the other boards; one brought forward, in front of them
+    if (to === 'front') layer(ids, new Set())
+    else layer(new Set(), ids)
+    return true
   },
 
 }))

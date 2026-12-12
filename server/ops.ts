@@ -81,7 +81,7 @@ const GAP = 24
 type Heading = Extract<StoredNode, { type: 'heading' }>
 const headingsIn = (board: Board, boxId: string) => childrenOf(board, boxId).filter((n): n is Heading => n.type === 'heading')
 /** A heading's width for its text (its column is at least a post-it wide). */
-const headingWidth = (text: string) => Math.min(480, Math.max(NOTE, Math.round(text.length * 10.5) + 8))
+const headingWidth = (lines: string[]) => Math.max(NOTE, Math.round(lines.reduce((max, line) => Math.max(max, line.length), 0) * 10.5) + 8)
 const growTo = (box: StoredNode, right: number, bottom: number) => {
   box.width = Math.max(box.width ?? 420, right + GAP)
   box.height = Math.max(box.height ?? 260, bottom + GAP)
@@ -93,7 +93,7 @@ const growTo = (box: StoredNode, right: number, bottom: number) => {
  */
 export function addHeading(state: PrimerState, boxRef: string, text: string) {
   const ref = findBox(state, boxRef)
-  const title = text.trim().replace(/\s+/g, ' ').slice(0, 80)
+  const title = text.trim()
   if (!title) throw new PrimerError('A heading needs some text, like "Todo".')
   const kids = childrenOf(ref.board, ref.box.id)
   const heads = headingsIn(ref.board, ref.box.id)
@@ -102,15 +102,17 @@ export function addHeading(state: PrimerState, boxRef: string, text: string) {
   let position: { x: number; y: number }
   if (heads.length) {
     const row = Math.max(...heads.map((h) => h.position.y))
-    const right = Math.max(...kids.filter((n) => n.type === 'heading' ? n.position.y === row : n.position.y >= row).map((n) => n.position.x + estimateSize(n).w))
+    const right = Math.max(...kids.filter((n) => n.type === 'heading' ? n.position.y === row : n.position.y >= row).map((n) => n.position.x + Math.max(NOTE, estimateSize(n).w)))
     position = { x: right + GAP, y: row }
   } else {
     const bottom = kids.length ? Math.max(...kids.map((n) => n.position.y + estimateSize(n).h)) : 40
     position = { x: GAP, y: bottom + GAP }
   }
-  const node: Heading = { id: randomUUID(), type: 'heading', parentId: ref.box.id, position, width: headingWidth(title), height: HEADING_H, data: { text: title } }
+  const lines = title.split('\n')
+  const height = HEADING_H + (lines.length - 1) * 26
+  const node: Heading = { id: randomUUID(), type: 'heading', parentId: ref.box.id, position, width: headingWidth(lines), height, data: { text: title } }
   ref.board.nodes.push(node)
-  growTo(ref.box, position.x + Math.max(node.width!, NOTE), position.y + HEADING_H + NOTE)
+  growTo(ref.box, position.x + Math.max(node.width!, NOTE), position.y + height + NOTE)
   return { ref, id: node.id, existed: false }
 }
 
@@ -126,7 +128,7 @@ export function moveNote(state: PrimerState, id: string, headingRef: string) {
     throw new PrimerError(names ? `No heading "${headingRef}" on this board. Its headings: ${names}.` : 'This board has no headings yet. Add one with add_heading (only if the person wants sections).')
   }
   const under = childrenOf(board, box.id).filter((n) => n.id !== node.id && n.type !== 'heading' && headingOf(heads, n, estimateSize(n).w) === heading)
-  const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + HEADING_H - 8
+  const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + estimateSize(heading).h - 8
   node.position = { x: heading.position.x, y: bottom + 16 }
   growTo(box, node.position.x + NOTE, node.position.y + NOTE)
   return { heading: heading.data.text, box }
