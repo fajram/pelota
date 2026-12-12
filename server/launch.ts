@@ -233,7 +233,7 @@ export async function launch(agent: AgentId, boxId: string, where: Where = { ter
 const PLACES = ['', 'Desktop', 'Documents', 'Downloads', 'Developer', 'code', 'Code', 'Projects', 'projects', 'src', 'dev', 'repos', 'Sites', 'GitHub', 'Documents/GitHub', 'Documents/Projects', 'Pelota']
 
 /** Candidate folders named `name`. PELOTA_FIND_ROOTS (colon-separated) replaces the search in tests. */
-async function foldersNamed(name: string): Promise<string[]> {
+export async function foldersNamed(name: string): Promise<string[]> {
   const found = new Set<string>()
   const look = (root: string, depth: number) => {
     const direct = join(root, name)

@@ -22252,6 +22252,82 @@ function stackBoard(board, boxId, only) {
 	return r.stacks;
 }
 
+// server/home.ts
+/** Where Pelota keeps everything: ~/.pelota (PELOTA_HOME overrides). */
+const pelotaHome = () => process.env.PELOTA_HOME || join(homedir(), ".pelota");
+
+// server/refs.ts
+/** JavaScript for Automation: paths → references ("ref"), or references → current paths ("path"). */
+const JXA = `function run(argv) {
+  ObjC.import('Foundation')
+  const out = []
+  for (const s of JSON.parse(argv[1])) {
+    if (argv[0] === 'ref') {
+      const u = $.NSURL.fileURLWithPath(s).fileReferenceURL
+      out.push(u.isNil() ? null : u.absoluteString.js)
+    } else {
+      const u = $.NSURL.URLWithString(s)
+      const p = u.isNil() ? u : u.filePathURL
+      out.push(p.isNil() ? null : p.path.js)
+    }
+  }
+  return JSON.stringify(out)
+}`;
+function ask(mode, items) {
+	if (process.platform !== "darwin" || !items.length) return items.map(() => null);
+	try {
+		const out = execFileSync("osascript", [
+			"-l",
+			"JavaScript",
+			"-e",
+			JXA,
+			mode,
+			JSON.stringify(items)
+		], {
+			stdio: [
+				"ignore",
+				"pipe",
+				"ignore"
+			],
+			timeout: 5e3
+		});
+		const r = JSON.parse(out.toString());
+		return items.map((_, i) => r[i] ?? null);
+	} catch {
+		return items.map(() => null);
+	}
+}
+const file$1 = () => join(pelotaHome(), "refs.json");
+const load = () => {
+	try {
+		return JSON.parse(readFileSync(file$1(), "utf8"));
+	} catch {
+		return {};
+	}
+};
+/**
+* Where a board's folder is now, by its reference: a path (renamed or moved), 'deleted' (in the
+* Trash, or gone for good), or null when there's no reference to go by (another disk, or never
+* seen by the Pelota server).
+*/
+const asked = /* @__PURE__ */ new Map();
+function whereNow(boxId, folder, trash) {
+	const r = load()[boxId];
+	if (!r || r.folder !== folder) return null;
+	const volume = folder.match(/^\/Volumes\/[^/]+/)?.[0];
+	if (volume && !existsSync(volume)) return null;
+	const key = `${boxId} ${r.ref}`;
+	const memo = asked.get(key);
+	if (memo && Date.now() - memo.at < 3e3) return memo.now;
+	const path = ask("path", [r.ref])[0];
+	const now = !path ? "deleted" : path === folder ? null : path.startsWith(trash + "/") || path.includes("/.Trash/") ? "deleted" : path;
+	asked.set(key, {
+		at: Date.now(),
+		now
+	});
+	return now;
+}
+
 // server/folders.ts
 const DIR = "pelota";
 const META = `${DIR}/.board.json`;
@@ -22743,6 +22819,30 @@ const boxCache = (cache, id) => cache.boxes[id] ??= {
 * that lost its file by name, then inode (Finder, mv), then content (git, another disk).
 * Returns the nodes, and whether anything needs saving (new cards placed, renames, the board grown).
 */
+/** Whether git has ever had a board's pelota/ folder in this project (on any branch). */
+function tracked(folder) {
+	try {
+		return execFileSync("git", [
+			"-C",
+			folder,
+			"log",
+			"--all",
+			"-1",
+			"--format=%h",
+			"--",
+			DIR
+		], {
+			stdio: [
+				"ignore",
+				"pipe",
+				"ignore"
+			],
+			timeout: 3e3
+		}).toString().trim() !== "";
+	} catch {
+		return false;
+	}
+}
 function readBox(entry, cache, now) {
 	const { folder } = entry;
 	adoptPrimerFolder(folder);
@@ -22767,13 +22867,36 @@ function readBox(entry, cache, now) {
 		}
 	};
 	const locs = /* @__PURE__ */ new Map();
-	if (!there) return {
-		box,
-		kids: [],
-		locs,
-		dirty: false,
-		...inWorkspaces(folder) ? { gone: true } : {}
-	};
+	if (!there) {
+		const went = whereNow(entry.id, folder, trashDir());
+		if (went && went !== "deleted" && statOf(went)?.isDirectory()) {
+			const r = readBox({
+				...entry,
+				folder: went
+			}, cache, now);
+			if (inWorkspaces(went)) r.box.data.title = basename(went);
+			return {
+				...r,
+				dirty: true
+			};
+		}
+		return {
+			box,
+			kids: [],
+			locs,
+			dirty: false,
+			...went === "deleted" || inWorkspaces(folder) ? { gone: true } : {}
+		};
+	}
+	if (!existsSync(join(folder, "pelota"))) {
+		if ((bc.seen || Object.keys(bc.files).length > 0) && !tracked(folder)) return {
+			box,
+			kids: [],
+			locs,
+			dirty: false,
+			gone: true
+		};
+	} else bc.seen = true;
 	let dirty = false;
 	const rels = scan(folder);
 	const guide = GUIDES.includes(rels[0] ?? "") ? rels[0] : null;
@@ -23557,10 +23680,6 @@ function fromOldState(old, oldFiles) {
 	}
 	return state;
 }
-
-// server/home.ts
-/** Where Pelota keeps everything: ~/.pelota (PELOTA_HOME overrides). */
-const pelotaHome = () => process.env.PELOTA_HOME || join(homedir(), ".pelota");
 
 // server/ops.ts
 /** Find a box by id, or by title (exact, then partial; case-insensitive). */

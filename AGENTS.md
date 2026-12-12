@@ -104,10 +104,21 @@ and AGENTS.md and loses only `pelota/`. The toast says which, and Undo or ⌘Z b
 in the same folder with its files (`restoreBoard`, remembered a week in `cache.json`). Making a board on a folder that already has
 `pelota/.board.json` (a cloned repo) picks it up. A board whose `~/Pelota` folder is removed
 in Finder goes too, and isn't made again (`removed` in `cache.json`, so a late save from the canvas
-can't bring it back). A project's folder that disappeared may have moved, so its board shows
-**Folder missing**, and nothing is written there until it's found; its menu offers **Find the
-folder…** and a red **Delete board**. (Pelota can't look in the Trash: macOS allows that only with
-Full Disk Access.) A board still in
+can't bring it back). **Board folders are followed by identity** (`server/refs.ts`): the Pelota server notes each board
+folder's macOS file reference (`file:///.file/id=…`, volume and inode, in `~/.pelota/refs.json`,
+machine-specific), and reading a board whose folder is gone asks Foundation (`osascript -l
+JavaScript`) where it is now: renamed or moved on the same disk, the board follows (a renamed
+`~/Pelota` folder renames its board, or Pelota would rename it back); in the Trash or gone, the
+board goes. Without a reference (another disk, never seen), a project's folder that disappears is looked for by name
+(`followMissing` in `server/watch.ts`, the same search as dropped folders): found elsewhere with its
+board inside, the board follows; found nowhere, it was deleted and the board goes too (Put Back,
+then drop the folder on the canvas, brings it back). Pelota can't look in the Trash (macOS allows
+that only with Full Disk Access), so "nowhere" is how it tells. The watcher also watches each board
+folder's parent, so this happens at once. A project's `pelota/` deleted on its own (the project still
+there) takes the board along too and isn't made again, unless git has ever tracked `pelota/` there
+(`tracked` in `server/folders.ts`): then a branch without it may be checked out, so it waits. On a disk that isn't connected (`/Volumes/…`), the board
+shows **Folder missing**, and nothing is written there until it's found; its menu offers **Find the
+folder…** and a red **Delete board**. A board still in
 `~/Pelota` (`data.workspace`) shows `~/Pelota/<name>` on its badge, and while it has no
 cards its header offers **Choose folder…** or **Keep in ~/Pelota**
 (remembered in localStorage, `keepInHome`). Choosing moves its files into the

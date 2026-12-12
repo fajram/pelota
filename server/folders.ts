@@ -22,6 +22,7 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { allBoxes, AGENTS_MD, childrenOf, HEADING_H, type Board, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
 import { PrimerError } from './errors.ts'
 import { estimateSize, place } from './place.ts'
+import { whereNow } from './refs.ts'
 
 // ---------- Types ----------
 
@@ -37,6 +38,8 @@ type BoxCache = {
   files: Record<string, Stat>
   orphans: Orphan[]
   trashed: Record<string, { rel: string; to: string; at: number }>
+  /** Its pelota/ folder has been there: one that's gone now was deleted (or a git checkout). */
+  seen?: boolean
 }
 /**
  * A deleted board's files in the Trash: the whole folder (one Pelota made), or its pelota/ folder.
@@ -467,6 +470,15 @@ const boxCache = (cache: Cache, id: string): BoxCache => (cache.boxes[id] ??= { 
  * that lost its file by name, then inode (Finder, mv), then content (git, another disk).
  * Returns the nodes, and whether anything needs saving (new cards placed, renames, the board grown).
  */
+/** Whether git has ever had a board's pelota/ folder in this project (on any branch). */
+function tracked(folder: string): boolean {
+  try {
+    return execFileSync('git', ['-C', folder, 'log', '--all', '-1', '--format=%h', '--', DIR], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).toString().trim() !== ''
+  } catch {
+    return false
+  }
+}
+
 function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: Node[]; locs: Map<string, Loc>; dirty: boolean; gone?: boolean } {
   const { folder } = entry
   adoptPrimerFolder(folder)
@@ -485,7 +497,25 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
   // A folder Pelota made, removed in Finder: the board goes too. A project's folder that's gone may
   // have moved (or be on a drive not connected): it shows Folder missing, to find or delete. (The
   // Trash can't tell: macOS lets only apps with Full Disk Access look in it.)
-  if (!there) return { box, kids: [], locs, dirty: false, ...(inWorkspaces(folder) ? { gone: true } : {}) }
+  if (!there) {
+    // Renamed or moved in Finder: the board follows (its reference says where, server/refs.ts)
+    const went = whereNow(entry.id, folder, trashDir())
+    if (went && went !== 'deleted' && statOf(went)?.isDirectory()) {
+      const r = readBox({ ...entry, folder: went }, cache, now)
+      // A ~/Pelota folder renamed in Finder renames its board (or Pelota would rename it back)
+      if (inWorkspaces(went)) r.box.data.title = basename(went)
+      return { ...r, dirty: true }
+    }
+    // Deleted (in the Trash, or gone): the board goes too. A ~/Pelota folder Pelota made goes when
+    // it's gone at all; a project's, with nothing to say where it is, may have moved (or be on a
+    // disk not connected): it shows Folder missing while it's looked for (followMissing).
+    return { box, kids: [], locs, dirty: false, ...(went === 'deleted' || inWorkspaces(folder) ? { gone: true } : {}) }
+  }
+  // Its pelota/ folder deleted (the project still there): the board goes too, unless git tracks
+  // pelota/ there, when a branch without it may just be checked out.
+  if (!existsSync(join(folder, DIR))) {
+    if ((bc.seen || Object.keys(bc.files).length > 0) && !tracked(folder)) return { box, kids: [], locs, dirty: false, gone: true }
+  } else bc.seen = true
 
   let dirty = false
   const rels = scan(folder)

@@ -122,11 +122,11 @@ function applyBoard(state: PrimerState & { file?: string; root?: string }, board
   // history, so ⌘Z only undoes the person's own steps. Another canvas starts a fresh history.
   if (board.id !== s.boardId) s.clearHistory()
   else {
-    // A board that went without the person deleting it here: its ~/Pelota folder was removed in Finder
+    // A board that went without the person deleting it here: its folder was deleted (Finder)
     const ids = new Set(board.nodes.map((n) => n.id))
     const gone = s.nodes.filter((n) => n.type === 'primer' && !ids.has(n.id) && synced.has(n.id))
-    if (gone.length === 1 && gone[0]!.type === 'primer') s.showToast(`“${gone[0]!.data.title || 'Untitled'}” is gone: its folder was removed from ~/Pelota`)
-    else if (gone.length > 1) s.showToast(`${gone.length} boards are gone: their folders were removed from ~/Pelota`)
+    if (gone.length === 1 && gone[0]!.type === 'primer') s.showToast(`“${gone[0]!.data.title || 'Untitled'}” is gone: its folder was deleted`)
+    else if (gone.length > 1) s.showToast(`${gone.length} boards are gone: their folders were deleted`)
     const now = new Map(nodes.map((n) => [n.id, n]))
     const changed = new Map<string, AppNode | null>()
     for (const n of board.nodes) if (synced.get(n.id) !== json(n)) changed.set(n.id, now.get(n.id) ?? null)

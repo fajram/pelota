@@ -5957,6 +5957,105 @@ function arrange(board, boxId, only) {
 	return moved;
 }
 
+// server/home.ts
+/** Where Pelota keeps everything: ~/.pelota (PELOTA_HOME overrides). */
+const pelotaHome = () => process.env.PELOTA_HOME || join(homedir(), ".pelota");
+
+// server/refs.ts
+/** JavaScript for Automation: paths → references ("ref"), or references → current paths ("path"). */
+const JXA = `function run(argv) {
+  ObjC.import('Foundation')
+  const out = []
+  for (const s of JSON.parse(argv[1])) {
+    if (argv[0] === 'ref') {
+      const u = $.NSURL.fileURLWithPath(s).fileReferenceURL
+      out.push(u.isNil() ? null : u.absoluteString.js)
+    } else {
+      const u = $.NSURL.URLWithString(s)
+      const p = u.isNil() ? u : u.filePathURL
+      out.push(p.isNil() ? null : p.path.js)
+    }
+  }
+  return JSON.stringify(out)
+}`;
+function ask$1(mode, items) {
+	if (process.platform !== "darwin" || !items.length) return items.map(() => null);
+	try {
+		const out = execFileSync("osascript", [
+			"-l",
+			"JavaScript",
+			"-e",
+			JXA,
+			mode,
+			JSON.stringify(items)
+		], {
+			stdio: [
+				"ignore",
+				"pipe",
+				"ignore"
+			],
+			timeout: 5e3
+		});
+		const r = JSON.parse(out.toString());
+		return items.map((_, i) => r[i] ?? null);
+	} catch {
+		return items.map(() => null);
+	}
+}
+const file$1 = () => join(pelotaHome(), "refs.json");
+const load = () => {
+	try {
+		return JSON.parse(readFileSync(file$1(), "utf8"));
+	} catch {
+		return {};
+	}
+};
+/**
+* Note the reference of each board folder that's there and new (or moved) since last time; all of
+* them the first time in a process, since a reference may not outlive a restart of the Mac.
+*/
+let fresh = false;
+function rememberRefs(boards) {
+	const refs = load();
+	const want = boards.filter((b) => b.there && (!fresh || refs[b.id]?.folder !== b.folder));
+	fresh = true;
+	const live = new Set(boards.map((b) => b.id));
+	const stale = Object.keys(refs).filter((id) => !live.has(id));
+	if (!want.length && !stale.length) return;
+	const got = ask$1("ref", want.map((b) => b.folder));
+	want.forEach((b, i) => {
+		if (got[i]) refs[b.id] = {
+			folder: b.folder,
+			ref: got[i]
+		};
+	});
+	for (const id of stale) delete refs[id];
+	mkdirSync(pelotaHome(), { recursive: true });
+	writeFileSync(file$1(), JSON.stringify(refs, null, 1));
+}
+/**
+* Where a board's folder is now, by its reference: a path (renamed or moved), 'deleted' (in the
+* Trash, or gone for good), or null when there's no reference to go by (another disk, or never
+* seen by the Pelota server).
+*/
+const asked = /* @__PURE__ */ new Map();
+function whereNow(boxId, folder, trash) {
+	const r = load()[boxId];
+	if (!r || r.folder !== folder) return null;
+	const volume = folder.match(/^\/Volumes\/[^/]+/)?.[0];
+	if (volume && !existsSync(volume)) return null;
+	const key = `${boxId} ${r.ref}`;
+	const memo = asked.get(key);
+	if (memo && Date.now() - memo.at < 3e3) return memo.now;
+	const path = ask$1("path", [r.ref])[0];
+	const now = !path ? "deleted" : path === folder ? null : path.startsWith(trash + "/") || path.includes("/.Trash/") ? "deleted" : path;
+	asked.set(key, {
+		at: Date.now(),
+		now
+	});
+	return now;
+}
+
 // server/folders.ts
 const DIR = "pelota";
 const META = `${DIR}/.board.json`;
@@ -6456,6 +6555,30 @@ const boxCache = (cache, id) => cache.boxes[id] ??= {
 * that lost its file by name, then inode (Finder, mv), then content (git, another disk).
 * Returns the nodes, and whether anything needs saving (new cards placed, renames, the board grown).
 */
+/** Whether git has ever had a board's pelota/ folder in this project (on any branch). */
+function tracked(folder) {
+	try {
+		return execFileSync("git", [
+			"-C",
+			folder,
+			"log",
+			"--all",
+			"-1",
+			"--format=%h",
+			"--",
+			DIR
+		], {
+			stdio: [
+				"ignore",
+				"pipe",
+				"ignore"
+			],
+			timeout: 3e3
+		}).toString().trim() !== "";
+	} catch {
+		return false;
+	}
+}
 function readBox(entry, cache, now) {
 	const { folder } = entry;
 	adoptPrimerFolder(folder);
@@ -6480,13 +6603,36 @@ function readBox(entry, cache, now) {
 		}
 	};
 	const locs = /* @__PURE__ */ new Map();
-	if (!there) return {
-		box,
-		kids: [],
-		locs,
-		dirty: false,
-		...inWorkspaces(folder) ? { gone: true } : {}
-	};
+	if (!there) {
+		const went = whereNow(entry.id, folder, trashDir());
+		if (went && went !== "deleted" && statOf(went)?.isDirectory()) {
+			const r = readBox({
+				...entry,
+				folder: went
+			}, cache, now);
+			if (inWorkspaces(went)) r.box.data.title = basename(went);
+			return {
+				...r,
+				dirty: true
+			};
+		}
+		return {
+			box,
+			kids: [],
+			locs,
+			dirty: false,
+			...went === "deleted" || inWorkspaces(folder) ? { gone: true } : {}
+		};
+	}
+	if (!existsSync(join(folder, "pelota"))) {
+		if ((bc.seen || Object.keys(bc.files).length > 0) && !tracked(folder)) return {
+			box,
+			kids: [],
+			locs,
+			dirty: false,
+			gone: true
+		};
+	} else bc.seen = true;
 	let dirty = false;
 	const rels = scan(folder);
 	const guide = GUIDES.includes(rels[0] ?? "") ? rels[0] : null;
@@ -7287,10 +7433,6 @@ function fromOldState(old, oldFiles) {
 	return state;
 }
 
-// server/home.ts
-/** Where Pelota keeps everything: ~/.pelota (PELOTA_HOME overrides). */
-const pelotaHome = () => process.env.PELOTA_HOME || join(homedir(), ".pelota");
-
 // server/ops.ts
 /** Find a box by id, or by title (exact, then partial; case-insensitive). */
 function findBox(state, ref) {
@@ -7633,6 +7775,14 @@ function renameIfFree() {
 	return true;
 }
 /** The folders boards live in, for the watcher. */
+/** Each board's id and folder, from the index. */
+function boardEntries() {
+	const raw = readJson(dataFile());
+	return isIndex(raw) ? raw.canvases.flatMap((c) => c.boxes.map((b) => ({
+		id: b.id,
+		folder: b.folder
+	}))) : [];
+}
 function boardFolders() {
 	const raw = readJson(dataFile());
 	return isIndex(raw) ? raw.canvases.flatMap((c) => c.boxes.map((b) => b.folder)) : [];
@@ -8953,6 +9103,47 @@ function saveCodexSession(file) {
 
 // server/watch.ts
 const watchers = /* @__PURE__ */ new Map();
+/** The folders board folders sit in, so one deleted or moved away (Finder) is noticed at once. */
+const parents = /* @__PURE__ */ new Map();
+let wanted = /* @__PURE__ */ new Set();
+/**
+* A project folder that's gone: moved (found by its name with the same board in it), the board
+* follows; nowhere to be found, it was deleted, and the board goes too (Put Back in Finder, then
+* drop the folder on the canvas, brings it back). Not while its disk isn't connected. A ~/Pelota
+* folder that's gone takes its board when the boards are read (server/folders.ts).
+*/
+let following = false;
+async function followMissing() {
+	if (following) return;
+	following = true;
+	try {
+		const gone = allBoxes(readState()).filter((b) => b.box.data.missing && !b.box.data.folder.startsWith(workspaceRoot() + sep));
+		if (!gone.length) return;
+		await new Promise((r) => setTimeout(r, 1500));
+		const shown = new Set(boardFolders());
+		for (const { box } of gone) {
+			const folder = box.data.folder;
+			if (existsSync(folder)) continue;
+			const volume = folder.match(/^\/Volumes\/[^/]+/)?.[0];
+			if (volume && !existsSync(volume)) continue;
+			const title = (f) => {
+				try {
+					return JSON.parse(readFileSync(join(f, "pelota", ".board.json"), "utf8")).title ?? "";
+				} catch {
+					return null;
+				}
+			};
+			const moved = (await foldersNamed(basename(folder))).filter((f) => !shown.has(f) && title(f) !== null);
+			const to = moved.find((f) => title(f) === box.data.title) ?? (moved.length === 1 ? moved[0] : void 0);
+			if (to) setFolder(box.id, to);
+			else mutate((s) => {
+				for (const b of s.boards) b.nodes = b.nodes.filter((n) => n.id !== box.id && n.parentId !== box.id);
+			});
+		}
+	} catch {} finally {
+		following = false;
+	}
+}
 let watching = false;
 let timer = null;
 /** A burst of file events becomes one check. */
@@ -8965,6 +9156,7 @@ function changed(name) {
 			syncFromDisk();
 		} catch {}
 		ensureWatching();
+		followMissing();
 	}, 60);
 }
 function watchFolder(folder) {
@@ -8991,6 +9183,27 @@ function ensureWatching() {
 		watchers.delete(folder);
 	}
 	for (const folder of want) if (!watchers.has(folder)) watchers.set(folder, watchFolder(folder));
+	try {
+		rememberRefs(boardEntries().map((e) => ({
+			...e,
+			there: existsSync(e.folder)
+		})));
+	} catch {}
+	wanted = want;
+	const dirs = new Set([...want].map((f) => dirname(f)));
+	for (const [dir, w] of parents) {
+		if (dirs.has(dir) && existsSync(dir)) continue;
+		w.close();
+		parents.delete(dir);
+	}
+	for (const dir of dirs) {
+		if (parents.has(dir) || !existsSync(dir)) continue;
+		try {
+			const w = watch(dir, (_e, name) => name && wanted.has(join(dir, String(name))) && changed(null));
+			w.on("error", () => void 0);
+			parents.set(dir, w);
+		} catch {}
+	}
 	if (!watching) {
 		watching = true;
 		syncFromDisk();
@@ -9000,6 +9213,7 @@ function ensureWatching() {
 					syncFromDisk();
 				} catch {}
 				ensureWatching();
+				followMissing();
 			}
 			try {
 				renameIfFree();

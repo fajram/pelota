@@ -1,14 +1,62 @@
 // Watch every board's folder while Pelota runs, so a file dropped in from Finder, an edit in
 // an editor, or a git pull shows on the canvas at once; and watch the index, so the canvas hears
 // about every new version (its own saves, agents' MCP writes, folder changes) as it happens.
-import { existsSync, mkdirSync, readdirSync, watch, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, watch, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
+import { allBoxes } from '../src/model.ts'
 import { saveCodexSession } from './conversations.ts'
-import { boardFolders, pelotaHome, readVersion, renameIfFree, syncFromDisk } from './db.ts'
-import { DIR } from './folders.ts'
+import { boardEntries, boardFolders, mutate, pelotaHome, readState, readVersion, renameIfFree, setFolder, syncFromDisk } from './db.ts'
+import { DIR, workspaceRoot } from './folders.ts'
+import { foldersNamed } from './launch.ts'
+import { rememberRefs } from './refs.ts'
 
 const watchers = new Map<string, FSWatcher[]>()
+/** The folders board folders sit in, so one deleted or moved away (Finder) is noticed at once. */
+const parents = new Map<string, FSWatcher>()
+let wanted = new Set<string>()
+
+/**
+ * A project folder that's gone: moved (found by its name with the same board in it), the board
+ * follows; nowhere to be found, it was deleted, and the board goes too (Put Back in Finder, then
+ * drop the folder on the canvas, brings it back). Not while its disk isn't connected. A ~/Pelota
+ * folder that's gone takes its board when the boards are read (server/folders.ts).
+ */
+let following = false
+async function followMissing() {
+  if (following) return
+  following = true
+  try {
+    const gone = allBoxes(readState()).filter((b) => b.box.data.missing && !b.box.data.folder.startsWith(workspaceRoot() + sep))
+    if (!gone.length) return
+    await new Promise((r) => setTimeout(r, 1500)) // not mid-way through a git checkout or a copy
+    const shown = new Set(boardFolders())
+    for (const { box } of gone) {
+      const folder = box.data.folder
+      if (existsSync(folder)) continue
+      const volume = folder.match(/^\/Volumes\/[^/]+/)?.[0]
+      if (volume && !existsSync(volume)) continue // a disk that isn't connected: Folder missing
+      const title = (f: string) => {
+        try {
+          return (JSON.parse(readFileSync(join(f, DIR, '.board.json'), 'utf8')) as { title?: string }).title ?? ''
+        } catch {
+          return null
+        }
+      }
+      const moved = (await foldersNamed(basename(folder))).filter((f) => !shown.has(f) && title(f) !== null)
+      const to = moved.find((f) => title(f) === box.data.title) ?? (moved.length === 1 ? moved[0] : undefined)
+      if (to) setFolder(box.id, to)
+      else
+        mutate((s) => {
+          for (const b of s.boards) b.nodes = b.nodes.filter((n) => n.id !== box.id && n.parentId !== box.id)
+        })
+    }
+  } catch {
+    // busy: the next check tries again
+  } finally {
+    following = false
+  }
+}
 let watching = false
 let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -24,6 +72,7 @@ function changed(name?: string | null) {
       // a half-written file: the next event tries again
     }
     ensureWatching()
+    void followMissing()
   }, 60)
 }
 
@@ -56,6 +105,30 @@ export function ensureWatching() {
     watchers.delete(folder)
   }
   for (const folder of want) if (!watchers.has(folder)) watchers.set(folder, watchFolder(folder))
+  // Each board folder's identity, so a rename or move in Finder is followed (server/refs.ts)
+  try {
+    rememberRefs(boardEntries().map((e) => ({ ...e, there: existsSync(e.folder) })))
+  } catch {
+    // next time
+  }
+  // Where they sit: a board folder deleted or moved away says so there, not inside itself
+  wanted = want
+  const dirs = new Set([...want].map((f) => dirname(f)))
+  for (const [dir, w] of parents) {
+    if (dirs.has(dir) && existsSync(dir)) continue
+    w.close()
+    parents.delete(dir)
+  }
+  for (const dir of dirs) {
+    if (parents.has(dir) || !existsSync(dir)) continue
+    try {
+      const w = watch(dir, (_e, name) => name && wanted.has(join(dir, String(name))) && changed(null))
+      w.on('error', () => undefined)
+      parents.set(dir, w)
+    } catch {
+      // not allowed: the 15-second check still notices
+    }
+  }
   if (!watching) {
     watching = true
     syncFromDisk() // remembers how the boards read now
@@ -71,6 +144,7 @@ export function ensureWatching() {
           // busy: next time
         }
         ensureWatching()
+        void followMissing()
       }
       try {
         renameIfFree()

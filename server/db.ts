@@ -196,6 +196,12 @@ export function lastModified(): number {
 }
 
 /** The folders boards live in, for the watcher. */
+/** Each board's id and folder, from the index. */
+export function boardEntries(): { id: string; folder: string }[] {
+  const raw = readJson(dataFile())
+  return isIndex(raw) ? raw.canvases.flatMap((c) => c.boxes.map((b) => ({ id: b.id, folder: b.folder }))) : []
+}
+
 export function boardFolders(): string[] {
   const raw = readJson(dataFile())
   return isIndex(raw) ? raw.canvases.flatMap((c) => c.boxes.map((b) => b.folder)) : []

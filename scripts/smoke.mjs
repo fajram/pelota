@@ -1607,28 +1607,97 @@ try {
     await until(() => page.locator('.primer', { hasText: 'Deleted in Finder' }).count().then((c) => c === 1))
     await call('add_note', { board: 'Deleted in Finder', text: 'One more' }) // the board grows, so the canvas saves it
     renameSync(finderGone.data.folder, join(TRASH, 'Deleted in Finder'))
-    check(await until(() => !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.id === finderGone.id), 20000), "a board whose ~/Pelota folder is moved to the Trash in Finder goes too")
-    check(await until(() => page.locator('.primer', { hasText: 'Deleted in Finder' }).count().then((c) => c === 0)), 'and leaves the canvas')
+    check(await until(() => !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.id === finderGone.id), 5000), "a board whose ~/Pelota folder is moved to the Trash in Finder goes too, at once")
+    const leftCanvas = await until(() => page.locator('.primer', { hasText: 'Deleted in Finder' }).count().then((c) => c === 0))
+    if (!leftCanvas) {
+      const f = finderGone.data.folder
+      console.log('DEBUG folder', existsSync(f) ? execFileSync('find', [f]).toString().slice(0, 800) : 'none')
+      console.log('DEBUG cache', JSON.stringify(JSON.parse(readFileSync(join(HOME, 'cache.json'), 'utf8')).boards))
+      console.log('DEBUG index', JSON.stringify(JSON.parse(readFileSync(FILE, 'utf8')).canvases.map((c) => c.boxes.map((e) => [e.id.slice(0, 8), e.folder.split('/').pop()]))))
+      console.log('DEBUG canvas', await page.evaluate(() => JSON.stringify(window.primerStore.getState().nodes.filter((n) => n.type === 'primer').map((n) => [n.id.slice(0, 8), n.data.title]))), finderGone.id.slice(0, 8))
+    }
+    check(leftCanvas, 'and leaves the canvas')
     check(await until(() => page.locator('.toast', { hasText: 'is gone' }).count().then((c) => c === 1)), 'saying why')
     check(!existsSync(finderGone.data.folder), "and its folder isn't made again")
-    // Moved somewhere Pelota can't see, a project's board says Folder missing, and can be deleted in red
+    // A project folder moved elsewhere: the board follows it (found by name, with its board inside)
     const MOVING = join(HOME, 'code', 'moving')
+    const MOVED = join(HOME, 'elsewhere', 'moving')
     mkdirSync(MOVING, { recursive: true })
     await call('create_board', { title: 'Moving project', canvas: 'Try it' })
     await call('link_folder', { board: 'Moving project', folder: MOVING })
-    await until(() => existsSync(join(MOVING, 'pelota')))
-    renameSync(MOVING, join(HOME, 'code', 'moved-away'))
-    const movingBox = page.locator('.primer').filter({ has: page.locator('.primer-title', { hasText: /^moving$/ }) }) // named after its folder once linked
-    await page.evaluate(() => fetch('/api/version'))
-    check(await until(() => movingBox.locator('.folder-badge', { hasText: 'Folder missing' }).count().then((c) => c === 1), 20000), "a project's folder that's gone (moved, or deleted) shows Folder missing")
-    await movingBox.locator('.folder-badge').click()
+    await until(() => existsSync(join(MOVING, 'pelota', '.board.json')))
+    const mid = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.type === 'primer' && n.data.folder === MOVING).id
+    renameSync(MOVING, MOVED)
+    check(await until(() => disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === mid)?.data.folder === MOVED, 8000), "a project folder moved elsewhere: its board follows it")
+    // Moved to the Trash (deleted): found nowhere, so the board goes, at once
+    renameSync(MOVED, join(TRASH, 'moving'))
+    const midGone = await until(() => !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.id === mid), 8000)
+    if (!midGone) console.log('DEBUG mid', JSON.stringify(disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === mid)?.data), JSON.stringify(JSON.parse(readFileSync(join(HOME, 'refs.json'), 'utf8'))[mid]))
+    check(midGone, 'a project folder deleted in Finder takes its board along')
+    check(await until(() => page.locator('.toast', { hasText: 'is gone' }).count().then((c) => c === 1)), 'saying so')
+    // Renamed and moved at once (no name to search by): followed by the folder's identity
+    {
+      const R = join(HOME, 'code', 'rename-me')
+      mkdirSync(R, { recursive: true })
+      await call('create_board', { title: 'Rename and move', canvas: 'Try it' })
+      await call('link_folder', { board: 'Rename and move', folder: R })
+      await call('add_note', { board: 'Rename and move', text: 'Still here after the move' })
+      const rid = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.type === 'primer' && n.data.folder === R).id
+      await until(() => existsSync(join(HOME, 'refs.json')) && JSON.parse(readFileSync(join(HOME, 'refs.json'), 'utf8'))[rid], 8000)
+      const R2 = join(HOME, 'elsewhere', 'renamed and moved')
+      renameSync(R, R2)
+      check(
+        (await until(() => disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === rid)?.data.folder === R2, 8000)) && disk().boards.flatMap((bd) => bd.nodes).some((n) => n.parentId === rid && n.data.text?.includes('Still here')),
+        'a project folder renamed and moved in Finder: its board follows, with its cards',
+      )
+      // A ~/Pelota folder renamed in Finder: the board follows and takes the new name (not renamed back)
+      await call('create_board', { title: 'Old name', canvas: 'Try it' })
+      const W = join(WORKSPACES, 'Old name')
+      const wid = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.type === 'primer' && n.data.folder === W).id
+      await until(() => JSON.parse(readFileSync(join(HOME, 'refs.json'), 'utf8'))[wid], 8000)
+      renameSync(W, join(WORKSPACES, 'New name'))
+      check(
+        (await until(() => { const b = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === wid); return b?.data.folder === join(WORKSPACES, 'New name') && b.data.title === 'New name' }, 8000)) &&
+          (await new Promise((r) => setTimeout(r, 1500)), existsSync(join(WORKSPACES, 'New name')) && !existsSync(W)),
+        'a ~/Pelota folder renamed in Finder: its board follows and takes the new name',
+      )
+    }
+    // Only its pelota/ deleted (the project stays): the board goes, and pelota/ isn't made again;
+    // unless git tracks pelota/ there (a branch without it may be checked out)
+    for (const git of [false, true]) {
+      const P = join(HOME, 'code', git ? 'tracked-board' : 'untracked-board')
+      mkdirSync(P, { recursive: true })
+      writeFileSync(join(P, 'README.md'), '# Project\n')
+      const title = git ? 'Tracked board' : 'Untracked board'
+      await call('create_board', { title, canvas: 'Try it' })
+      await call('link_folder', { board: title, folder: P })
+      await call('add_note', { board: git ? 'tracked-board' : 'untracked-board', text: 'A note to lose' })
+      if (git) execFileSync('sh', ['-c', 'git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm board'], { cwd: P })
+      const id = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.type === 'primer' && n.data.folder === P).id
+      renameSync(join(P, 'pelota'), join(TRASH, `${git ? "tracked" : "untracked"} pelota`))
+      if (git) {
+        await new Promise((r) => setTimeout(r, 3000))
+        check(disk().boards.flatMap((bd) => bd.nodes).some((n) => n.id === id), "a board whose pelota/ git tracks stays when pelota/ disappears (a branch switch looks the same)")
+      } else
+        check(
+          (await until(() => !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.id === id), 8000)) && (await new Promise((r) => setTimeout(r, 1500)), !existsSync(join(P, 'pelota'))) && existsSync(join(P, 'README.md')),
+          "deleting a project's pelota/ in Finder takes its board along, and pelota/ isn't made again (the project stays)",
+        )
+    }
+    // On a disk that isn't connected: Folder missing, and a red Delete board
+    await call('create_board', { title: 'Offline disk', canvas: 'Try it' })
+    const offline = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.type === 'primer' && n.data.title === 'Offline disk')
+    const ix = JSON.parse(readFileSync(FILE, 'utf8'))
+    for (const c of ix.canvases) for (const e of c.boxes) if (e.id === offline.id) e.folder = '/Volumes/pelota-smoke-no-disk/offline'
+    ix.version += 1
+    writeFileSync(FILE, JSON.stringify(ix))
+    const offlineBox = page.locator('.primer').filter({ has: page.locator('.primer-title', { hasText: /^offline$/ }) })
+    check(await until(() => offlineBox.locator('.folder-badge', { hasText: 'Folder missing' }).count().then((c) => c === 1), 8000), "a board on a disk that isn't connected shows Folder missing")
+    await offlineBox.locator('.folder-badge').click()
     const del = page.locator('.folder-menu button.danger', { hasText: 'Delete board' })
     check(await until(() => del.evaluate((b) => getComputedStyle(b).color === 'rgb(229, 72, 77)')), 'its menu offers Delete board, in red')
     await del.click()
-    check(
-      (await until(async () => (await movingBox.count()) === 0 && !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.data.title === 'moving'))) && existsSync(join(HOME, 'code', 'moved-away', 'pelota')),
-      'which deletes the board and leaves the moved folder alone',
-    )
+    check(await until(async () => (await offlineBox.count()) === 0 && !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.id === offline.id)), 'which deletes the board')
   }
 
   // `pelota --uninstall` removes everything Pelota installed, in one go, and leaves the boards.
