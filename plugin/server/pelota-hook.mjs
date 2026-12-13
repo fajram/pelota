@@ -2341,7 +2341,7 @@ function main() {
 	let context;
 	if (ref) {
 		remember(input, ref.box.id, ref.box.data.folder);
-		context = [`This session is for the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`, `Keep this board current as you work, so the next agent (any tool) can continue: add a post-it (pelota add_note, board "${ref.box.id}") for each decision or agreed next step, update one whose point changed, and remove ones that were wrong. When a post-it's step is finished, archive it (archive_note: it's kept, off the board) and add a new one for what comes next: a post-it is one point, never a log of what was done. Do it before you finish a meaningful piece of work; leave the board alone after a question or a trivial change, and keep your own suggestions for next steps in your reply.`].join("\n");
+		context = [`This session is for the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`, `Keep this board current as you work, so the next agent (any tool) can continue: add a post-it (pelota add_note, board "${ref.box.id}") for each decision or agreed next step, update one whose point changed, and remove ones that were wrong. When a post-it's step is finished, archive it (archive_note: it's kept, off the board) and add a new one for what comes next: a post-it is one point, never a log of what was done. Do it before you finish a meaningful piece of work; leave the board alone after a question or a trivial change, and keep your own suggestions for next steps in your reply (with no next step agreed, write none: don't note that there isn't one).`].join("\n");
 		const codex = fromCodex(input.transcript_path);
 		let since = "";
 		try {

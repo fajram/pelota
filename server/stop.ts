@@ -8,7 +8,7 @@ import { basename, join, sep } from 'node:path'
 import { boxForSession } from './conversations.ts'
 import { readState } from './db.ts'
 import type { PrimerState } from '../src/model.ts'
-import { codexCalls, fingerprint, fingerprintDiff, fromCodex, generated, loadSession, notesPrint, saveSession, sessionsIn, toolUses, waiting, type Use } from './session.ts'
+import { codexCalls, fingerprint, fingerprintDiff, fromCodex, generated, loadSession, notesPrint, saveSession, sessionsIn, smallEdit, toolUses, waiting, type Use } from './session.ts'
 
 type Input = { transcript_path?: string; cwd?: string; session_id?: string; stop_hook_active?: boolean }
 
@@ -78,6 +78,10 @@ function main() {
   const updated = turn.some((u) => BOARD_TOOL.test(u.name)) || (before.notes !== undefined && before.notes !== notesNow)
   // Already sent back once, nothing written, or the board was updated: let it stop.
   if (input.stop_hook_active || !wrote || updated) return
+
+  // A few lines in files that were unchanged before the turn (a typo, a renamed word): nothing the
+  // next agent needs from the board, so no reminder. Known only through git.
+  if (folder && fp && before.fp && !committed && mine.length && mine.every((f) => !(f in before.fp!.files)) && smallEdit(folder, mine)) return
 
   const what = new Set(turn.map((u) => edited(u, folder)).filter(Boolean))
   for (const f of mine) what.add(basename(f))

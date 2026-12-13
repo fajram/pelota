@@ -272,6 +272,31 @@ function snapshot(folder: string): Fingerprint | null {
 }
 
 /** What changed between two fingerprints: the files, and whether commits were made. */
+/** A turn that changed this little isn't asked about the board: a typo, a renamed word. Added plus removed lines. */
+const SMALL_LINES = 6
+
+/**
+ * Were these files' changes a small edit? True when every one is a tracked file whose whole
+ * difference from the last commit is a few lines. The caller passes files that were unchanged
+ * when the turn began, so that difference is the turn's. A new file, a binary one or no git: no.
+ */
+export function smallEdit(folder: string, files: string[]): boolean {
+  if (!files.length) return false
+  try {
+    const out = execFileSync('git', ['--no-optional-locks', '-C', folder, 'diff', 'HEAD', '--numstat', '-z', '--', ...files.map((f) => `:(top)${f}`)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 })
+    const rows = out.split('\0').filter(Boolean).map((r) => r.split('\t'))
+    if (rows.length !== files.length) return false // one isn't tracked (new), or was renamed
+    let lines = 0
+    for (const [added, removed] of rows) {
+      if (added === '-' || removed === '-') return false // binary
+      lines += Number(added) + Number(removed)
+    }
+    return lines <= SMALL_LINES
+  } catch {
+    return false
+  }
+}
+
 export function fingerprintDiff(a: Fingerprint, b: Fingerprint): { files: string[]; committed: boolean } {
   const files = [...new Set([...Object.keys(a.files), ...Object.keys(b.files)])].filter((p) => a.files[p] !== b.files[p])
   return { files, committed: a.head !== b.head }

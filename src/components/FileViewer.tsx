@@ -61,6 +61,7 @@ function Viewer({ file }: { file: FileNode }) {
           ) : (
             <input
               className="file-title"
+              size={Math.max(name.length, 4)}
               value={name}
               onChange={(e) => setName(e.target.value)}
               onBlur={rename}

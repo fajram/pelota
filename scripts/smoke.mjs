@@ -1078,6 +1078,9 @@ try {
   check((await page.locator('.toolbar button').evaluateAll((bs) => bs.every((b) => b.getBoundingClientRect().width <= 44))), 'no labels in the toolbar: every button is a square icon')
   await page.locator('.toolbar button[aria-label="Text file"]').click()
   await page.waitForSelector('.file-title')
+  // The name field is as wide as the name: a long one isn't cut off
+  await page.locator('.file-title').fill('Research notes from the customer interviews in December.md')
+  check(await page.locator('.file-title').evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "a long file name shows whole in the viewer's title")
   await page.locator('.file-title').fill('Research.md')
   await page.locator('.doc-editor').click()
   await page.keyboard.type('Competitors: Shopify checkout is 3 steps.')
@@ -1593,6 +1596,10 @@ try {
   check(existsSync(join(HOME, 'sessions', 'g1.json')), "the SessionStart hook records the session's starting point in its own file")
   const inGit = { cwd: GIT }
   const turns = [{ name: 'Bash', input: { command: 'node scripts/generate.mjs' } }]
+  // A few lines in a file that was clean (a typo fix) isn't worth a reminder
+  writeFileSync(join(GIT, 'a.txt'), 'won\n')
+  check(stopRun('g1', turns, inGit) === null, "a turn that changed only a line or two isn't sent back")
+  turns.push({ name: 'Bash', input: { command: 'node scripts/generate.mjs' } })
   writeFileSync(join(GIT, 'a.txt'), 'two\n')
   check(stopRun('g1', turns, inGit)?.reason.includes('changed a.txt'), 'a change made by any command is caught through git, not by recognising the command')
   turns.push({ name: 'Bash', input: { command: 'npm test > out.log' } })

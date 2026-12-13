@@ -330,6 +330,7 @@ It's meant to be used by other people, so it's a product. Individuals first.
   hook (`server/stop.ts`) that sends Claude back once to update the post-its
   when a turn changed files and didn't touch the board (a board tool call, or any
   change to a card's file in `pelota/`: a document counts, conversations and the layout don't).
+  A few lines changed in files that were clean before the turn (a typo) aren't asked about (`smallEdit`, through git only).
   Build outputs aren't changes to note (`generated` in `server/session.ts`: lockfiles, source maps,
   and files the project marks `linguist-generated` in `.gitattributes`, as this repo does for
   `bin/pelota.mjs` and `plugin/server/*.mjs`), and a turn that ends while Claude Code waits for a

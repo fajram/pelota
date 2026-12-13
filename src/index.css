@@ -733,9 +733,13 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .toolbar button svg { flex: none; }
 
 /* ---------- File viewer ---------- */
+/* As wide as its name (field-sizing; `size` where that isn't supported), up to the bar's width: only a name too long for that is cut, with an ellipsis */
 .file-title {
-  flex: none;
-  max-width: 50%;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  field-sizing: content;
+  text-overflow: ellipsis;
   padding: 3px 6px;
   margin-left: -6px;
   border: 0;

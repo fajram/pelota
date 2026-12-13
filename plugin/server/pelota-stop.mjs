@@ -2137,6 +2137,46 @@ function snapshot(folder) {
 	} : null;
 }
 /** What changed between two fingerprints: the files, and whether commits were made. */
+/** A turn that changed this little isn't asked about the board: a typo, a renamed word. Added plus removed lines. */
+const SMALL_LINES = 6;
+/**
+* Were these files' changes a small edit? True when every one is a tracked file whose whole
+* difference from the last commit is a few lines. The caller passes files that were unchanged
+* when the turn began, so that difference is the turn's. A new file, a binary one or no git: no.
+*/
+function smallEdit(folder, files) {
+	if (!files.length) return false;
+	try {
+		const rows = execFileSync("git", [
+			"--no-optional-locks",
+			"-C",
+			folder,
+			"diff",
+			"HEAD",
+			"--numstat",
+			"-z",
+			"--",
+			...files.map((f) => `:(top)${f}`)
+		], {
+			encoding: "utf8",
+			stdio: [
+				"ignore",
+				"pipe",
+				"ignore"
+			],
+			timeout: 4e3
+		}).split("\0").filter(Boolean).map((r) => r.split("	"));
+		if (rows.length !== files.length) return false;
+		let lines = 0;
+		for (const [added, removed] of rows) {
+			if (added === "-" || removed === "-") return false;
+			lines += Number(added) + Number(removed);
+		}
+		return lines <= SMALL_LINES;
+	} catch {
+		return false;
+	}
+}
 function fingerprintDiff(a, b) {
 	return {
 		files: [.../* @__PURE__ */ new Set([...Object.keys(a.files), ...Object.keys(b.files)])].filter((p) => a.files[p] !== b.files[p]),
@@ -2241,6 +2281,7 @@ function main() {
 	});
 	const updated = turn.some((u) => BOARD_TOOL.test(u.name)) || before.notes !== void 0 && before.notes !== notesNow;
 	if (input.stop_hook_active || !wrote || updated) return;
+	if (folder && fp && before.fp && !committed && mine.length && mine.every((f) => !(f in before.fp.files)) && smallEdit(folder, mine)) return;
 	const what = new Set(turn.map((u) => edited(u, folder)).filter(Boolean));
 	for (const f of mine) what.add(basename(f));
 	if (folder) for (const f of generated(folder, [...what])) what.delete(f);
