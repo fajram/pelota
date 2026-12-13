@@ -9029,6 +9029,19 @@ async function runningAgents() {
 		if (agent) agents.set(pid, agent);
 	}
 	if (!agents.size) return [];
+	const codex = [...agents].filter(([, a]) => a === "Codex").map(([p]) => p);
+	if (codex.length) {
+		for (const line of (await output("ps", [
+			"-o",
+			"pid=,args=",
+			"-p",
+			codex.join(",")
+		])).split("\n")) {
+			const m = line.match(/^\s*(\d+)\s+(.+)$/);
+			if (m && /\sapp-server(\s|$)/.test(m[2])) agents.delete(Number(m[1]));
+		}
+		if (!agents.size) return [];
+	}
 	const cwd = /* @__PURE__ */ new Map();
 	let pid = 0;
 	for (const line of (await output("lsof", [

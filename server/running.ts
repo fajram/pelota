@@ -29,6 +29,15 @@ export async function runningAgents(): Promise<Running[]> {
     if (agent) agents.set(pid, agent)
   }
   if (!agents.size) return []
+  // The Codex app's background service (`codex app-server`) is a codex process too, but no session.
+  const codex = [...agents].filter(([, a]) => a === 'Codex').map(([p]) => p)
+  if (codex.length) {
+    for (const line of (await output('ps', ['-o', 'pid=,args=', '-p', codex.join(',')])).split('\n')) {
+      const m = line.match(/^\s*(\d+)\s+(.+)$/)
+      if (m && /\sapp-server(\s|$)/.test(m[2]!)) agents.delete(Number(m[1]))
+    }
+    if (!agents.size) return []
+  }
   // Their working folders.
   const cwd = new Map<number, string>()
   let pid = 0

@@ -754,7 +754,13 @@ try {
   mkdirSync(join(HOME, 'fake-agent'), { recursive: true })
   symlinkSync('/bin/sleep', join(HOME, 'fake-agent', 'claude'))
   const fakeAgent = spawn(join(HOME, 'fake-agent', 'claude'), ['60'], { cwd: WS, stdio: 'ignore' })
+  // The Codex app's background service (a stand-in codex started as app-server) isn't an agent
+  symlinkSync('/usr/bin/tail', join(HOME, 'fake-agent', 'codex'))
+  const fakeService = spawn(join(HOME, 'fake-agent', 'codex'), ['-F', 'app-server'], { cwd: WS, stdio: 'ignore' })
   check(await until(() => page.locator('.panel-reopen', { hasText: '1 agent running' }).count().then((c) => c === 1), 8000), 'an agent running in a board\'s folder in Terminal shows as running, even with no panel')
+  await new Promise((r) => setTimeout(r, 4500))
+  check((await page.locator('.panel-reopen').textContent()).includes('1 agent running'), "the Codex app's background service in a board's folder isn't counted as an agent")
+  fakeService.kill()
   await page.locator('.panel-reopen').hover()
   check((await page.locator('.panel-reopen .tip').textContent()) === 'Claude Code on Mobile app (Terminal)' && (await until(() => page.locator('.panel-reopen .tip').evaluate((t) => getComputedStyle(t).opacity === '1'))), 'and its tooltip says which agent, on which board, where')
   const showAt = readFileSync(LAUNCH_LOG, 'utf8').length
