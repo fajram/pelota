@@ -5,6 +5,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '../store'
 import { clampW, width0, WIDTH_KEY } from '../panel'
+import { changedLine, loadRunning, useRunning } from '../running'
 import { api, closeTerm, loadTerms } from '../sync'
 
 const TermView = lazy(() => import('./TermView'))
@@ -82,7 +83,6 @@ export function TerminalPanel() {
   )
 }
 
-type Running = { box: string; title: string; agent: string; inPanel: boolean }
 
 /**
  * "2 agents running", top right, while the panel is hidden or agents open in Terminal: every Claude
@@ -91,25 +91,13 @@ type Running = { box: string; title: string; agent: string; inPanel: boolean }
  */
 function RunningButton() {
   const terms = useStore((s) => s.terms)
-  const [running, setRunning] = useState<Running[]>([])
-  useEffect(() => {
-    let stopped = false
-    const load = () => {
-      if (document.visibilityState === 'visible') void api<{ running: Running[] }>('/running').then((r) => !stopped && setRunning(r.running), () => {})
-    }
-    load()
-    const timer = setInterval(load, 4000)
-    window.addEventListener('focus', load)
-    return () => {
-      stopped = true
-      clearInterval(timer)
-      window.removeEventListener('focus', load)
-    }
-  }, [terms])
+  const running = useRunning()
+  // An agent opened or closed in the panel: ask again at once
+  useEffect(() => loadRunning(), [terms])
   const inPanel = terms.some((t) => !t.exited)
   if (!running.length && !terms.length) return null
   const n = running.length
-  const where = running.map((r) => `${r.agent} on ${r.title}${r.inPanel ? '' : ' (Terminal)'}`).join('\n')
+  const where = running.map((r) => `${r.agent} on ${r.title}${r.inPanel ? '' : ' (Terminal)'}${changedLine(r) ? `: ${changedLine(r)}` : ''}`).join('\n')
   return (
     <button
       className="panel-reopen"

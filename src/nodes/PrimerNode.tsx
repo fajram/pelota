@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom'
 import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, useStore } from '../store'
 import type { PrimerNode as PrimerNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
+import { ArchiveList } from '../components/ArchiveList'
+import { changedLine, useRunning } from '../running'
 import { chooseFolder, revealFolder } from '../sync'
 import { closeSampleTip, folderName, keepInHome, keptInHome, sampleTipClosed } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
@@ -23,6 +25,12 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   // cards (a string, so it's stable).
   const signers = useStore((s) =>
     [...new Set([...(data.agents ?? []), ...s.nodes.flatMap((n) => (n.parentId === id && (n.type === 'idea' || n.type === 'file') && n.data.by ? [n.data.by] : []))])].join('\n'),
+  )
+  // The ones running in its folder right now, each with the files its session has changed
+  const running = useRunning().filter((r) => r.box === id)
+  const agents = [...new Set([...running.map((r) => r.agent), ...(signers ? signers.split('\n') : [])])]
+  const agentsTip = useFloatingTip(
+    [...running.map((r) => `${r.agent} is working here${changedLine(r) ? `: ${changedLine(r)}` : ''}`), ...(signers ? [`Worked on by ${signers.split('\n').join(', ')}`] : [])].join('\n'),
   )
   const { added, changed, removed } = useStore(useShallow((s) => changesIn(s.seen, s.nodes, id)))
   const changes = added + changed + removed
@@ -159,12 +167,16 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
               </button>
             )}
             {changes > 0 && changesTip.tip}
+            {!!data.archived && <ArchiveList box={id} count={data.archived} />}
           </span>
-          {signers && (
-            <span className="box-agents" title={`Worked on by ${signers.split('\n').join(', ')}`}>
-              {signers.split('\n').slice(0, 4).map((name) => (
-                <AgentIcon key={name} name={name} tiny />
+          {agents.length > 0 && (
+            <span className="box-agents" {...agentsTip.props}>
+              {agents.slice(0, 4).map((name) => (
+                <span key={name} className={`box-agent${running.some((r) => r.agent === name) ? ' is-running' : ''}`}>
+                  <AgentIcon name={name} tiny />
+                </span>
               ))}
+              {agentsTip.tip}
             </span>
           )}
           {askWhere && (
@@ -188,12 +200,12 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
             <span className="folder-wrap">
               <button
                 ref={badgeRef}
-                className={`nodrag folder-badge${data.missing || data.conflict ? ' is-missing' : ''}`}
-                title={data.missing ? `${data.folder} isn't there anymore` : data.conflict ? `pelota/.board.json or board.canvas in ${data.folder} can't be read, usually a git merge conflict. Fix it in your editor and the board's layout comes back. Nothing is written over it.` : data.folder}
+                className={`nodrag folder-badge${data.missing || data.conflict || data.newer ? ' is-missing' : ''}`}
+                title={data.missing ? `${data.folder} isn't there anymore` : data.conflict ? `pelota/.board.json or board.canvas in ${data.folder} can't be read, usually a git merge conflict. Fix it in your editor and the board's layout comes back. Nothing is written over it.` : data.newer ? `This board was saved by a newer Pelota. Update (npx pelota@latest) and its layout is saved again; until then, moving cards here isn't kept.` : data.folder}
                 aria-expanded={!!folderMenu}
                 onClick={toggleMenu}
               >
-                {data.missing ? 'Folder missing' : data.conflict ? 'Layout in conflict' : unplaced ? `~/Pelota/${folderName(data.folder) || 'Untitled'}` : folderName(data.folder)}
+                {data.missing ? 'Folder missing' : data.conflict ? 'Layout in conflict' : data.newer ? 'Needs a newer Pelota' : unplaced ? `~/Pelota/${folderName(data.folder) || 'Untitled'}` : folderName(data.folder)}
               </button>
               {folderMenu &&
                 createPortal(

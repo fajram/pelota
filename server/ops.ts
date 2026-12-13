@@ -2,7 +2,7 @@
 // Each takes the state, changes it in place, and returns a result. Run them inside db.mutate().
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
-import { pathOfCard } from './folders.ts'
+import { archivedCards, pathOfCard } from './folders.ts'
 import { estimateSize, NOTE, place } from './place.ts'
 import { resolve, sep } from 'node:path'
 import {
@@ -57,7 +57,7 @@ export { NOTE, place } from './place.ts'
 const stamp = (by: string) => ({ by: by.trim() || 'Agent', at: new Date().toISOString() })
 
 /** Find a post-it by id (agents get ids from get_box). */
-function findNote(state: PrimerState, id: string) {
+export function findNote(state: PrimerState, id: string) {
   for (const board of state.boards) {
     const node = board.nodes.find((n) => n.id === id)
     if (node?.type === 'idea') return { board, node }
@@ -74,7 +74,8 @@ export function addNote(state: PrimerState, boxRef: string, text: string, by: st
 
 export function updateNote(state: PrimerState, id: string, text: string, by: string) {
   const { node } = findNote(state, id)
-  node.data = { text: text.trim(), ...stamp(by) }
+  // A pin is the person's: an agent's update keeps it
+  node.data = { text: text.trim(), ...stamp(by), ...(node.data.pinned ? { pinned: true } : {}) }
 }
 
 const GAP = 24
@@ -260,6 +261,19 @@ export function search(state: PrimerState, query: string): Hit[] {
   for (const ref of allBoxes(state)) {
     const { title } = ref.box.data
     if (matches(title)) hit(ref, 'title', title)
+    // What's archived off the board: post-its, and the text of documents and conversations
+    if (ref.box.data.archived) {
+      for (const d of archivedCards(ref.box.data.folder)) {
+        const path = `${ref.box.data.folder}/pelota/archive/${d.file}`
+        if (d.kind === 'note') {
+          if (matches(d.text ?? '')) hit(ref, `archived post-it, ${path}`, d.text ?? '')
+          continue
+        }
+        const found = d.kind === 'text' || d.kind === 'conversation' ? searchFile(path, matches) : []
+        for (const f of found) hit(ref, `archived ${d.kind === 'conversation' ? 'conversation' : 'file'} "${d.name}", ${path}:${f.line}${f.who ? `, ${f.who}` : ''}`, f.text)
+        if (!found.length && matches(d.name)) hit(ref, `archived card, ${path}`, d.name)
+      }
+    }
     for (const n of childrenOf(ref.board, ref.box.id)) {
       if (n.type === 'idea' && matches(n.data.text)) hit(ref, `post-it ${n.id}`, n.data.text)
       else if (n.type === 'source') {
@@ -293,10 +307,14 @@ export function applyPatch(state: PrimerState, boardId: string, upserts: StoredN
     .map((n): StoredNode => {
       const old = current.get(n.id)
       if (n.type === 'primer') {
-        const { folder, missing, conflict, sample, workspace, agents } = old?.type === 'primer' ? old.data : { folder: '', missing: undefined, conflict: undefined, sample: undefined, workspace: undefined, agents: undefined }
-        return { ...n, data: { title: n.data.title, folder, ...(missing ? { missing } : {}), ...(conflict ? { conflict } : {}), ...(sample ? { sample } : {}), ...(workspace ? { workspace } : {}), ...(agents ? { agents } : {}) } }
+        const { folder, missing, conflict, newer, sample, archived, workspace, agents } = old?.type === 'primer' ? old.data : { folder: '', missing: undefined, conflict: undefined, newer: undefined, sample: undefined, archived: undefined, workspace: undefined, agents: undefined }
+        return { ...n, data: { title: n.data.title, folder, ...(missing ? { missing } : {}), ...(conflict ? { conflict } : {}), ...(newer ? { newer } : {}), ...(sample ? { sample } : {}), ...(archived ? { archived } : {}), ...(workspace ? { workspace } : {}), ...(agents ? { agents } : {}) } }
       }
-      if (n.type === 'file' && old?.type === 'file') return { ...n, data: old.data }
+      // A file card's data is the server's, except the pin, which is the person's to set
+      if (n.type === 'file' && old?.type === 'file') {
+        const { pinned: _was, ...rest } = old.data
+        return { ...n, data: { ...rest, ...(n.data.pinned ? { pinned: true } : {}) } }
+      }
       return n
     })
   const byId = new Map(safe.map((n) => [n.id, n]))

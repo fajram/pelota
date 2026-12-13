@@ -1,3 +1,4 @@
+import { CardMenu, PinMark } from '../components/CardMenu'
 import { ChangedMark } from '../components/ChangedMark'
 import type { NodeProps } from '@xyflow/react'
 import { useRef } from 'react'
@@ -89,6 +90,8 @@ export function SourceNode({ id, data, selected }: NodeProps<SourceNodeType>) {
   return (
     <div className={classes} onDoubleClick={() => setEditing(id)}>
       <ChangedMark id={id} />
+      {data.pinned && <PinMark />}
+      <CardMenu id={id} selected={selected} pinned={data.pinned} onEdit={() => setEditing(id)} />
       {data.url && (
         <span className="tip" role="tooltip">
           {data.url}

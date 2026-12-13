@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Build outputs (npm run build, npm run build:plugin): collapsed in GitHub's diffs, and not work Pelota asks agents to note
+bin/pelota.mjs linguist-generated
+plugin/server/*.mjs linguist-generated

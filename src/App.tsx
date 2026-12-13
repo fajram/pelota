@@ -676,6 +676,17 @@ function Toast() {
           Undo
         </button>
       )}
+      {toast.action && (
+        <button
+          className="link"
+          onClick={() => {
+            toast.action!.run()
+            dismiss()
+          }}
+        >
+          {toast.action.label}
+        </button>
+      )}
       {toast.tone === 'error' && (
         <button className="link" onClick={dismiss} aria-label="Dismiss">
           <XIcon size={16} />

@@ -1426,7 +1426,7 @@ try {
   check((await page.locator('.board-menu .board-new').evaluate((b) => b.textContent.trim() === 'New canvas' && b.getBoundingClientRect().width > b.parentElement.getBoundingClientRect().width * 0.8)) && (await page.locator('.board-menu', { hasText: 'Delete this canvas' }).count()) === 0, 'New canvas is a full-width row, and delete is no longer a menu item')
   const otherRow = page.locator('.board-row:not(.is-current)').last()
   const otherName = await otherRow.locator('button[role="menuitemradio"]').textContent()
-  check((await otherRow.locator('.board-delete').evaluate((b) => getComputedStyle(b).opacity)) === '0', 'the trash icon is hidden until you point at the row')
+  check((await otherRow.locator('.board-delete').evaluate((b) => getComputedStyle(b).opacity)) === '0', 'Delete is hidden until you point at the row')
   await otherRow.hover()
   check(await until(() => otherRow.locator('.board-delete').evaluate((b) => getComputedStyle(b).opacity === '1')), 'and shows when you do')
   page.once('dialog', (d) => d.accept())
@@ -1605,6 +1605,35 @@ try {
   git('commit', '-qam', 'two')
   check(stopRun('g1', turns, inGit)?.reason.includes('made commits'), 'commits count')
   check(!existsSync(join(HOME, 'stop-asked.json')), 'no shared file: each session keeps its own')
+  // Build outputs aren't work to note: lockfiles by name, and what the project marks linguist-generated
+  writeFileSync(join(GIT, '.gitattributes'), 'out.mjs linguist-generated\n')
+  git('add', '.')
+  git('commit', '-qm', 'attributes')
+  turns.push({ name: 'Bash', input: { command: 'git commit -m attributes' } })
+  stopRun('g1', turns, inGit)
+  turns.push({ name: 'Bash', input: { command: 'npm run build' } })
+  writeFileSync(join(GIT, 'out.mjs'), 'built\n')
+  writeFileSync(join(GIT, 'package-lock.json'), '{}\n')
+  check(stopRun('g1', turns, inGit) === null, "a turn that only rebuilt (a lockfile, a file marked linguist-generated) isn't sent back")
+  // A document on the board is an update too, not only a post-it
+  turns.push({ name: 'Bash', input: { command: 'node write.mjs' } })
+  writeFileSync(join(GIT, 'a.txt'), 'two and a bit\n')
+  mkdirSync(join(GIT, 'pelota', 'documents'), { recursive: true })
+  writeFileSync(join(GIT, 'pelota', 'documents', 'Handoff.md'), 'a.txt changed\n')
+  check(stopRun('g1', turns, inGit) === null, 'a turn that wrote a document on the board has updated it')
+  // While Claude Code waits for a background command it isn't done: asked when that finishes
+  const bgRun = (lines) => {
+    const file = join(HOME, 'stop-g2.jsonl')
+    writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n'))
+    const out = spawnSync('node', ['server/stop.ts'], { env, input: JSON.stringify({ transcript_path: file, cwd: GIT, session_id: 'g2' }), encoding: 'utf8' }).stdout
+    return out ? JSON.parse(out) : null
+  }
+  const bg = [{ type: 'assistant', timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'tool_use', id: 'bg-1', name: 'Bash', input: { command: 'npm test', run_in_background: true } }] } }]
+  bgRun([{ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'bg-0', name: 'Bash', input: { command: 'ls' } }] } }])
+  writeFileSync(join(GIT, 'a.txt'), 'three-ish\n')
+  check(bgRun(bg) === null, "a turn that ends while its background command runs isn't sent back yet")
+  bg.push({ type: 'user', message: { role: 'user', content: '<task-notification>\n<tool-use-id>bg-1</tool-use-id>\n<status>completed</status>\n</task-notification>' } })
+  check(bgRun(bg)?.reason.includes('changed a.txt'), 'and is once the command has finished')
   // Codex runs the same hooks, with a rollout file as its transcript (its tools run through code)
   mkdirSync(join(HOME, 'codex-sessions'), { recursive: true })
   const rollout = join(HOME, 'codex-sessions', 'rollout-2026-12-10T10-00-00-c1.jsonl')
@@ -1632,6 +1661,15 @@ try {
   writeFileSync(join(GIT, 'pelota', 'notes', 'from-codex.md'), 'a.txt now says five\n')
   ranTool(rollout)
   check(codexStop() === null, 'and a turn that changed files and the post-its may stop')
+  // Two agents in one folder: each session's changes are its own, and the other is told about them
+  spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: GIT, session_id: 'g3', transcript_path: join(HOME, 'stop-g3.jsonl') }), encoding: 'utf8' })
+  writeFileSync(join(GIT, 'b.txt'), 'by Codex\n')
+  ranTool(rollout)
+  check(codexStop()?.reason.includes('changed b.txt'), 'with two agents in a folder, the one that changed a file is asked about it')
+  check(stopRun('g3', [{ name: 'Bash', input: { command: 'ls' } }], inGit) === null, "and the other isn't sent back for a file it didn't change")
+  const alsoHere = JSON.parse(spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: GIT, session_id: 'g4', transcript_path: join(HOME, 'stop-g4.jsonl'), hook_event_name: 'SessionStart' }), encoding: 'utf8' }).stdout).hookSpecificOutput.additionalContext
+  check(/## Also working here[\s\S]*- Codex, active [^\n]*changed[^\n]*b\.txt/.test(alsoHere), "a session starts knowing who else is working in the folder and which files they've changed")
+  check(/## Also working here[\s\S]*- Codex/.test((await call('get_board', { folder: GIT })).text), 'and get_board says so too')
   // Outside git (a ~/Pelota workspace, say), a snapshot of the folder's files says what changed
   const PLAIN = join(HOME, 'code', 'plain-notes')
   mkdirSync(PLAIN, { recursive: true })
@@ -1697,6 +1735,91 @@ try {
     check(readFileSync(metaFile, 'utf8') === broken && /can't be read/.test(stuck), "a layout Pelota can't merge is never written over, and the agent is told")
     check(readdirSync(join(MERGE, 'pelota', 'notes')).some((f) => f.startsWith('written-during')), 'a post-it added meanwhile still gets its file')
     writeFileSync(metaFile, j(now))
+    // What a newer Pelota wrote survives an older one's save (an agent session started before an update)
+    await call('get_board', { board: 'Merge me' })
+    const later = JSON.parse(readFileSync(metaFile, 'utf8'))
+    const aCard = Object.keys(later.cards)[0]
+    const aHeading = Object.keys(later.headings)[0]
+    later.cards[aCard].pin = true
+    later.headings[aHeading].colour = 'red'
+    later.sections = { a: 1 }
+    writeFileSync(metaFile, j(later))
+    await call('add_note', { board: 'Merge me', text: 'Added by an older session' })
+    const kept = JSON.parse(readFileSync(metaFile, 'utf8'))
+    check(Object.keys(kept.cards).length > Object.keys(later.cards).length && kept.cards[aCard].pin === true && kept.headings[aHeading].colour === 'red' && kept.sections?.a === 1, "fields this Pelota doesn't know in a board's layout are kept when it saves")
+    // A layout in a newer format is left alone, and the agent is told to update
+    const future = j({ ...kept, format: 99 })
+    writeFileSync(metaFile, future)
+    const ahead = (await call('get_board', { board: 'Merge me' })).text
+    await call('add_note', { board: 'Merge me', text: 'Written before updating' })
+    check(readFileSync(metaFile, 'utf8') === future && /saved by a newer Pelota/.test(ahead) && readdirSync(join(MERGE, 'pelota', 'notes')).some((f) => f.startsWith('written-before')), "a layout saved in a newer format isn't written over: the agent is told to update, and its post-it still gets a file")
+    check(await until(() => page.locator('.primer', { hasText: 'Merge me' }).locator('.folder-badge', { hasText: 'Needs a newer Pelota' }).count().then((c) => c === 1), 8000), 'and the board says it needs a newer Pelota')
+    writeFileSync(metaFile, j(kept))
+    // The archive: an archived post-it leaves the board and is kept in pelota/archive/, by an agent or a post-it's ⋯ menu on the canvas
+    await call('add_note', { board: 'Merge me', text: 'Ship the importer', agent: 'Codex' })
+    const shipId = (await call('get_board', { board: 'Merge me' })).text.match(/Ship the importer[^\n]*\[id ([\w-]+)/)?.[1]
+    const said = (await call('archive_note', { id: shipId })).text
+    const doneDir = join(MERGE, 'pelota', 'archive')
+    const afterDone = (await call('get_board', { board: 'Merge me' })).text
+    check(/Archived/.test(said) && readdirSync(doneDir).length === 1 && /^---\nby: Codex\n[\s\S]*archived: /.test(readFileSync(join(doneDir, readdirSync(doneDir)[0]), 'utf8')) && !readdirSync(join(MERGE, 'pelota', 'notes')).some((f) => f.startsWith('ship-the')), 'archive_note moves a post-it to pelota/archive/, signed and dated')
+    check(!/Ship the importer/.test(afterDone) && /1 archived card is kept off the board/.test(afterDone) && /archived post-it, [^\n]*pelota\/archive\//.test((await call('search', { query: 'importer' })).text), "it's off the board, the agent is told how many are kept, and search still finds it")
+    const mergeBox = page.locator('.primer', { hasText: 'Merge me' })
+    const ship = page.locator('.idea', { hasText: 'Ship the importer' })
+    check(await until(() => mergeBox.locator('.archived-count').textContent().then((t) => t === '1 archived', () => false), 8000) && (await ship.count()) === 0, "the board's header counts what's archived")
+    await mergeBox.locator('.archived-count').evaluate((el) => el.click())
+    const doneNote = page.locator('.archive-list .archived-note', { hasText: 'Ship the importer' })
+    await doneNote.waitFor()
+    await doneNote.locator('button').evaluate((el) => el.click())
+    check((await until(() => ship.count().then((c) => c === 1), 8000)) && (await until(() => mergeBox.locator('.archived-count').count().then((c) => c === 0))) && readdirSync(doneDir).length === 0, 'its list brings an archived post-it back onto the board')
+    await page.keyboard.press('Escape')
+    await ship.locator('.card-more').evaluate((el) => el.click())
+    await page.locator('.card-menu button', { hasText: 'Archive' }).evaluate((el) => el.click())
+    check((await until(() => ship.count().then((c) => c === 0), 8000)) && readdirSync(doneDir).length === 1 && (await page.locator('.toast', { hasText: 'Archived' }).count()) === 1 && !(await mergeBox.locator('.changes-count').allTextContents()).some((t) => /change/.test(t)), "Archive in a post-it's ⋯ menu archives it from the canvas, without counting as a change")
+    await page.locator('.toast .link', { hasText: 'Undo' }).click()
+    check((await until(() => ship.count().then((c) => c === 1), 8000)) && readdirSync(doneDir).length === 0, 'and Undo on the toast brings it back')
+    // Pin: the person's mark on a post-it. It's kept in the file, agents are told, and they can't archive or remove it
+    const menuItem = async (text) => {
+      await ship.locator('.card-more').evaluate((el) => el.click())
+      await page.locator('.card-menu button', { hasText: text }).evaluate((el) => el.click())
+    }
+    await menuItem('Pin')
+    const shipFile = () => readdirSync(join(MERGE, 'pelota', 'notes')).filter((f) => f.startsWith('ship-the')).map((f) => readFileSync(join(MERGE, 'pelota', 'notes', f), 'utf8')).join('')
+    check((await until(() => /^pinned: true$/m.test(shipFile()), 8000)) && (await ship.locator('.card-pin').count()) === 1, "Pin in a post-it's ⋯ menu pins it: a pin in its corner, and pinned in its file")
+    const pinnedBoard = (await call('get_board', { board: 'Merge me' })).text
+    const pinId = pinnedBoard.match(/Ship the importer[^\n]*\[id ([\w-]+), pinned/)?.[1]
+    check(!!pinId && /The person pinned the post-its marked "pinned"/.test(pinnedBoard), 'agents see which post-its are pinned and what that means')
+    check(/person pinned that post-it/.test((await call('archive_note', { id: pinId })).text) && /person pinned that post-it/.test((await call('remove_note', { id: pinId })).text) && (await ship.count()) === 1, "an agent can't archive or remove a pinned post-it")
+    await call('update_note', { id: pinId, text: 'Ship the importer, then document it' })
+    check(/^pinned: true$/m.test(shipFile()), "and its update keeps the pin")
+    await menuItem('Unpin')
+    check(await until(() => shipFile() !== '' && !/pinned/.test(shipFile()), 8000), 'Unpin takes it off')
+    await menuItem('Delete')
+    check((await until(() => ship.count().then((c) => c === 0), 8000)) && (await until(() => shipFile() === '', 8000)), "Delete in the menu deletes the post-it")
+    // Other cards have the same menu: a document is pinned in the board's layout, and archived with its layout entry
+    await call('write_file', { board: 'Merge me', name: 'Spec.md', content: '# Spec\n\nThe importer reads walnuts.\n' })
+    const spec = page.locator('.file-card', { hasText: 'Spec.md' })
+    await spec.waitFor({ state: 'attached' })
+    const specMenu = async (text) => {
+      await spec.locator('.card-more').evaluate((el) => el.click())
+      await page.locator('.card-menu button', { hasText: text }).evaluate((el) => el.click())
+    }
+    const layoutNow = () => JSON.parse(readFileSync(metaFile, 'utf8'))
+    await specMenu('Edit')
+    check(await until(() => page.locator('.doc-editor, .file-viewer, .modal').count().then((c) => c > 0), 5000), "Edit in a document's menu opens it")
+    await page.keyboard.press('Escape')
+    await specMenu('Pin')
+    check((await until(() => layoutNow().cards['pelota/documents/Spec.md']?.pin === true, 8000)) && (await spec.locator('.card-pin').count()) === 1, "a file card is pinned from the same menu, in the board's layout")
+    const specId = layoutNow().cards['pelota/documents/Spec.md'].id
+    await specMenu('Archive')
+    check((await until(() => existsSync(join(doneDir, 'documents', 'Spec.md')) && !existsSync(join(MERGE, 'pelota', 'documents', 'Spec.md')), 8000)) && layoutNow().archived?.['documents/Spec.md']?.id === specId && (await until(() => spec.count().then((c) => c === 0), 8000)), "and archived: its file moves to pelota/archive/documents/, its layout entry kept")
+    check(/archived file "Spec\.md"[^\n]*pelota\/archive\/documents\/Spec\.md:3/.test((await call('search', { query: 'walnuts' })).text), "search finds the text of an archived document, with its path")
+    await page.keyboard.press('Escape')
+    await mergeBox.locator('.archived-count').evaluate((el) => el.click())
+    const specRow = page.locator('.archive-list .archived-note', { hasText: 'Spec.md' })
+    await specRow.waitFor()
+    await specRow.locator('button').evaluate((el) => el.click())
+    check((await until(() => spec.count().then((c) => c === 1), 8000)) && layoutNow().cards['pelota/documents/Spec.md']?.id === specId && layoutNow().cards['pelota/documents/Spec.md']?.pin === true && !layoutNow().archived, 'Bring back returns the same card: its id, its pin, its file where it was')
+    await page.keyboard.press('Escape')
   }
 
   // 17. A Mermaid diagram in a board file is drawn on its card; a broken one shows as text
@@ -1759,6 +1882,8 @@ try {
     await page.waitForSelector('input.board-name:focus')
     await page.keyboard.type('Try it')
     await page.keyboard.press('Enter')
+    await page.reload() // a canvas name is saved as its field is left, so a reload right after keeps it
+    check(await until(() => disk().boards.some((bd) => bd.name === 'Try it'), 3000), "a canvas's new name is saved at once, even with a reload right after")
     await page.locator('.board-empty .sample-link').click()
     const sampleBox = page.locator('.primer', { hasText: 'Tip calculator' })
     check(await until(() => sampleBox.count().then((c) => c === 1)), 'pressing it makes the sample board on the empty canvas')
@@ -1830,9 +1955,11 @@ try {
       'deleting a board Pelota made moves its whole folder in ~/Pelota to the Trash',
     )
     // The other way: a board's folder deleted in Finder (moved to the Trash) takes the board with it
-    await call('create_board', { title: 'Deleted in Finder', canvas: 'Try it' })
-    await call('add_note', { board: 'Deleted in Finder', text: 'Soon in the Trash' })
-    const finderGone = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.type === 'primer' && n.data.title === 'Deleted in Finder')
+    const madeIt = await call('create_board', { title: 'Deleted in Finder', canvas: 'Try it' })
+    const noted = await call('add_note', { board: 'Deleted in Finder', text: 'Soon in the Trash' })
+    const findGone = () => disk().boards.flatMap((bd) => bd.nodes).find((n) => n.type === 'primer' && n.data.title === 'Deleted in Finder')
+    if (!(await until(() => !!findGone(), 8000))) console.log('DEBUG no "Deleted in Finder" board:', madeIt.text, '|', noted.text, '|', disk().boards.map((bd) => `${bd.name}: ${bd.nodes.filter((n) => n.type === 'primer').map((n) => n.data.title).join(', ')}`).join(' / '))
+    const finderGone = findGone()
     await until(() => page.locator('.primer', { hasText: 'Deleted in Finder' }).count().then((c) => c === 1))
     await call('add_note', { board: 'Deleted in Finder', text: 'One more' }) // the board grows, so the canvas saves it
     renameSync(finderGone.data.folder, join(TRASH, 'Deleted in Finder'))

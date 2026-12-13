@@ -314,9 +314,9 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .board-row > button[role='menuitemradio']:hover { background: var(--hover); }
 .board-row.is-current > button[role='menuitemradio'] { background: var(--hover); font-weight: 600; }
 /* Delete: a quiet trash icon at the right end of a row, only while you point at it. */
-.menu .board-delete { position: absolute; right: 4px; width: 24px; height: 24px; padding: 0; justify-content: center; color: var(--ink-3); opacity: 0; }
+.menu .board-delete { position: absolute; right: 4px; width: auto; height: 24px; padding: 0 6px; justify-content: center; font-size: 12px; color: #e5484d; opacity: 0; }
 .board-row:is(:hover, :focus-within) .board-delete { opacity: 1; }
-.menu .board-delete:hover { background: none; color: #e5484d; }
+.menu .board-delete:hover { background: none; color: #c0282d; }
 /* New canvas: just a plus, quiet until pointed at. */
 .menu .board-new { width: 100%; margin-top: 2px; gap: 8px; color: var(--ink-3); }
 .menu .board-new:hover { color: var(--ink); }
@@ -651,7 +651,12 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 
 /* Who has worked in a box (from signed post-its) */
 .box-agents { display: flex; flex: none; }
-.box-agents .avatar.tiny + .avatar.tiny { margin-left: -5px; box-shadow: 0 0 0 2px var(--card-2); }
+.box-agent { display: flex; position: relative; }
+.box-agent + .box-agent { margin-left: -5px; }
+.box-agent + .box-agent .avatar.tiny { box-shadow: 0 0 0 2px var(--card-2); }
+/* Running in the board's folder right now: a small green dot on its icon */
+.box-agent.is-running { margin-right: 3px; }
+.box-agent.is-running::after { content: ''; position: absolute; right: -3px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%; background: #30a46c; box-shadow: 0 0 0 1.5px var(--card); }
 
 .dock-agent.is-missing .avatar { filter: grayscale(1); opacity: 0.35; }
 /* Setting it up went wrong: a small red dot; the tooltip says what and how to fix it */
@@ -904,7 +909,8 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 @media (prefers-color-scheme: dark) { .file-card .agent-dot.is-you { background: var(--ink); } }
 .box-agents { align-items: center; gap: 4px; }
 .box-agents .avatar.agent-dot.tiny { width: 12px; height: 12px; margin-inline: 0; }
-.box-agents .avatar.agent-dot.tiny + .avatar.tiny, .box-agents .avatar.tiny + .avatar.agent-dot.tiny { margin-left: 0; box-shadow: none; }
+.box-agents .box-agent:has(.agent-dot) { margin-left: 0; }
+.box-agents .box-agent .avatar.agent-dot.tiny { box-shadow: none; }
 
 
 /* What changed since you last looked (seen.ts): a small blue triangle in the card's top-right corner
@@ -938,7 +944,7 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .changes-count { transition: color 120ms; }
 .changes-count:hover { color: color-mix(in srgb, var(--accent) 60%, var(--idea-bg)); }
 /* A tooltip drawn on the page, above every card (FloatingTip.tsx). */
-.tip.is-floating { position: fixed; transform: none; opacity: 1; z-index: 1000; }
+.tip.is-floating { position: fixed; transform: none; opacity: 1; z-index: 1000; white-space: pre-line; }
 
 /* A Mermaid diagram on a text file's card (Diagram.tsx): fills the card, scaled to fit. */
 .diagram { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
@@ -1025,3 +1031,35 @@ body.copying, body.copying * { cursor: copy !important; }
   color: var(--ink-2); font-size: 18px; line-height: 1; cursor: pointer;
 }
 .sample-tip-close:hover { color: var(--ink); background: var(--card-2); }
+
+/* The archive: the ⋯ on a card (shown on hover or when selected) opens its menu, with Archive; and the board's "12 archived" list */
+.card-more {
+  position: absolute; top: 2px; right: 2px; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--r-button);
+  display: grid; place-items: center; background: none; color: var(--ink-3); cursor: pointer; z-index: 2;
+  opacity: 0; transition: opacity 120ms, background 120ms, color 120ms;
+}
+.react-flow__node:hover > .card-more, .react-flow__node:hover > * > .card-more, .react-flow__node.selected .card-more, .card-more:focus-visible, .card-more[aria-expanded='true'] { opacity: 1; }
+.card-more:hover, .card-more[aria-expanded='true'] { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+/* While the dots show on a file card, its name ends before them */
+.react-flow__node:hover .file-card:not(.kind-image, .is-agents-md) > header, .file-card.is-selected:not(.kind-image, .is-agents-md) > header { padding-right: 26px; }
+/* Post-its stay yellow in dark mode, so their dots stay dark */
+.idea .card-more { color: rgba(0, 0, 0, 0.4); }
+.idea .card-more:hover, .idea .card-more[aria-expanded='true'] { background: rgba(0, 0, 0, 0.06); color: #111; }
+/* Pinned by the person: a small pin in the corner */
+.card-pin { position: absolute; top: 9px; left: 9px; display: flex; color: var(--ink-2); pointer-events: none; z-index: 1; }
+.idea .card-pin { color: rgba(0, 0, 0, 0.55); }
+.idea.is-pinned p { padding-top: 14px; }
+/* A file card's pin sits before its icon and name; over an image or a sketch it hangs off the corner */
+.file-card.is-pinned:not(.kind-image) > header { padding-left: 18px; }
+.file-card.kind-image .card-pin, .react-flow__node-drawing .card-pin { top: -6px; left: -6px; padding: 3px; border-radius: 50%; background: var(--card); box-shadow: var(--shadow); }
+.card-menu .danger { color: #e5484d; }
+.menu.card-menu { position: fixed; bottom: auto; min-width: 150px; z-index: 40; display: grid; }
+.archived-count { flex: none; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 500; color: var(--ink-3); cursor: pointer; }
+.archived-count:hover, .archived-count[aria-expanded='true'] { color: var(--ink); }
+.menu.archive-list { position: fixed; bottom: auto; z-index: 40; width: 300px; max-height: 360px; overflow-y: auto; display: grid; gap: 2px; padding: 6px; }
+.archived-note { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; padding: 8px; border-radius: 6px; }
+.archived-note p { grid-column: 1 / -1; margin: 0; font-size: 13px; line-height: 18px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.archived-meta { font-size: 11px; color: var(--ink-3); }
+.menu.archive-list > .archived-meta { padding: 8px; }
+.menu .archived-note button { width: auto; padding: 0; font-size: 12px; color: var(--ink-3); background: none; }
+.menu .archived-note button:hover { color: var(--ink); background: none; }

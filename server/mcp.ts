@@ -12,7 +12,9 @@ import { boxMarkdown, pathOf, putFile, readBytes, writeText } from './files.ts'
 import { basename } from 'node:path'
 import { existingTitle, IMAGE_MIME, extOf, safeName } from './folders.ts'
 import { arrange, stackBoard } from './place.ts'
+import { archiveCards, PINNED } from './archive.ts'
 import { selectionOn } from './selection.ts'
+import { workingHere } from './session.ts'
 import {
   addHeading,
   addNote,
@@ -23,6 +25,7 @@ import {
   findBox,
   PrimerError,
   removeNote,
+  findNote,
   renameBox,
   search,
   updateNote,
@@ -34,7 +37,7 @@ const server = new McpServer(
     instructions: [
       'Pelota stores the person\'s projects as "boards" on a canvas, like desktops. A board is a project folder: its AGENTS.md holds standing instructions, and its pelota/ subfolder holds the post-its, text files, images, sketches, sources and saved past conversations, each a plain file. Claude Code and Codex share these boards, so either can pick up where the other stopped.',
       "When you start work on a project, call get_board (with the board, or the folder you're working in) and follow its AGENTS.md. The post-its are the project's current state.",
-      'Keep the board current, so the next agent (possibly a different tool) can continue: when a decision is made or work is done, add a post-it for it, update post-its that changed, and remove ones that are done or wrong. One short point per post-it (under ~200 characters).',
+      'Keep the board current, so the next agent (possibly a different tool) can continue: when a decision is made or work is done, add a post-it for it, update post-its that changed, archive finished ones (archive_note: they leave the board and are kept in pelota/archive/, where search finds them), and remove ones that are wrong. One short point per post-it (under ~200 characters).',
       'Do this before you finish a meaningful piece of work. Change post-its others wrote only when they are clearly out of date.',
       `Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${TIDY_OVER} post-its, or ones unchanged for ${STALE_DAYS} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
       'Look at the board\'s images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail.',
@@ -106,13 +109,13 @@ server.registerTool(
   },
   tool(({ board: box, folder }: { board?: string; folder?: string }) => {
     const state = readState()
-    if (box) return boxMarkdown(state, findBox(state, box))
     // No box named: the one this session was opened on (PELOTA_BOX), else the folder's.
-    if (!folder && process.env.PELOTA_BOX) return boxMarkdown(state, findBox(state, process.env.PELOTA_BOX))
     const dir = folder || process.cwd()
-    const ref = boxForFolder(state, dir)
+    const ref = box ? findBox(state, box) : !folder && process.env.PELOTA_BOX ? findBox(state, process.env.PELOTA_BOX) : boxForFolder(state, dir)
     if (!ref) throw new PrimerError(`No board has ${dir} as its folder. Use link_folder or create_board, or pass a board (list_boards shows them).`)
-    return boxMarkdown(state, ref)
+    // Who's working in its folder now, and what they changed (from the session hooks)
+    const others = workingHere(ref.box.data.folder)
+    return boxMarkdown(state, ref) + (others ? `\n\n${others}` : '')
   }),
 )
 
@@ -179,13 +182,30 @@ server.registerTool(
   'remove_note',
   {
     title: 'Remove a post-it',
-    description: 'Remove a post-it that is done or no longer true. Ids come from get_board.',
+    description: 'Remove a post-it that is wrong or no longer true. For finished work use archive_note, which keeps it. Ids come from get_board.',
     inputSchema: { id: z.string() },
     annotations: { destructiveHint: true },
   },
   tool(({ id }: { id: string }) => {
-    mutate((s) => removeNote(s, id))
+    mutate((s) => {
+      if (findNote(s, id).node.data.pinned) throw new PrimerError(PINNED)
+      removeNote(s, id)
+    })
     return 'Removed the post-it.'
+  }),
+)
+
+server.registerTool(
+  'archive_note',
+  {
+    title: 'Archive a post-it',
+    description:
+      "Archive a post-it when its work is finished or it no longer needs to be in view: it leaves the board and is kept as a file in the board's pelota/archive/ folder, where search still finds it and the person can bring it back. If the board has a section for finished work (a heading like Done or Completed), move it there with move_note instead: the person wants those in view. Split out anything unfinished into its own post-it first. Ids come from get_board.",
+    inputSchema: { id: z.string() },
+  },
+  tool(({ id }: { id: string }) => {
+    const [went] = archiveCards([id], 'agent')
+    return went ? `Archived: kept as pelota/archive/${went.file}.` : 'Removed the empty post-it.'
   }),
 )
 
@@ -193,7 +213,7 @@ server.registerTool(
   'tidy_board',
   {
     title: 'Tidy a board',
-    description: `List a board's post-its with how long each has been unchanged, and how to clean them up: merge duplicates, remove what's done or no longer true, keep it to about ${TIDY_OVER}. It changes nothing itself; use update_note and remove_note.`,
+    description: `List a board's post-its with how long each has been unchanged, and how to clean them up: merge duplicates, archive what's finished (archive_note), remove what's no longer true, keep it to about ${TIDY_OVER}. It changes nothing itself; use update_note and remove_note.`,
     inputSchema: { board: boxArg },
     annotations: { readOnlyHint: true },
   },
@@ -216,7 +236,7 @@ server.registerTool(
       [
         `- Read the project first if you need to: a post-it is only stale if it's no longer true. Old but still true stays.`,
         `- Merge post-its that say the same thing: update_note one of them with the combined point, remove_note the others.`,
-        `- Remove post-its that are done, decided differently, or no longer true. If a done item still matters, fold it into the post-it about what's next.`,
+        `- Archive post-its that are finished with archive_note: they leave the board and are kept in pelota/archive/. On a board with a section for finished work (a heading like Done), move them there instead. Remove (remove_note) only ones decided differently or no longer true.`,
         `- Rewrite vague ones into one short, concrete point.`,
         `- Leave the person's own post-its (by the person) unless they're clearly done; when unsure, ask.`,
         `- Aim for about ${TIDY_OVER} post-its or fewer. Removed post-its go to the Trash, so the person can get them back.`,

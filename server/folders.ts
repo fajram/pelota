@@ -28,10 +28,23 @@ import { whereNow } from './refs.ts'
 
 export type BoxEntry = { id: string; folder: string; x: number; y: number; w: number; h: number; agents?: string[] }
 export type Index = { format: 2; version: number; canvases: { id: string; name: string; boxes: BoxEntry[] }[] }
-type Layout = { id: string; x: number; y: number; w?: number; h?: number; by?: string; at?: string; session?: string }
+/** `pin`: the person pinned the card (a post-it's pin is in its own file). */
+type Layout = { id: string; x: number; y: number; w?: number; h?: number; by?: string; at?: string; session?: string; pin?: boolean }
 /** A heading: no file, so its text is kept with its place. */
 type HeadingLayout = { h?: number; text: string; x: number; y: number; w?: number }
-type Meta = { title: string; cards: Record<string, Layout>; headings: Record<string, HeadingLayout> }
+type Meta = { title: string; cards: Record<string, Layout>; headings: Record<string, HeadingLayout>; extra?: Record<string, unknown> }
+/**
+ * The layout file's format, as this Pelota writes it. Fields it doesn't know (a newer Pelota's) are
+ * kept when it writes (`keepUnknown`), so an agent session still running older code can't erase
+ * them. A change an older Pelota can't write around raises this number and sets `format` in the
+ * file: older ones then leave the layout alone and say to update (`newer`).
+ */
+export const LAYOUT_FORMAT = 1
+const CARD_KEYS = new Set(['id', 'x', 'y', 'w', 'h', 'by', 'at', 'session', 'pin'])
+const HEADING_KEYS = new Set(['h', 'text', 'x', 'y', 'w'])
+const META_KEYS = new Set(['title', 'cards', 'headings'])
+const unknownIn = (o: unknown, known: Set<string>): Record<string, unknown> =>
+  o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([k]) => !known.has(k))) : {}
 type Stat = { ino: number; size: number; mtime: number; hash?: string }
 type Orphan = Layout & { rel: string; ino?: number; hash?: string; gone: number }
 type BoxCache = {
@@ -199,17 +212,136 @@ function freeRel(folder: string, rel: string, claimed: Set<string> = new Set(), 
 const XML = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const unXML = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
 
-export function noteFile(d: { text: string; by?: string; at?: string }): string {
-  const head = d.by ? `---\nby: ${d.by.replace(/\n/g, ' ')}\n${d.at ? `at: ${d.at}\n` : ''}---\n` : ''
-  return `${head}${d.text.trim()}\n`
+export function noteFile(d: { text: string; by?: string; at?: string; pinned?: boolean }): string {
+  const lines = [d.by && `by: ${d.by.replace(/\n/g, ' ')}`, d.by && d.at && `at: ${d.at}`, d.pinned && 'pinned: true'].filter(Boolean)
+  return `${lines.length ? `---\n${lines.join('\n')}\n---\n` : ''}${d.text.trim()}\n`
 }
-function parseNote(raw: string): { text: string; by?: string; at?: string } {
+function parseNote(raw: string): { text: string; by?: string; at?: string; pinned?: boolean } {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw)
   if (!m) return { text: raw.trim() }
   const field = (k: string) => new RegExp(`^${k}:\\s*(.+)$`, 'm').exec(m[1]!)?.[1]?.trim()
   const by = field('by')
   const at = field('at')
-  return { text: raw.slice(m[0].length).trim(), ...(by ? { by } : {}), ...(by && at ? { at } : {}) }
+  return { text: raw.slice(m[0].length).trim(), ...(by ? { by } : {}), ...(by && at ? { at } : {}), ...(field('pinned') === 'true' ? { pinned: true } : {}) }
+}
+
+// ---------- The archive: cards taken off the board, kept ----------
+
+/**
+ * Where archived cards are kept: plain files beside the board's others, read by no card. Post-its
+ * lie in it directly (when, and where each sat, in their front matter); other cards in a subfolder
+ * named like the one they came from (archive/documents/…), with when and their layout entry in
+ * .board.json's `archived`, since an image can't carry that itself.
+ */
+const ARCHIVE = `${DIR}/archive`
+const ARCHIVE_SUBS = ['sketches', 'links', 'mcp', 'conversations', ...Object.values(FILE_DIRS)]
+type ArchivedMeta = Record<string, Layout & { archived: string; from: string }>
+/** `file`: its path inside pelota/archive/. `text`: a post-it's text; other cards have their `name`. */
+export type Archived = { file: string; kind: 'note' | 'text' | 'image' | 'conversation' | 'other' | 'sketch' | 'link' | 'mcp'; name: string; text?: string; by?: string; at?: string; archived: string; x?: number; y?: number }
+
+function parseArchived(file: string, abs: string): Archived {
+  const raw = readFileSync(abs, 'utf8')
+  const head = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw)?.[1] ?? ''
+  const field = (k: string) => new RegExp(`^${k}:\\s*(.+)$`, 'm').exec(head)?.[1]?.trim()
+  const num = (k: string) => (field(k) !== undefined && Number.isFinite(Number(field(k))) ? Number(field(k)) : undefined)
+  const n = parseNote(raw)
+  return { file, kind: 'note', name: file, text: n.text, by: n.by, at: n.at, archived: field('archived') ?? new Date(statSync(abs).mtimeMs).toISOString(), x: num('x'), y: num('y') }
+}
+const rawMeta = (folder: string) => readJson<Record<string, unknown> & { cards?: Record<string, Layout>; archived?: ArchivedMeta }>(join(folder, META))
+const archivedFiles = (folder: string) => {
+  const dir = join(folder, ARCHIVE)
+  const notes = list(dir).filter((f) => !ignored(f) && /\.(md|txt)$/i.test(f) && isFile(join(dir, f)))
+  const cards = ARCHIVE_SUBS.flatMap((sub) => list(join(dir, sub)).filter((f) => !ignored(f) && isFile(join(dir, sub, f))).map((f) => `${sub}/${f}`))
+  return { notes, cards }
+}
+
+/** A board's archived cards, the latest first. */
+export function archivedCards(folder: string): Archived[] {
+  const { notes, cards } = archivedFiles(folder)
+  const meta = rawMeta(folder)?.archived ?? {}
+  const kindIn: Record<string, Archived['kind']> = { sketches: 'sketch', links: 'link', mcp: 'mcp', conversations: 'conversation' }
+  return [
+    ...notes.map((f) => parseArchived(f, join(folder, ARCHIVE, f))),
+    ...cards.map((file): Archived => {
+      const m = meta[file]
+      const sub = file.split('/')[0]!
+      const kind = kindIn[sub] ?? (kindOf(file) as Archived['kind'])
+      return { file, kind, name: basename(file), by: m?.by, at: m?.at, archived: m?.archived ?? new Date(statSync(join(folder, ARCHIVE, file)).mtimeMs).toISOString() }
+    }),
+  ].sort((a, b) => b.archived.localeCompare(a.archived))
+}
+const archivedCount = (folder: string) => {
+  const f = archivedFiles(folder)
+  return f.notes.length + f.cards.length
+}
+/** A saved conversation of this session lies in the archive: it isn't saved onto the board again. */
+export const archivedSession = (folder: string, session: string) => Object.values(rawMeta(folder)?.archived ?? {}).some((m) => m.session === session)
+
+/** Move a post-it's file to pelota/archive/, noting when and where it sat. Returns its file name there. */
+export function archiveNote(folder: string, rel: string, at: { x: number; y: number }, now = new Date()): string {
+  const from = join(folder, rel)
+  const n = parseNote(readFileSync(from, 'utf8'))
+  mkdirSync(join(folder, ARCHIVE), { recursive: true })
+  const to = freeRel(folder, `${ARCHIVE}/${basename(rel)}`)
+  const head = [n.by && `by: ${n.by}`, n.by && n.at && `at: ${n.at}`, `archived: ${now.toISOString()}`, `x: ${Math.round(at.x)}`, `y: ${Math.round(at.y)}`].filter(Boolean).join('\n')
+  writeFileSync(join(folder, to), `---\n${head}\n---\n${n.text}\n`)
+  rmSync(from, { force: true })
+  return basename(to)
+}
+
+/**
+ * Move any other card's file to pelota/archive/<its subfolder>/, keeping its layout entry (id,
+ * place, size, who signed it) in .board.json's `archived`. Returns its path inside the archive.
+ */
+export function archiveCard(folder: string, rel: string, now = new Date()): string {
+  if (unreadable(folder) || newer(folder)) throw new PrimerError("This board's layout can't be written right now, so its cards can't be archived.")
+  const sub = rel.split('/').length === 3 ? rel.split('/')[1]! : 'files'
+  if (!ARCHIVE_SUBS.includes(sub)) throw new PrimerError("That card can't be archived.")
+  mkdirSync(join(folder, ARCHIVE, sub), { recursive: true })
+  // Transcripts can hold secrets: they stay out of git in the archive too.
+  if (sub === 'conversations') {
+    const ignore = join(folder, DIR, '.gitignore')
+    const was = existsSync(ignore) ? readFileSync(ignore, 'utf8') : ''
+    if (!/^archive\/conversations\/$/m.test(was)) writeFileSync(ignore, `${was}${was && !was.endsWith('\n') ? '\n' : ''}archive/conversations/\n`)
+  }
+  const to = freeRel(folder, `${ARCHIVE}/${sub}/${basename(rel)}`)
+  const file = to.slice(ARCHIVE.length + 1)
+  const meta = rawMeta(folder) ?? {}
+  const layout = meta.cards?.[rel]
+  move(join(folder, rel), join(folder, to))
+  const cards = { ...meta.cards }
+  delete cards[rel]
+  writeFileSync(join(folder, META), `${JSON.stringify({ ...meta, cards, archived: { ...meta.archived, [file]: { ...(layout ?? { id: '', x: 0, y: 0 }), archived: now.toISOString(), from: rel } } }, null, 1)}\n`)
+  return file
+}
+
+/** Bring an archived card back as a file of the board. Returns its new place in the folder and, for a post-it, where it sat. */
+export function restoreArchived(folder: string, file: string): { rel: string; x?: number; y?: number } {
+  const parts = file.split('/').filter((p) => p && p !== '..' && p !== '.')
+  const abs = join(folder, ARCHIVE, ...parts)
+  if (parts.length > 2 || (parts.length === 2 && !ARCHIVE_SUBS.includes(parts[0]!)) || !isFile(abs)) throw new PrimerError("That card isn't in the board's archive anymore.")
+  if (parts.length === 1) {
+    const n = parseArchived(parts[0]!, abs)
+    mkdirSync(join(folder, DIR, 'notes'), { recursive: true })
+    const rel = freeRel(folder, `${DIR}/notes/${parts[0]}`)
+    writeFileSync(join(folder, rel), noteFile({ text: n.text ?? '', by: n.by, at: n.at }))
+    rmSync(abs, { force: true })
+    return { rel, x: n.x, y: n.y }
+  }
+  if (unreadable(folder) || newer(folder)) throw new PrimerError("This board's layout can't be written right now, so its cards can't be brought back.")
+  const key = parts.join('/')
+  const meta = rawMeta(folder) ?? {}
+  const { archived: _when, from, ...layout } = meta.archived?.[key] ?? { archived: '', from: '', id: '', x: 0, y: 0 }
+  mkdirSync(join(folder, DIR, parts[0]!), { recursive: true })
+  const rel = freeRel(folder, from && dirname(from) === `${DIR}/${parts[0]}` ? from : `${DIR}/${parts[0]}/${parts[1]}`)
+  move(abs, join(folder, rel))
+  const archived = { ...meta.archived }
+  delete archived[key]
+  // Its layout entry goes back, so the card is the same one: its id, place, size and signature
+  const next: Record<string, unknown> = { ...meta, cards: { ...meta.cards, ...(layout.id ? { [rel]: layout } : {}) }, archived }
+  if (!Object.keys(archived).length) delete next.archived
+  writeFileSync(join(folder, META), `${JSON.stringify(next, null, 1)}\n`)
+  return { rel }
 }
 
 const weblocFile = (url: string) =>
@@ -483,7 +615,7 @@ function healMerge(folder: string) {
   const meta = sides<Partial<Meta>>(META)
   if (meta) {
     const { ours, theirs } = meta
-    writeFileSync(meta.abs, metaJson({ title: (typeof ours.title === 'string' && ours.title) || (typeof theirs.title === 'string' ? theirs.title : ''), cards: { ...ours.cards, ...theirs.cards }, headings: { ...ours.headings, ...theirs.headings } }))
+    writeFileSync(meta.abs, metaJson({ title: (typeof ours.title === 'string' && ours.title) || (typeof theirs.title === 'string' ? theirs.title : ''), cards: { ...ours.cards, ...theirs.cards }, headings: { ...ours.headings, ...theirs.headings }, extra: { ...unknownIn(ours, META_KEYS), ...unknownIn(theirs, META_KEYS) } }))
   }
   const canvas = sides<Canvas>(CANVAS)
   if (canvas) {
@@ -511,6 +643,30 @@ const unreadable = (folder: string) =>
       return false
     }
   })
+
+/** A layout saved by a newer Pelota in a format this one can't write: it's never written over. */
+const newer = (folder: string) => {
+  const format = readJson<{ format?: unknown }>(join(folder, META))?.format
+  return typeof format === 'number' && format > LAYOUT_FORMAT
+}
+
+/** What's being written, with the fields of the file as it is that this Pelota doesn't know: the file's own, each card's (by id, so a rename keeps them) and each heading's. */
+function keepUnknown(folder: string, m: Meta): Meta {
+  const raw = readJson<{ cards?: unknown; headings?: unknown }>(join(folder, META))
+  if (!raw || typeof raw !== 'object') return m
+  const byId = new Map<string, Record<string, unknown>>()
+  for (const c of Object.values(unknownIn(raw.cards, new Set()))) {
+    const more = unknownIn(c, CARD_KEYS)
+    if (Object.keys(more).length && typeof (c as { id?: unknown }).id === 'string') byId.set((c as { id: string }).id, more)
+  }
+  const wasHeadings = unknownIn(raw.headings, new Set())
+  return {
+    title: m.title,
+    cards: Object.fromEntries(Object.entries(m.cards).map(([rel, l]) => [rel, { ...byId.get(l.id), ...l }])),
+    headings: Object.fromEntries(Object.entries(m.headings).map(([id, h]) => [id, { ...unknownIn(wasHeadings[id], HEADING_KEYS), ...h }])),
+    extra: unknownIn(raw, META_KEYS),
+  }
+}
 
 /** The board's own file: title and where each card sits. */
 function readMeta(folder: string): Meta {
@@ -591,7 +747,7 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     position: { x: entry.x, y: entry.y },
     width: entry.w,
     height: entry.h,
-    data: { title: meta.title || basename(folder), folder, ...(there ? {} : { missing: true }), ...(conflict ? { conflict: true } : {}), ...(there && isSample(folder) ? { sample: true } : {}), ...(inWorkspaces(folder) ? { workspace: true } : {}), ...(entry.agents?.length ? { agents: entry.agents } : {}) },
+    data: { title: meta.title || basename(folder), folder, ...(there ? {} : { missing: true }), ...(conflict ? { conflict: true } : {}), ...(there && !conflict && newer(folder) ? { newer: true } : {}), ...(there && isSample(folder) ? { sample: true } : {}), ...(there && archivedCount(folder) ? { archived: archivedCount(folder) } : {}), ...(inWorkspaces(folder) ? { workspace: true } : {}), ...(entry.agents?.length ? { agents: entry.agents } : {}) },
   }
   const locs = new Map<string, Loc>()
   // A folder Pelota made, removed in Finder: the board goes too. A project's folder that's gone may
@@ -676,8 +832,8 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     }
     if (!match) continue
     match.used = true
-    const { id, x, y, w, h, by, at, session } = match.layout
-    cards[rel] = { id, x, y, ...(w ? { w } : {}), ...(h ? { h } : {}), ...(by ? { by } : {}), ...(at ? { at } : {}), ...(session ? { session } : {}) }
+    const { id, x, y, w, h, by, at, session, pin } = match.layout
+    cards[rel] = { id, x, y, ...(w ? { w } : {}), ...(h ? { h } : {}), ...(by ? { by } : {}), ...(at ? { at } : {}), ...(session ? { session } : {}), ...(pin ? { pin } : {}) }
     dirty = true
   }
   // Unclaimed lost cards wait a week as orphans (their file may come back, renamed).
@@ -705,6 +861,7 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     seen.add(id)
     const st = stats.get(rel) ?? { size: 0, mtimeMs: now }
     const node = { ...readCard(folder, rel, id, layout, st, rel === guideRel), parentId: entry.id } as Node
+    if (layout?.pin && node.type !== 'idea' && node.type !== 'heading' && node.type !== 'primer') node.data.pinned = true
     if (rel === guideRel && !guide && node.type === 'file') node.data = { ...node.data, preview: '', size: 0 }
     locs.set(id, { box: entry.id, rel })
     if (node.type === 'file' && !node.data.guide && fileDestination(folder, rel) !== rel) dirty = true
@@ -888,6 +1045,7 @@ const layoutOf = (n: Node): Layout => {
     ...(f?.by ? { by: f.by } : {}),
     ...(f?.by && f.at ? { at: f.at } : {}),
     ...(f?.session ? { session: f.session } : {}),
+    ...(n.type !== 'idea' && (n.data as { pinned?: boolean }).pinned ? { pin: true } : {}),
   }
 }
 const metaJson = (m: Meta) =>
@@ -896,6 +1054,7 @@ const metaJson = (m: Meta) =>
       title: m.title,
       cards: Object.fromEntries(Object.keys(m.cards).sort().map((k) => [k, m.cards[k]])),
       ...(Object.keys(m.headings).length ? { headings: Object.fromEntries(Object.keys(m.headings).sort().map((k) => [k, m.headings[k]])) } : {}),
+      ...m.extra,
     },
     null,
     1,
@@ -1057,10 +1216,11 @@ function writeBox(
   for (const [id, t] of Object.entries(bc.trashed)) if (o.now - t.at > TRASH_KEEP_MS) delete bc.trashed[id]
   // A layout file that can't be read is the person's to fix (a git conflict): writing a new one
   // would lose the title, headings and every card's place. Cards' own files are still written.
-  if (unreadable(folder)) return
+  // The same for one a newer Pelota saved in a format this one doesn't write.
+  if (unreadable(folder) || newer(folder)) return
   const was = readMeta(folder)
   const before = new Set([...Object.values(was.cards).map((l) => l.id), ...Object.keys(was.headings)])
-  writeIfChanged(join(folder, META), metaJson({ title: box.data.title, cards, headings }))
+  writeIfChanged(join(folder, META), metaJson(keepUnknown(folder, { title: box.data.title, cards, headings })))
   writeCanvas(folder, box, placed, before)
 }
 

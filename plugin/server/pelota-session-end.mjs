@@ -162,6 +162,37 @@ function whereNow(boxId, folder, trash) {
 }
 
 // server/folders.ts
+/**
+* The layout file's format, as this Pelota writes it. Fields it doesn't know (a newer Pelota's) are
+* kept when it writes (`keepUnknown`), so an agent session still running older code can't erase
+* them. A change an older Pelota can't write around raises this number and sets `format` in the
+* file: older ones then leave the layout alone and say to update (`newer`).
+*/
+const LAYOUT_FORMAT = 1;
+const CARD_KEYS = /* @__PURE__ */ new Set([
+	"id",
+	"x",
+	"y",
+	"w",
+	"h",
+	"by",
+	"at",
+	"session",
+	"pin"
+]);
+const HEADING_KEYS = /* @__PURE__ */ new Set([
+	"h",
+	"text",
+	"x",
+	"y",
+	"w"
+]);
+const META_KEYS = /* @__PURE__ */ new Set([
+	"title",
+	"cards",
+	"headings"
+]);
+const unknownIn = (o, known) => o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([k]) => !known.has(k))) : {};
 const DIR = "pelota";
 const META = `${DIR}/.board.json`;
 const CANVAS = `${DIR}/board.canvas`;
@@ -287,7 +318,12 @@ function freeRel(folder, rel, claimed = /* @__PURE__ */ new Set(), dash = false)
 const XML = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const unXML = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 function noteFile(d) {
-	return `${d.by ? `---\nby: ${d.by.replace(/\n/g, " ")}\n${d.at ? `at: ${d.at}\n` : ""}---\n` : ""}${d.text.trim()}\n`;
+	const lines = [
+		d.by && `by: ${d.by.replace(/\n/g, " ")}`,
+		d.by && d.at && `at: ${d.at}`,
+		d.pinned && "pinned: true"
+	].filter(Boolean);
+	return `${lines.length ? `---\n${lines.join("\n")}\n---\n` : ""}${d.text.trim()}\n`;
 }
 function parseNote(raw) {
 	const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
@@ -298,9 +334,38 @@ function parseNote(raw) {
 	return {
 		text: raw.slice(m[0].length).trim(),
 		...by ? { by } : {},
-		...by && at ? { at } : {}
+		...by && at ? { at } : {},
+		...field("pinned") === "true" ? { pinned: true } : {}
 	};
 }
+/**
+* Where archived cards are kept: plain files beside the board's others, read by no card. Post-its
+* lie in it directly (when, and where each sat, in their front matter); other cards in a subfolder
+* named like the one they came from (archive/documents/…), with when and their layout entry in
+* .board.json's `archived`, since an image can't carry that itself.
+*/
+const ARCHIVE = `${DIR}/archive`;
+const ARCHIVE_SUBS = [
+	"sketches",
+	"links",
+	"mcp",
+	"conversations",
+	...Object.values(FILE_DIRS)
+];
+const rawMeta = (folder) => readJson$1(join(folder, META));
+const archivedFiles = (folder) => {
+	const dir = join(folder, ARCHIVE);
+	return {
+		notes: list(dir).filter((f) => !ignored(f) && /\.(md|txt)$/i.test(f) && isFile(join(dir, f))),
+		cards: ARCHIVE_SUBS.flatMap((sub) => list(join(dir, sub)).filter((f) => !ignored(f) && isFile(join(dir, sub, f))).map((f) => `${sub}/${f}`))
+	};
+};
+const archivedCount = (folder) => {
+	const f = archivedFiles(folder);
+	return f.notes.length + f.cards.length;
+};
+/** A saved conversation of this session lies in the archive: it isn't saved onto the board again. */
+const archivedSession = (folder, session) => Object.values(rawMeta(folder)?.archived ?? {}).some((m) => m.session === session);
 const weblocFile = (url) => `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n\t<key>URL</key>\n\t<string>${XML(url)}</string>\n</dict>\n</plist>\n`;
 /** The URL in a .webloc (XML or binary plist) or a .url file. */
 function parseLink(bytes) {
@@ -666,6 +731,10 @@ function healMerge(folder) {
 			headings: {
 				...ours.headings,
 				...theirs.headings
+			},
+			extra: {
+				...unknownIn(ours, META_KEYS),
+				...unknownIn(theirs, META_KEYS)
 			}
 		}));
 	}
@@ -703,6 +772,34 @@ const unreadable = (folder) => [META, CANVAS].some((rel) => {
 		return false;
 	}
 });
+/** A layout saved by a newer Pelota in a format this one can't write: it's never written over. */
+const newer = (folder) => {
+	const format = readJson$1(join(folder, META))?.format;
+	return typeof format === "number" && format > 1;
+};
+/** What's being written, with the fields of the file as it is that this Pelota doesn't know: the file's own, each card's (by id, so a rename keeps them) and each heading's. */
+function keepUnknown(folder, m) {
+	const raw = readJson$1(join(folder, META));
+	if (!raw || typeof raw !== "object") return m;
+	const byId = /* @__PURE__ */ new Map();
+	for (const c of Object.values(unknownIn(raw.cards, /* @__PURE__ */ new Set()))) {
+		const more = unknownIn(c, CARD_KEYS);
+		if (Object.keys(more).length && typeof c.id === "string") byId.set(c.id, more);
+	}
+	const wasHeadings = unknownIn(raw.headings, /* @__PURE__ */ new Set());
+	return {
+		title: m.title,
+		cards: Object.fromEntries(Object.entries(m.cards).map(([rel, l]) => [rel, {
+			...byId.get(l.id),
+			...l
+		}])),
+		headings: Object.fromEntries(Object.entries(m.headings).map(([id, h]) => [id, {
+			...unknownIn(wasHeadings[id], HEADING_KEYS),
+			...h
+		}])),
+		extra: unknownIn(raw, META_KEYS)
+	};
+}
 /** The board's own file: title and where each card sits. */
 function readMeta(folder) {
 	const m = readJson$1(join(folder, META));
@@ -810,7 +907,9 @@ function readBox(entry, cache, now) {
 			folder,
 			...there ? {} : { missing: true },
 			...conflict ? { conflict: true } : {},
+			...there && !conflict && newer(folder) ? { newer: true } : {},
 			...there && isSample(folder) ? { sample: true } : {},
+			...there && archivedCount(folder) ? { archived: archivedCount(folder) } : {},
 			...inWorkspaces(folder) ? { workspace: true } : {},
 			...entry.agents?.length ? { agents: entry.agents } : {}
 		}
@@ -911,7 +1010,7 @@ function readBox(entry, cache, now) {
 		}
 		if (!match) continue;
 		match.used = true;
-		const { id, x, y, w, h, by, at, session } = match.layout;
+		const { id, x, y, w, h, by, at, session, pin } = match.layout;
 		cards[rel] = {
 			id,
 			x,
@@ -920,7 +1019,8 @@ function readBox(entry, cache, now) {
 			...h ? { h } : {},
 			...by ? { by } : {},
 			...at ? { at } : {},
-			...session ? { session } : {}
+			...session ? { session } : {},
+			...pin ? { pin } : {}
 		};
 		dirty = true;
 	}
@@ -963,6 +1063,7 @@ function readBox(entry, cache, now) {
 			...readCard(folder, rel, id, layout, st, rel === guideRel),
 			parentId: entry.id
 		};
+		if (layout?.pin && node.type !== "idea" && node.type !== "heading" && node.type !== "primer") node.data.pinned = true;
 		if (rel === guideRel && !guide && node.type === "file") node.data = {
 			...node.data,
 			preview: "",
@@ -1195,13 +1296,15 @@ const layoutOf = (n) => {
 		...sized && n.height !== void 0 ? { h: Math.round(n.height) } : {},
 		...f?.by ? { by: f.by } : {},
 		...f?.by && f.at ? { at: f.at } : {},
-		...f?.session ? { session: f.session } : {}
+		...f?.session ? { session: f.session } : {},
+		...n.type !== "idea" && n.data.pinned ? { pin: true } : {}
 	};
 };
 const metaJson = (m) => `${JSON.stringify({
 	title: m.title,
 	cards: Object.fromEntries(Object.keys(m.cards).sort().map((k) => [k, m.cards[k]])),
-	...Object.keys(m.headings).length ? { headings: Object.fromEntries(Object.keys(m.headings).sort().map((k) => [k, m.headings[k]])) } : {}
+	...Object.keys(m.headings).length ? { headings: Object.fromEntries(Object.keys(m.headings).sort().map((k) => [k, m.headings[k]])) } : {},
+	...m.extra
 }, null, 1)}\n`;
 /**
 * Write a changed state back: each board's cards into its folder (new ones get files, changed
@@ -1392,14 +1495,14 @@ function writeBox(box, board, o) {
 		trash(o.cache, box.id, id, folder, loc.rel, o.now);
 	}
 	for (const [id, t] of Object.entries(bc.trashed)) if (o.now - t.at > TRASH_KEEP_MS) delete bc.trashed[id];
-	if (unreadable(folder)) return;
+	if (unreadable(folder) || newer(folder)) return;
 	const was = readMeta(folder);
 	const before = /* @__PURE__ */ new Set([...Object.values(was.cards).map((l) => l.id), ...Object.keys(was.headings)]);
-	writeIfChanged(join(folder, META), metaJson({
+	writeIfChanged(join(folder, META), metaJson(keepUnknown(folder, {
 		title: box.data.title,
 		cards,
 		headings
-	}));
+	})));
 	writeCanvas(folder, box, placed, before);
 }
 /**
@@ -1961,6 +2064,7 @@ const fileName = (agent, at) => {
 function saveConversation(boxId, agent, session, started, turns) {
 	if (!turns.some((t) => t.who === "You")) return null;
 	const md = toMarkdown(agent, started, turns);
+	if (archivedSession(findBox(readState(), boxId).box.data.folder, session)) return null;
 	const state = readState();
 	const saved = findBox(state, boxId).board.nodes.find((n) => n.type === "file" && n.data.session === session);
 	const path = saved && pathOfCard(state, saved.id);

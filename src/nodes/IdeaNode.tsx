@@ -5,6 +5,7 @@ import type { IdeaNode as IdeaNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
 import { ago, shortAgent } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
+import { CardMenu, PinMark } from '../components/CardMenu'
 import { ChangedMark } from '../components/ChangedMark'
 import { daysUnchanged, isStale } from '../model'
 
@@ -37,7 +38,7 @@ export function IdeaNode({ id, data, selected }: NodeProps<IdeaNodeType>) {
 
   return (
     <div
-      className={`idea${selected ? ' is-selected' : ''}${editing ? ' is-editing' : ''}${data.by ? ' by-agent' : ''}${isStale(data) ? ' is-stale' : ''}${piled ? ' is-piled' : ''}`}
+      className={`idea${selected ? ' is-selected' : ''}${editing ? ' is-editing' : ''}${data.by ? ' by-agent' : ''}${isStale(data) ? ' is-stale' : ''}${piled ? ' is-piled' : ''}${data.pinned ? ' is-pinned' : ''}`}
       title={isStale(data) && !editing ? `Unchanged for ${daysUnchanged(data)} days` : undefined}
       style={{ fontSize: fontSize(data.text) }}
       onDoubleClick={(e) => {
@@ -46,6 +47,8 @@ export function IdeaNode({ id, data, selected }: NodeProps<IdeaNodeType>) {
       }}
     >
       <ChangedMark id={id} />
+      {data.pinned && !editing && <PinMark />}
+      {!editing && data.text.trim() && <CardMenu id={id} selected={selected} pinned={data.pinned} onEdit={() => setEditing(id)} copy={data.text} />}
       {editing ? (
         <textarea
           ref={ref}

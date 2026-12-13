@@ -6,9 +6,11 @@ import { realpathSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { StoredNode } from '../src/model.ts'
 import { readState } from './db.ts'
+import { sessionsIn } from './session.ts'
 import { panelPids } from './terminal.ts'
 
-export type Running = { box: string; title: string; agent: 'Claude Code' | 'Codex'; inPanel: boolean }
+/** `changed`: the files its session's turns changed, from the session hooks (most recent session of that agent there). */
+export type Running = { box: string; title: string; agent: 'Claude Code' | 'Codex'; inPanel: boolean; changed: string[] }
 
 const AGENTS: Record<string, Running['agent']> = { claude: 'Claude Code', codex: 'Codex' }
 
@@ -70,7 +72,14 @@ export async function runningAgents(): Promise<Running[]> {
     if (!box) continue
     let up = parent.get(p), nested = false
     for (let hops = 0; up && up > 1 && hops < 30; up = parent.get(up), hops++) if (agents.get(up) === agent && cwd.get(up) === dir) nested = true
-    if (!nested) out.push({ box: box.id, title: box.data.title || 'Untitled', agent, inPanel: inPanel(p) })
+    if (nested) continue
+    let changed: string[] = []
+    try {
+      changed = Object.keys(sessionsIn(box.data.folder).find((s) => s.agent === agent)?.touched ?? {})
+    } catch {
+      // only for the tooltip
+    }
+    out.push({ box: box.id, title: box.data.title || 'Untitled', agent, inPanel: inPanel(p), changed })
   }
   return out
 }

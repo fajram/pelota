@@ -1,5 +1,6 @@
-// Stop hook (Claude Code and Codex): if this turn changed files but not the board's post-its,
-// send the agent back once to update them. Changes come from git, or a snapshot of the folder's
+// Stop hook (Claude Code and Codex): if this turn changed files but not the board (a post-it, or
+// any card's file: a document counts), send the agent back once to update it. Not while Claude Code
+// waits for a background command, and not for build outputs (lockfiles, `linguist-generated`). Changes come from git, or a snapshot of the folder's
 // files outside git; for a folder too big to snapshot, from Claude Code's Edit/Write calls and
 // shell commands that look like writes.
 import { readFileSync } from 'node:fs'
@@ -7,12 +8,12 @@ import { basename, join, sep } from 'node:path'
 import { boxForSession } from './conversations.ts'
 import { readState } from './db.ts'
 import type { PrimerState } from '../src/model.ts'
-import { codexCalls, fingerprint, fingerprintDiff, fromCodex, loadSession, notesPrint, saveSession, toolUses, type Use } from './session.ts'
+import { codexCalls, fingerprint, fingerprintDiff, fromCodex, generated, loadSession, notesPrint, saveSession, sessionsIn, toolUses, waiting, type Use } from './session.ts'
 
 type Input = { transcript_path?: string; cwd?: string; session_id?: string; stop_hook_active?: boolean }
 
-/** Tools that change post-its, under any name Pelota's MCP server has. */
-const BOARD_TOOL = /^mcp__.*pelota.*__(add_note|update_note|remove_note)$/
+/** Tools that change what's on the board, under any name Pelota's MCP server has. */
+const BOARD_TOOL = /^mcp__.*pelota.*__(add_note|update_note|remove_note|move_note|write_file|add_source|add_heading)$/
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 /** No fingerprint (a huge folder): commands that likely write (`> f`, `sed -i`, `tee`, `mv`, `git commit`, `npm i`…). */
 const SHELL_WRITE = /(^|[^0-9&<>])>>?\s*[^\s&|>]|\bsed\s+-i\b|\btee\b|\bwriteFileSync\b|\.write_text\(|open\([^)]*['"][wa]['"]|\b(mv|cp|rm|mkdir|touch)\s|\bgit\s+(commit|merge|rebase|apply|checkout\s+--)\b|\bnpm\s+(install|i)\b/
@@ -44,6 +45,9 @@ function main() {
   // Only turns where Claude could have written (the person's own edits aren't its to note).
   const wrote = codex ? calls! > (before.calls ?? 0) : turn.some((u) => EDIT_TOOLS.has(u.name) || u.name === 'Bash')
   if (!wrote && !before.folder) return
+  // Still waiting for a background command (tests, a build): it's invoked again when that ends, and
+  // this turn is looked at then, with whatever it changed.
+  if (!codex && !input.stop_hook_active && waiting(input.transcript_path)) return
 
   let state: PrimerState | undefined
   let { box, folder } = before
@@ -55,19 +59,29 @@ function main() {
   }
   const fp = folder ? fingerprint(folder) : null
   const notesNow = folder ? notesPrint(folder) : undefined
+  // What changed in the folder during this turn, through git or the snapshot. With another agent
+  // working here too, a change is theirs if they left the file exactly as it is now (their own stop
+  // recorded it first), and a commit is theirs if they recorded it.
+  const mine: string[] = []
+  let committed = false
+  if (fp && before.fp && folder && wrote) {
+    const diff = fingerprintDiff(before.fp, fp)
+    const others = sessionsIn(folder, id)
+    const built = generated(folder, diff.files)
+    for (const f of diff.files) if (!built.has(f) && !others.some((o) => o.touched[f] === (fp.files[f] ?? 'clean'))) mine.push(f)
+    committed = diff.committed && !others.some((o) => o.heads.includes(fp.head))
+  }
+  const touched = { ...before.touched, ...Object.fromEntries(mine.map((f) => [f, fp!.files[f] ?? 'clean'])) }
+  const heads = committed ? [...(before.heads ?? []), fp!.head].slice(-20) : before.heads
   // The next turn is compared with now.
-  saveSession(id, { box, folder, seen: uses.at(-1)?.id ?? before.seen, calls, fp: fp ?? undefined, notes: notesNow })
+  saveSession(id, { box, folder, seen: uses.at(-1)?.id ?? before.seen, calls, fp: fp ?? undefined, notes: notesNow, agent: codex ? 'Codex' : 'Claude Code', touched, heads })
   const updated = turn.some((u) => BOARD_TOOL.test(u.name)) || (before.notes !== undefined && before.notes !== notesNow)
   // Already sent back once, nothing written, or the board was updated: let it stop.
   if (input.stop_hook_active || !wrote || updated) return
 
   const what = new Set(turn.map((u) => edited(u, folder)).filter(Boolean))
-  let committed = false
-  if (fp && before.fp) {
-    const diff = fingerprintDiff(before.fp, fp)
-    for (const f of diff.files) what.add(basename(f))
-    committed = diff.committed
-  }
+  for (const f of mine) what.add(basename(f))
+  if (folder) for (const f of generated(folder, [...what])) what.delete(f)
   const shell = !(fp && before.fp) && turn.some(shellWrites)
   if (!what.size && !committed && !shell) return
 

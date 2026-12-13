@@ -1,7 +1,7 @@
-import { ChevronDownIcon, TrashIcon } from '@primer/octicons-react'
+import { ChevronDownIcon } from '@primer/octicons-react'
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
-import { api, deleteBoard, newBoard, renameBoard, switchBoard } from '../sync'
+import { api, deleteBoard, newBoard, renameBoard, saveBoardName, switchBoard } from '../sync'
 
 /** Top-left: the open canvas's name (click to rename) and a menu to switch, add or delete canvases. */
 export function BoardBar() {
@@ -58,7 +58,10 @@ export function BoardBar() {
             placeholder="Name this canvas"
             aria-label="Canvas name"
             onChange={(e) => renameBoard(e.target.value)}
-            onBlur={() => setRenaming(false)}
+            onBlur={() => {
+              setRenaming(false)
+              saveBoardName()
+            }}
             onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && e.currentTarget.blur()}
           />
         </span>
@@ -97,8 +100,7 @@ export function BoardBar() {
                     setMenu(false)
                   }}
                 >
-                  <TrashIcon size={14} />
-                  <span className="tip" role="tooltip">Delete canvas</span>
+                  Delete
                 </button>
               )}
             </div>

@@ -52,7 +52,8 @@ const MIN_H = 260
 export function arrange(board: Board, boxId: string, only?: Set<string>): number {
   const box = board.nodes.find((n) => n.id === boxId)!
   // Headings stay where they are (arranging by heading comes later)
-  const cards = childrenOf(board, boxId).filter((n) => n.type !== 'heading' && (!only || only.has(n.id)))
+  // and so do pinned cards: the person put them there
+  const cards = childrenOf(board, boxId).filter((n) => n.type !== 'heading' && !(n.data as { pinned?: boolean }).pinned && (!only || only.has(n.id)))
   if (!cards.length) return 0
   const rects = cards.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, ...estimateSize(n) }))
   if (only) {
@@ -98,7 +99,7 @@ export function arrange(board: Board, boxId: string, only?: Set<string>): number
  */
 export function stackBoard(board: Board, boxId: string, only?: Set<string>): { kind: string; count: number }[] {
   const box = board.nodes.find((n) => n.id === boxId)!
-  const cards = childrenOf(board, boxId).filter((n) => !only || only.has(n.id))
+  const cards = childrenOf(board, boxId).filter((n) => !(n.data as { pinned?: boolean }).pinned && (!only || only.has(n.id)))
   const rects = cards.map((n) => ({ id: n.id, type: n.type, data: n.data as { kind?: string; guide?: boolean }, x: n.position.x, y: n.position.y, ...estimateSize(n) }))
   const left = only ? Math.min(...rects.map((r) => r.x)) : PAD
   const top = only ? Math.min(...rects.map((r) => r.y)) : HEADER

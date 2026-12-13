@@ -315,11 +315,21 @@ export async function newBoard() {
 }
 
 let renameTimer: ReturnType<typeof setTimeout> | null = null
+let renaming: { id: string; name: string } | null = null
 export function renameBoard(name: string) {
   const { boardId, boards } = useStore.getState()
   useStore.setState({ boards: boards.map((b) => (b.id === boardId ? { ...b, name } : b)) })
+  renaming = { id: boardId, name }
   if (renameTimer) clearTimeout(renameTimer)
-  renameTimer = setTimeout(() => void api('/boards', { op: 'rename', id: boardId, name }), SAVE_DELAY_MS)
+  renameTimer = setTimeout(saveBoardName, SAVE_DELAY_MS)
+}
+/** Save a canvas name still waiting to be sent, now: when its field is left, so a reload right after can't lose it. */
+export function saveBoardName() {
+  if (renameTimer) clearTimeout(renameTimer)
+  renameTimer = null
+  const r = renaming
+  renaming = null
+  if (r) void api('/boards', { op: 'rename', id: r.id, name: r.name })
 }
 
 /** Delete a canvas (the open one by default). Its boards' folders stay where they are. */
@@ -395,6 +405,46 @@ export const openFile = (id: string) => api('/open', { id })
 // ---------- Files ----------
 
 /** Save pending edits, then pick up what the server just wrote (a new file appears). */
+// ---------- The archive ----------
+
+export type Archived = { file: string; kind: string; name: string; text?: string; by?: string; at?: string; archived: string }
+
+/** A board's archived cards (pelota/archive/), the latest first. */
+export const archiveList = (box: string) => api<{ notes: Archived[] }>(`/archive?box=${encodeURIComponent(box)}`).then((r) => r.notes)
+
+/** Bring an archived card back onto its board. Your own doing, so it isn't marked as a change. */
+export async function bringBack(box: string, file: string) {
+  const { id } = await api<{ id: string | null }>('/archive', { op: 'restore', box, file })
+  await reload()
+  if (id) useStore.getState().markSeen(box, [id])
+}
+
+/**
+ * Archive cards: they leave the board and are kept in its pelota/archive/ folder. The toast's
+ * Undo brings them back.
+ */
+export async function archiveCards(ids: string[]) {
+  const store = useStore.getState()
+  const boxOf = new Map(store.nodes.filter((n) => ids.includes(n.id) && n.parentId).map((n) => [n.id, n.parentId!]))
+  try {
+    await flush()
+    const { archived } = await api<{ archived: { box: string; file: string }[] }>('/archive', { op: 'archive', ids })
+    await refresh()
+    for (const [id, box] of boxOf) useStore.getState().markSeen(box, [id])
+    store.showToast(ids.length === 1 ? 'Archived' : `Archived ${ids.length} cards`, {
+      action: {
+        label: 'Undo',
+        run: () =>
+          void (async () => {
+            for (const d of archived) await bringBack(d.box, d.file)
+          })().catch((e: Error) => useStore.getState().showToast(e.message, { tone: 'error' })),
+      },
+    })
+  } catch (e) {
+    store.showToast(e instanceof Error ? e.message : "Couldn't archive that", { tone: 'error' })
+  }
+}
+
 export async function reload() {
   await flush()
   await refresh()

@@ -5,6 +5,7 @@ import { useStore } from '../store'
 import type { FileNode as FileNodeType } from '../types'
 import { ago, conversationTitle, shortAgent } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
+import { CardMenu, PinMark } from '../components/CardMenu'
 import { ChangedMark } from '../components/ChangedMark'
 import { Diagram } from '../components/Diagram'
 
@@ -25,7 +26,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
     e.stopPropagation()
     useStore.getState().setOpenFile(id)
   }
-  const classes = ['file-card', `kind-${data.kind}`, selected && 'is-selected', data.guide && 'is-agents-md']
+  const classes = ['file-card', `kind-${data.kind}`, selected && 'is-selected', data.guide && 'is-agents-md', data.pinned && 'is-pinned']
     .filter(Boolean)
     .join(' ')
 
@@ -33,6 +34,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
     return (
       <div className={classes} onDoubleClick={open} title={data.name}>
         <ChangedMark id={id} />
+        {data.pinned && <PinMark />}
         <NodeResizer isVisible={selected} onResizeStart={() => useStore.getState().checkpoint()} keepAspectRatio minWidth={60} minHeight={40} lineClassName="resize-line" handleClassName="resize-handle" />
         <img src={`/api/file/${encodeURIComponent(data.copyFrom ?? id)}?v=${encodeURIComponent(data.at ?? '')}`} alt={data.name} draggable={false} />
       </div>
@@ -48,6 +50,8 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
     return (
       <div className={classes} onDoubleClick={openIt} title={`${data.name}: double-click to open`}>
         <ChangedMark id={id} />
+        {data.pinned && <PinMark />}
+        {!data.guide && <CardMenu id={id} selected={selected} pinned={data.pinned} onEdit={() => void openFile(id).catch((err: Error) => useStore.getState().showToast(err.message, { tone: 'error' }))} editLabel="Open" />}
         <header>
           <span className="file-icon" aria-hidden>
             📎
@@ -75,6 +79,8 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
   return (
     <div className={`${classes}${data.diagram ? ' has-diagram' : ''}`} onDoubleClick={open}>
       <ChangedMark id={id} />
+      {data.pinned && <PinMark />}
+      {!data.guide && <CardMenu id={id} selected={selected} pinned={data.pinned} onEdit={() => useStore.getState().setOpenFile(id)} editLabel={data.kind === 'conversation' ? 'Open' : 'Edit'} />}
       {data.diagram && <NodeResizer isVisible={selected} onResizeStart={() => useStore.getState().checkpoint()} minWidth={160} minHeight={120} lineClassName="resize-line" handleClassName="resize-handle" />}
       <header>
         <span className="file-icon" aria-hidden>

@@ -12,7 +12,7 @@ const TIDY_OVER = 12;
 const DAY = 864e5;
 /** Whole days since a post-it last changed (0 if unknown). */
 const daysUnchanged = (d, now = Date.now()) => d.edited ? Math.max(0, Math.floor((now - Date.parse(d.edited)) / DAY)) : 0;
-const isStale = (d, now = Date.now()) => daysUnchanged(d, now) >= 7;
+const isStale = (d, now = Date.now()) => !d.pinned && daysUnchanged(d, now) >= 7;
 /** Does this board's set of post-its need tidying, and why (for get_board)? Empty if not. */
 function tidyReason(notes, now = Date.now()) {
 	const stale = notes.filter((n) => isStale(n, now)).length;
@@ -56,7 +56,7 @@ function boxSources(board, boxId) {
 	}));
 }
 const INLINE_TEXT = 2e3;
-const byLine = (d) => `${d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ""}` : ""}${isStale(d) ? `, unchanged ${daysUnchanged(d)} days` : ""}`;
+const byLine = (d) => `${d.pinned ? ", pinned" : ""}${d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ""}` : ""}${isStale(d) ? `, unchanged ${daysUnchanged(d)} days` : ""}`;
 function boxToMarkdown({ board, box }, files, opts = {}) {
 	const { guide = "inline", inlineText = INLINE_TEXT, conversations = 8 } = opts;
 	const { title, folder } = box.data;
@@ -73,10 +73,11 @@ function boxToMarkdown({ board, box }, files, opts = {}) {
 	const headings = kids.filter((n) => n.type === "heading" && !!n.data.text.trim()).sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y);
 	const noteLine = (n) => `- ${n.data.text.trim().replace(/\n+/g, " ")} [id ${n.id}${byLine(n.data)}]`;
 	const under = new Map(notes.map((n) => [n.id, headingOf(headings, n, n.width ?? 160)]));
-	const loose = notes.filter((n) => !under.get(n.id));
+	const pinFirst = (ns) => [...ns].sort((a, b) => Number(!!b.data.pinned) - Number(!!a.data.pinned));
+	const loose = pinFirst(notes.filter((n) => !under.get(n.id)));
 	const sections = headings.map((h) => ({
 		h,
-		notes: notes.filter((n) => under.get(n.id) === h)
+		notes: pinFirst(notes.filter((n) => under.get(n.id) === h))
 	}));
 	const out = [`# ${title || "Untitled"} (Pelota board)`, `Canvas: ${board.name || "Untitled canvas"} · id: ${box.id}`];
 	const rules = agentsMd ? files.text(agentsMd)?.trim() : "";
@@ -88,7 +89,7 @@ function boxToMarkdown({ board, box }, files, opts = {}) {
 		...headings.length ? ["The board has headings; each holds the post-its below it in its column."] : [],
 		...loose.length ? [loose.map(noteLine).join("\n")] : [],
 		...sections.map(({ h, notes: ns }) => `### ${h.data.text.trim()} [heading id ${h.id}]\n\n${ns.length ? ns.map(noteLine).join("\n") : "(none)"}`)
-	].join("\n\n")}${tidyReason(notes.map((n) => n.data)) ? `\n\nThis board needs tidying (${tidyReason(notes.map((n) => n.data))}). When you next update it, call tidy_board and clean it up.` : ""}`);
+	].join("\n\n")}${tidyReason(notes.map((n) => n.data)) ? `\n\nThis board needs tidying (${tidyReason(notes.map((n) => n.data))}). When you next update it, call tidy_board and clean it up.` : ""}${notes.some((n) => n.data.pinned) ? "\n\nThe person pinned the post-its marked \"pinned\": they matter most. Follow them, keep their meaning if you update one, and never archive or remove them." : ""}${box.data.archived ? `\n\n${box.data.archived} archived ${box.data.archived === 1 ? "card is" : "cards are"} kept off the board in pelota/archive/ (post-its, and files the person archived; search finds them, and you can read them there). Archive post-its that are finished or no longer needed in view with archive_note.` : ""}`);
 	if (texts.length) out.push(`## Files\n\n${texts.map((n) => {
 		const body = files.text(n) ?? "";
 		const head = `### ${n.data.name} [id ${n.id}${byLine(n.data)}]\nPath: ${files.path(n)}`;
@@ -104,7 +105,7 @@ function boxToMarkdown({ board, box }, files, opts = {}) {
 	if (mcps.length) out.push(`## MCP servers for this project\n\nWhen Pelota opens an agent on this board, these are connected. Use them for this project's work (for GitHub: its issues, PRs and code), and put what matters on post-its (e.g. the PR you opened).\n\n${mcps.map((s) => `- ${s.name}: ${s.url}${s.token ? ` (token from ${s.token})` : ""}`).join("\n")}`);
 	if (links.length) out.push(`## Links\n\n${links.map((s) => `- ${s.url}`).join("\n")}`);
 	if (talks.length) out.push(`## Past conversations (newest first; read one when you need its detail)\n\n${talks.slice(0, conversations).map((n) => `- ${n.data.name}: ${files.path(n)}${n.data.preview ? `\n  Started with: ${n.data.preview.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.slice(0, 140) ?? ""}` : ""}`).join("\n")}`);
-	if (folder) out.push(`## Folder\n\n${folder}${box.data.missing ? " (missing: ask the person to choose the folder again)" : ""}${box.data.conflict ? "\n\nThe board's layout file (pelota/.board.json or pelota/board.canvas) can't be read, usually a git merge conflict. Tell the person; headings and card places come back once it's fixed." : ""}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/pelota (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`);
+	if (folder) out.push(`## Folder\n\n${folder}${box.data.missing ? " (missing: ask the person to choose the folder again)" : ""}${box.data.conflict ? "\n\nThe board's layout file (pelota/.board.json or pelota/board.canvas) can't be read, usually a git merge conflict. Tell the person; headings and card places come back once it's fixed." : ""}${box.data.newer ? "\n\nThis board was saved by a newer Pelota than this session runs, so where its cards sit, its title and its headings can't be saved from here. Post-its and files still are. Tell the person to update Pelota (npx pelota@latest) and start a new session." : ""}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/pelota (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`);
 	return out.join("\n\n") + "\n";
 }
 
@@ -250,6 +251,37 @@ function whereNow(boxId, folder, trash) {
 }
 
 // server/folders.ts
+/**
+* The layout file's format, as this Pelota writes it. Fields it doesn't know (a newer Pelota's) are
+* kept when it writes (`keepUnknown`), so an agent session still running older code can't erase
+* them. A change an older Pelota can't write around raises this number and sets `format` in the
+* file: older ones then leave the layout alone and say to update (`newer`).
+*/
+const LAYOUT_FORMAT = 1;
+const CARD_KEYS = /* @__PURE__ */ new Set([
+	"id",
+	"x",
+	"y",
+	"w",
+	"h",
+	"by",
+	"at",
+	"session",
+	"pin"
+]);
+const HEADING_KEYS = /* @__PURE__ */ new Set([
+	"h",
+	"text",
+	"x",
+	"y",
+	"w"
+]);
+const META_KEYS = /* @__PURE__ */ new Set([
+	"title",
+	"cards",
+	"headings"
+]);
+const unknownIn = (o, known) => o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([k]) => !known.has(k))) : {};
 const DIR = "pelota";
 const META = `${DIR}/.board.json`;
 const CANVAS = `${DIR}/board.canvas`;
@@ -375,7 +407,12 @@ function freeRel(folder, rel, claimed = /* @__PURE__ */ new Set(), dash = false)
 const XML = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const unXML = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 function noteFile(d) {
-	return `${d.by ? `---\nby: ${d.by.replace(/\n/g, " ")}\n${d.at ? `at: ${d.at}\n` : ""}---\n` : ""}${d.text.trim()}\n`;
+	const lines = [
+		d.by && `by: ${d.by.replace(/\n/g, " ")}`,
+		d.by && d.at && `at: ${d.at}`,
+		d.pinned && "pinned: true"
+	].filter(Boolean);
+	return `${lines.length ? `---\n${lines.join("\n")}\n---\n` : ""}${d.text.trim()}\n`;
 }
 function parseNote(raw) {
 	const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
@@ -386,9 +423,35 @@ function parseNote(raw) {
 	return {
 		text: raw.slice(m[0].length).trim(),
 		...by ? { by } : {},
-		...by && at ? { at } : {}
+		...by && at ? { at } : {},
+		...field("pinned") === "true" ? { pinned: true } : {}
 	};
 }
+/**
+* Where archived cards are kept: plain files beside the board's others, read by no card. Post-its
+* lie in it directly (when, and where each sat, in their front matter); other cards in a subfolder
+* named like the one they came from (archive/documents/…), with when and their layout entry in
+* .board.json's `archived`, since an image can't carry that itself.
+*/
+const ARCHIVE = `${DIR}/archive`;
+const ARCHIVE_SUBS = [
+	"sketches",
+	"links",
+	"mcp",
+	"conversations",
+	...Object.values(FILE_DIRS)
+];
+const archivedFiles = (folder) => {
+	const dir = join(folder, ARCHIVE);
+	return {
+		notes: list(dir).filter((f) => !ignored(f) && /\.(md|txt)$/i.test(f) && isFile(join(dir, f))),
+		cards: ARCHIVE_SUBS.flatMap((sub) => list(join(dir, sub)).filter((f) => !ignored(f) && isFile(join(dir, sub, f))).map((f) => `${sub}/${f}`))
+	};
+};
+const archivedCount = (folder) => {
+	const f = archivedFiles(folder);
+	return f.notes.length + f.cards.length;
+};
 const weblocFile = (url) => `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n\t<key>URL</key>\n\t<string>${XML(url)}</string>\n</dict>\n</plist>\n`;
 /** The URL in a .webloc (XML or binary plist) or a .url file. */
 function parseLink(bytes) {
@@ -743,6 +806,10 @@ function healMerge(folder) {
 			headings: {
 				...ours.headings,
 				...theirs.headings
+			},
+			extra: {
+				...unknownIn(ours, META_KEYS),
+				...unknownIn(theirs, META_KEYS)
 			}
 		}));
 	}
@@ -780,6 +847,34 @@ const unreadable = (folder) => [META, CANVAS].some((rel) => {
 		return false;
 	}
 });
+/** A layout saved by a newer Pelota in a format this one can't write: it's never written over. */
+const newer = (folder) => {
+	const format = readJson$1(join(folder, META))?.format;
+	return typeof format === "number" && format > 1;
+};
+/** What's being written, with the fields of the file as it is that this Pelota doesn't know: the file's own, each card's (by id, so a rename keeps them) and each heading's. */
+function keepUnknown(folder, m) {
+	const raw = readJson$1(join(folder, META));
+	if (!raw || typeof raw !== "object") return m;
+	const byId = /* @__PURE__ */ new Map();
+	for (const c of Object.values(unknownIn(raw.cards, /* @__PURE__ */ new Set()))) {
+		const more = unknownIn(c, CARD_KEYS);
+		if (Object.keys(more).length && typeof c.id === "string") byId.set(c.id, more);
+	}
+	const wasHeadings = unknownIn(raw.headings, /* @__PURE__ */ new Set());
+	return {
+		title: m.title,
+		cards: Object.fromEntries(Object.entries(m.cards).map(([rel, l]) => [rel, {
+			...byId.get(l.id),
+			...l
+		}])),
+		headings: Object.fromEntries(Object.entries(m.headings).map(([id, h]) => [id, {
+			...unknownIn(wasHeadings[id], HEADING_KEYS),
+			...h
+		}])),
+		extra: unknownIn(raw, META_KEYS)
+	};
+}
 /** The board's own file: title and where each card sits. */
 function readMeta(folder) {
 	const m = readJson$1(join(folder, META));
@@ -887,7 +982,9 @@ function readBox(entry, cache, now) {
 			folder,
 			...there ? {} : { missing: true },
 			...conflict ? { conflict: true } : {},
+			...there && !conflict && newer(folder) ? { newer: true } : {},
 			...there && isSample(folder) ? { sample: true } : {},
+			...there && archivedCount(folder) ? { archived: archivedCount(folder) } : {},
 			...inWorkspaces(folder) ? { workspace: true } : {},
 			...entry.agents?.length ? { agents: entry.agents } : {}
 		}
@@ -988,7 +1085,7 @@ function readBox(entry, cache, now) {
 		}
 		if (!match) continue;
 		match.used = true;
-		const { id, x, y, w, h, by, at, session } = match.layout;
+		const { id, x, y, w, h, by, at, session, pin } = match.layout;
 		cards[rel] = {
 			id,
 			x,
@@ -997,7 +1094,8 @@ function readBox(entry, cache, now) {
 			...h ? { h } : {},
 			...by ? { by } : {},
 			...at ? { at } : {},
-			...session ? { session } : {}
+			...session ? { session } : {},
+			...pin ? { pin } : {}
 		};
 		dirty = true;
 	}
@@ -1040,6 +1138,7 @@ function readBox(entry, cache, now) {
 			...readCard(folder, rel, id, layout, st, rel === guideRel),
 			parentId: entry.id
 		};
+		if (layout?.pin && node.type !== "idea" && node.type !== "heading" && node.type !== "primer") node.data.pinned = true;
 		if (rel === guideRel && !guide && node.type === "file") node.data = {
 			...node.data,
 			preview: "",
@@ -1272,13 +1371,15 @@ const layoutOf = (n) => {
 		...sized && n.height !== void 0 ? { h: Math.round(n.height) } : {},
 		...f?.by ? { by: f.by } : {},
 		...f?.by && f.at ? { at: f.at } : {},
-		...f?.session ? { session: f.session } : {}
+		...f?.session ? { session: f.session } : {},
+		...n.type !== "idea" && n.data.pinned ? { pin: true } : {}
 	};
 };
 const metaJson = (m) => `${JSON.stringify({
 	title: m.title,
 	cards: Object.fromEntries(Object.keys(m.cards).sort().map((k) => [k, m.cards[k]])),
-	...Object.keys(m.headings).length ? { headings: Object.fromEntries(Object.keys(m.headings).sort().map((k) => [k, m.headings[k]])) } : {}
+	...Object.keys(m.headings).length ? { headings: Object.fromEntries(Object.keys(m.headings).sort().map((k) => [k, m.headings[k]])) } : {},
+	...m.extra
 }, null, 1)}\n`;
 /**
 * Write a changed state back: each board's cards into its folder (new ones get files, changed
@@ -1469,14 +1570,14 @@ function writeBox(box, board, o) {
 		trash(o.cache, box.id, id, folder, loc.rel, o.now);
 	}
 	for (const [id, t] of Object.entries(bc.trashed)) if (o.now - t.at > TRASH_KEEP_MS) delete bc.trashed[id];
-	if (unreadable(folder)) return;
+	if (unreadable(folder) || newer(folder)) return;
 	const was = readMeta(folder);
 	const before = /* @__PURE__ */ new Set([...Object.values(was.cards).map((l) => l.id), ...Object.keys(was.headings)]);
-	writeIfChanged(join(folder, META), metaJson({
+	writeIfChanged(join(folder, META), metaJson(keepUnknown(folder, {
 		title: box.data.title,
 		cards,
 		headings
-	}));
+	})));
 	writeCanvas(folder, box, placed, before);
 }
 /**
@@ -1927,6 +2028,50 @@ function saveSession(id, s) {
 	mkdirSync(dir(), { recursive: true });
 	writeFileSync(fileOf$1(id), JSON.stringify(s));
 }
+/** How long after its last turn a session still counts as working in its folder. */
+const ACTIVE_MS = 18e5;
+/**
+* The other agent sessions working in a board's folder: those whose last turn there (or start) was
+* in the last half hour. `self` is the asking session's id, left out; without it, every session.
+*/
+function sessionsIn(folder, self, now = Date.now()) {
+	const out = [];
+	const mine = self ? fileOf$1(self) : "";
+	try {
+		for (const f of readdirSync(dir())) {
+			const p = join(dir(), f);
+			if (p === mine) continue;
+			const at = statSync(p).mtimeMs;
+			if (now - at > ACTIVE_MS) continue;
+			const s = JSON.parse(readFileSync(p, "utf8"));
+			if (s.folder === folder && s.agent) out.push({
+				agent: s.agent,
+				at,
+				touched: s.touched ?? {},
+				heads: s.heads ?? []
+			});
+		}
+	} catch {}
+	return out.sort((a, b) => b.at - a.at);
+}
+const listed = (files, max = 6) => files.length > max ? `${files.slice(0, max).join(", ")} and ${files.length - max} more` : files.join(", ");
+const minutesAgo = (at, now) => {
+	const m = Math.round((now - at) / 6e4);
+	return m < 1 ? "just now" : `${m} min ago`;
+};
+/**
+* For an agent: who else is working in this folder and which files they changed, so it doesn't take
+* their uncommitted work for its own. Empty when nobody is.
+*/
+function workingHere(folder, self, now = Date.now()) {
+	const others = sessionsIn(folder, self, now);
+	if (!others.length) return "";
+	const lines = others.map((o) => {
+		const files = Object.keys(o.touched);
+		return `- ${o.agent}, active ${minutesAgo(o.at, now)}${files.length ? `: changed ${listed(files)}` : ""}`;
+	});
+	return `## Also working here\n\n${self ? "Other agent sessions are working in this folder" : "Agent sessions working in this folder in the last half hour (one may be yours)"}. Changes to these files may be theirs: don't revert, rewrite or commit them as your own without asking the person.\n\n${lines.join("\n")}`;
+}
 /** Forget sessions untouched for a week. */
 function pruneSessions() {
 	try {
@@ -2053,17 +2198,29 @@ function snapshot(folder) {
 		files
 	} : null;
 }
-/** The board's post-its as files (name, size, time): any change means the board was updated. */
+/** What an agent writes on a board: post-its, documents, images, files, sketches, links, MCP servers. Not conversations (saved by themselves) or the layout (moving cards). */
+const BOARD_DIRS = [
+	"notes",
+	"documents",
+	"images",
+	"files",
+	"sketches",
+	"links",
+	"mcp"
+];
+/** The board's cards as files (name, size, time): any change means the board was updated. */
 function notesPrint(folder) {
-	const dir = join(folder, "pelota", "notes");
-	try {
-		return readdirSync(dir).sort().map((f) => {
-			const st = statSync(join(dir, f));
-			return `${f}:${st.size}:${Math.round(st.mtimeMs)}`;
-		}).join("\n");
-	} catch {
-		return "";
+	const lines = [];
+	for (const d of BOARD_DIRS) {
+		const dir = join(folder, "pelota", d);
+		try {
+			for (const f of readdirSync(dir).sort()) {
+				const st = statSync(join(dir, f));
+				if (st.isFile()) lines.push(`${d}/${f}:${st.size}:${Math.round(st.mtimeMs)}`);
+			}
+		} catch {}
 	}
+	return lines.join("\n");
 }
 /** A Codex hook: its transcript is a Codex rollout file. */
 const fromCodex = (transcript) => !!transcript && /\/rollout-[^/]+\.jsonl$/.test(transcript);
@@ -2161,6 +2318,7 @@ function remember(input, box, folder) {
 			folder,
 			seen,
 			calls,
+			agent: fromCodex(input.transcript_path) ? "Codex" : "Claude Code",
 			fp: folder && fingerprint(folder) || void 0,
 			notes: folder ? notesPrint(folder) : void 0
 		});
@@ -2183,13 +2341,17 @@ function main() {
 	let context;
 	if (ref) {
 		remember(input, ref.box.id, ref.box.data.folder);
-		context = [`This session is for the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`, `Keep this board current as you work, so the next agent (any tool) can continue: add a post-it (pelota add_note, board "${ref.box.id}") for each decision or next step, update ones that changed, and remove ones that are done. Do it before you finish.`].join("\n");
+		context = [`This session is for the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`, `Keep this board current as you work, so the next agent (any tool) can continue: add a post-it (pelota add_note, board "${ref.box.id}") for each decision or next step, update ones that changed, archive ones that are finished (archive_note: they're kept, off the board), and remove ones that were wrong. Do it before you finish.`].join("\n");
 		const codex = fromCodex(input.transcript_path);
 		let since = "";
 		try {
 			since = sinceLastSession(ref, codex ? "Codex" : "Claude Code");
 		} catch {}
 		if (since) context += `\n\n${since}`;
+		try {
+			const others = workingHere(ref.box.data.folder, input.session_id ?? input.transcript_path);
+			if (others) context += `\n\n${others}`;
+		} catch {}
 		const loaded = agentLoadsGuide(ref, cwd, codex);
 		let board = boxMarkdown(state, ref, { guide: loaded ? "loaded" : "inline" });
 		if (context.length + board.length > BUDGET) board = boxMarkdown(state, ref, {

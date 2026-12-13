@@ -10,7 +10,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { BoxRef, PrimerState } from '../src/model.ts'
 import { mutate, readState } from './db.ts'
-import { pathOfCard } from './folders.ts'
+import { archivedSession, pathOfCard } from './folders.ts'
 import { putFile } from './files.ts'
 import { boxForFolder, findBox } from './ops.ts'
 
@@ -133,6 +133,8 @@ const fileName = (agent: string, at: Date) => {
 export function saveConversation(boxId: string, agent: string, session: string, started: Date, turns: Turn[]) {
   if (!turns.some((t) => t.who === 'You')) return null // nothing the person said: not worth a file
   const md = toMarkdown(agent, started, turns)
+  // The person archived this session's conversation: it isn't saved onto the board again.
+  if (archivedSession(findBox(readState(), boxId).box.data.folder, session)) return null
   // Already saved as it is (Pelota catching up after a restart): leave the file and card alone.
   const state = readState()
   const saved = findBox(state, boxId).board.nodes.find((n) => n.type === 'file' && n.data.session === session)

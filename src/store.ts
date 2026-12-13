@@ -11,7 +11,7 @@ import { loadAgentsIn, saveAgentsIn, type AgentsIn } from './panel'
 /** An agent running in the panel (server/terminal.ts). */
 export type TermInfo = { id: string; box: string; agent: string; title: string; exited: boolean }
 
-export type Toast = { id: string; message: string; undo?: AppNode[]; tone?: 'error' }
+export type Toast = { id: string; message: string; undo?: AppNode[]; tone?: 'error'; action?: { label: string; run: () => void } }
 export type BoardMeta = { id: string; name: string }
 
 /**
@@ -69,7 +69,7 @@ type Store = {
   setDropTarget: (id: string | null) => void
   setOpenFile: (id: string | null) => void
   setTool: (tool: 'select' | 'pencil') => void
-  showToast: (message: string, opts?: { undo?: AppNode[]; tone?: 'error' }) => void
+  showToast: (message: string, opts?: { undo?: AppNode[]; tone?: 'error'; action?: { label: string; run: () => void } }) => void
   dismissToast: () => void
   undoToast: () => void
   /** Take a board's cards (or only `ids`) as seen as they are now; a board not seen before takes all. */
@@ -77,6 +77,8 @@ type Store = {
 
   addIdea: (position: XYPosition, parentId?: string) => string
   updateIdea: (id: string, text: string) => void
+  /** Pin cards, or unpin them when they all are: pinned ones don't fade, and Tidy, Stack and agents leave them where they are. */
+  togglePin: (ids: string[]) => void
   addHeading: (position: XYPosition, parentId: string) => string
   updateHeading: (id: string, text: string) => void
   addSource: (position: XYPosition, parentId?: string, data?: SourceData) => string
@@ -129,6 +131,9 @@ const shape = (nodes: AppNode[]) =>
   JSON.stringify(nodes.map((n) => [n.id, n.parentId, Math.round(n.position.x), Math.round(n.position.y), n.width, n.height, n.data]))
 
 /** What Tidy can arrange: two or more selected cards on one board, or two or more boards (not both). */
+/** The person pinned this card. */
+export const isPinned = (n: AppNode) => !!(n.data as { pinned?: boolean }).pinned
+
 export function tidyable(nodes: AppNode[]): AppNode[] | null {
   const sel = nodes.filter((n) => n.selected)
   if (sel.length < 2) return null
@@ -310,8 +315,9 @@ export const useStore = create<Store>()((set, get) => ({
   },
   tidySelection: () => {
     const before = get().nodes
-    const cards = tidyable(before)
-    if (!cards) return false
+    // Pinned post-its stay where the person put them
+    const cards = tidyable(before)?.filter((n) => !isPinned(n))
+    if (!cards || cards.length < 2) return false
     const boards = cards[0]!.type === 'primer'
     const at = tidy(
       cards.map((n) => {
@@ -336,7 +342,7 @@ export const useStore = create<Store>()((set, get) => ({
   },
   stackSelection: () => {
     const before = get().nodes
-    const cards = tidyable(before)?.filter((n) => n.type !== 'heading')
+    const cards = tidyable(before)?.filter((n) => n.type !== 'heading' && !isPinned(n))
     if (!cards || cards.length < 2 || cards[0]!.type === 'primer') return false
     const box = before.find((n) => n.id === cards[0]!.parentId)
     const rects = cards.map((n) => {
@@ -393,7 +399,23 @@ export const useStore = create<Store>()((set, get) => ({
   updateHeading: (id, text) => set({ nodes: get().nodes.map((n) => (n.id === id && n.type === 'heading' ? { ...n, data: { text } } : n)) }),
   // Editing a post-it makes it yours.
   updateIdea: (id, text) =>
-    set({ nodes: get().nodes.map((n) => (n.id === id && n.type === 'idea' ? { ...n, data: { text } } : n)) }),
+    // An edit makes it yours (the agent's signature goes); a pin stays
+    set({ nodes: get().nodes.map((n) => (n.id === id && n.type === 'idea' ? { ...n, data: { text, ...(n.data.pinned ? { pinned: true } : {}) } } : n)) }),
+  togglePin: (ids) => {
+    const pinnable = (n: AppNode) => ids.includes(n.id) && (n.type === 'idea' || n.type === 'file' || n.type === 'drawing' || n.type === 'source')
+    const picked = get().nodes.filter(pinnable)
+    if (!picked.length) return
+    get().checkpoint()
+    // Pin them all unless they all are already
+    const pin = !picked.every(isPinned)
+    set({
+      nodes: get().nodes.map((n) => {
+        if (!pinnable(n)) return n
+        const { pinned: _was, ...rest } = n.data as { pinned?: boolean }
+        return { ...n, data: pin ? { ...rest, pinned: true } : rest } as AppNode
+      }),
+    })
+  },
   addSource: (position, parentId, data) => {
     get().checkpoint()
     const id = newId()

@@ -162,6 +162,37 @@ function whereNow(boxId, folder, trash) {
 }
 
 // server/folders.ts
+/**
+* The layout file's format, as this Pelota writes it. Fields it doesn't know (a newer Pelota's) are
+* kept when it writes (`keepUnknown`), so an agent session still running older code can't erase
+* them. A change an older Pelota can't write around raises this number and sets `format` in the
+* file: older ones then leave the layout alone and say to update (`newer`).
+*/
+const LAYOUT_FORMAT = 1;
+const CARD_KEYS = /* @__PURE__ */ new Set([
+	"id",
+	"x",
+	"y",
+	"w",
+	"h",
+	"by",
+	"at",
+	"session",
+	"pin"
+]);
+const HEADING_KEYS = /* @__PURE__ */ new Set([
+	"h",
+	"text",
+	"x",
+	"y",
+	"w"
+]);
+const META_KEYS = /* @__PURE__ */ new Set([
+	"title",
+	"cards",
+	"headings"
+]);
+const unknownIn = (o, known) => o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([k]) => !known.has(k))) : {};
 const DIR = "pelota";
 const META = `${DIR}/.board.json`;
 const CANVAS = `${DIR}/board.canvas`;
@@ -287,7 +318,12 @@ function freeRel(folder, rel, claimed = /* @__PURE__ */ new Set(), dash = false)
 const XML = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const unXML = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 function noteFile(d) {
-	return `${d.by ? `---\nby: ${d.by.replace(/\n/g, " ")}\n${d.at ? `at: ${d.at}\n` : ""}---\n` : ""}${d.text.trim()}\n`;
+	const lines = [
+		d.by && `by: ${d.by.replace(/\n/g, " ")}`,
+		d.by && d.at && `at: ${d.at}`,
+		d.pinned && "pinned: true"
+	].filter(Boolean);
+	return `${lines.length ? `---\n${lines.join("\n")}\n---\n` : ""}${d.text.trim()}\n`;
 }
 function parseNote(raw) {
 	const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
@@ -298,9 +334,35 @@ function parseNote(raw) {
 	return {
 		text: raw.slice(m[0].length).trim(),
 		...by ? { by } : {},
-		...by && at ? { at } : {}
+		...by && at ? { at } : {},
+		...field("pinned") === "true" ? { pinned: true } : {}
 	};
 }
+/**
+* Where archived cards are kept: plain files beside the board's others, read by no card. Post-its
+* lie in it directly (when, and where each sat, in their front matter); other cards in a subfolder
+* named like the one they came from (archive/documents/…), with when and their layout entry in
+* .board.json's `archived`, since an image can't carry that itself.
+*/
+const ARCHIVE = `${DIR}/archive`;
+const ARCHIVE_SUBS = [
+	"sketches",
+	"links",
+	"mcp",
+	"conversations",
+	...Object.values(FILE_DIRS)
+];
+const archivedFiles = (folder) => {
+	const dir = join(folder, ARCHIVE);
+	return {
+		notes: list(dir).filter((f) => !ignored(f) && /\.(md|txt)$/i.test(f) && isFile(join(dir, f))),
+		cards: ARCHIVE_SUBS.flatMap((sub) => list(join(dir, sub)).filter((f) => !ignored(f) && isFile(join(dir, sub, f))).map((f) => `${sub}/${f}`))
+	};
+};
+const archivedCount = (folder) => {
+	const f = archivedFiles(folder);
+	return f.notes.length + f.cards.length;
+};
 const weblocFile = (url) => `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n\t<key>URL</key>\n\t<string>${XML(url)}</string>\n</dict>\n</plist>\n`;
 /** The URL in a .webloc (XML or binary plist) or a .url file. */
 function parseLink(bytes) {
@@ -648,6 +710,10 @@ function healMerge(folder) {
 			headings: {
 				...ours.headings,
 				...theirs.headings
+			},
+			extra: {
+				...unknownIn(ours, META_KEYS),
+				...unknownIn(theirs, META_KEYS)
 			}
 		}));
 	}
@@ -685,6 +751,34 @@ const unreadable = (folder) => [META, CANVAS].some((rel) => {
 		return false;
 	}
 });
+/** A layout saved by a newer Pelota in a format this one can't write: it's never written over. */
+const newer = (folder) => {
+	const format = readJson$1(join(folder, META))?.format;
+	return typeof format === "number" && format > 1;
+};
+/** What's being written, with the fields of the file as it is that this Pelota doesn't know: the file's own, each card's (by id, so a rename keeps them) and each heading's. */
+function keepUnknown(folder, m) {
+	const raw = readJson$1(join(folder, META));
+	if (!raw || typeof raw !== "object") return m;
+	const byId = /* @__PURE__ */ new Map();
+	for (const c of Object.values(unknownIn(raw.cards, /* @__PURE__ */ new Set()))) {
+		const more = unknownIn(c, CARD_KEYS);
+		if (Object.keys(more).length && typeof c.id === "string") byId.set(c.id, more);
+	}
+	const wasHeadings = unknownIn(raw.headings, /* @__PURE__ */ new Set());
+	return {
+		title: m.title,
+		cards: Object.fromEntries(Object.entries(m.cards).map(([rel, l]) => [rel, {
+			...byId.get(l.id),
+			...l
+		}])),
+		headings: Object.fromEntries(Object.entries(m.headings).map(([id, h]) => [id, {
+			...unknownIn(wasHeadings[id], HEADING_KEYS),
+			...h
+		}])),
+		extra: unknownIn(raw, META_KEYS)
+	};
+}
 /** The board's own file: title and where each card sits. */
 function readMeta(folder) {
 	const m = readJson$1(join(folder, META));
@@ -792,7 +886,9 @@ function readBox(entry, cache, now) {
 			folder,
 			...there ? {} : { missing: true },
 			...conflict ? { conflict: true } : {},
+			...there && !conflict && newer(folder) ? { newer: true } : {},
 			...there && isSample(folder) ? { sample: true } : {},
+			...there && archivedCount(folder) ? { archived: archivedCount(folder) } : {},
 			...inWorkspaces(folder) ? { workspace: true } : {},
 			...entry.agents?.length ? { agents: entry.agents } : {}
 		}
@@ -893,7 +989,7 @@ function readBox(entry, cache, now) {
 		}
 		if (!match) continue;
 		match.used = true;
-		const { id, x, y, w, h, by, at, session } = match.layout;
+		const { id, x, y, w, h, by, at, session, pin } = match.layout;
 		cards[rel] = {
 			id,
 			x,
@@ -902,7 +998,8 @@ function readBox(entry, cache, now) {
 			...h ? { h } : {},
 			...by ? { by } : {},
 			...at ? { at } : {},
-			...session ? { session } : {}
+			...session ? { session } : {},
+			...pin ? { pin } : {}
 		};
 		dirty = true;
 	}
@@ -945,6 +1042,7 @@ function readBox(entry, cache, now) {
 			...readCard(folder, rel, id, layout, st, rel === guideRel),
 			parentId: entry.id
 		};
+		if (layout?.pin && node.type !== "idea" && node.type !== "heading" && node.type !== "primer") node.data.pinned = true;
 		if (rel === guideRel && !guide && node.type === "file") node.data = {
 			...node.data,
 			preview: "",
@@ -1177,13 +1275,15 @@ const layoutOf = (n) => {
 		...sized && n.height !== void 0 ? { h: Math.round(n.height) } : {},
 		...f?.by ? { by: f.by } : {},
 		...f?.by && f.at ? { at: f.at } : {},
-		...f?.session ? { session: f.session } : {}
+		...f?.session ? { session: f.session } : {},
+		...n.type !== "idea" && n.data.pinned ? { pin: true } : {}
 	};
 };
 const metaJson = (m) => `${JSON.stringify({
 	title: m.title,
 	cards: Object.fromEntries(Object.keys(m.cards).sort().map((k) => [k, m.cards[k]])),
-	...Object.keys(m.headings).length ? { headings: Object.fromEntries(Object.keys(m.headings).sort().map((k) => [k, m.headings[k]])) } : {}
+	...Object.keys(m.headings).length ? { headings: Object.fromEntries(Object.keys(m.headings).sort().map((k) => [k, m.headings[k]])) } : {},
+	...m.extra
 }, null, 1)}\n`;
 /**
 * Write a changed state back: each board's cards into its folder (new ones get files, changed
@@ -1374,14 +1474,14 @@ function writeBox(box, board, o) {
 		trash(o.cache, box.id, id, folder, loc.rel, o.now);
 	}
 	for (const [id, t] of Object.entries(bc.trashed)) if (o.now - t.at > TRASH_KEEP_MS) delete bc.trashed[id];
-	if (unreadable(folder)) return;
+	if (unreadable(folder) || newer(folder)) return;
 	const was = readMeta(folder);
 	const before = /* @__PURE__ */ new Set([...Object.values(was.cards).map((l) => l.id), ...Object.keys(was.headings)]);
-	writeIfChanged(join(folder, META), metaJson({
+	writeIfChanged(join(folder, META), metaJson(keepUnknown(folder, {
 		title: box.data.title,
 		cards,
 		headings
-	}));
+	})));
 	writeCanvas(folder, box, placed, before);
 }
 /**
@@ -1824,6 +1924,32 @@ function saveSession(id, s) {
 	mkdirSync(dir(), { recursive: true });
 	writeFileSync(fileOf(id), JSON.stringify(s));
 }
+/** How long after its last turn a session still counts as working in its folder. */
+const ACTIVE_MS = 18e5;
+/**
+* The other agent sessions working in a board's folder: those whose last turn there (or start) was
+* in the last half hour. `self` is the asking session's id, left out; without it, every session.
+*/
+function sessionsIn(folder, self, now = Date.now()) {
+	const out = [];
+	const mine = self ? fileOf(self) : "";
+	try {
+		for (const f of readdirSync(dir())) {
+			const p = join(dir(), f);
+			if (p === mine) continue;
+			const at = statSync(p).mtimeMs;
+			if (now - at > ACTIVE_MS) continue;
+			const s = JSON.parse(readFileSync(p, "utf8"));
+			if (s.folder === folder && s.agent) out.push({
+				agent: s.agent,
+				at,
+				touched: s.touched ?? {},
+				heads: s.heads ?? []
+			});
+		}
+	} catch {}
+	return out.sort((a, b) => b.at - a.at);
+}
 const CODEX_CALLS = /* @__PURE__ */ new Set([
 	"function_call",
 	"custom_tool_call",
@@ -1851,6 +1977,75 @@ function toolUses(file) {
 		});
 	}
 	return uses;
+}
+/** How long a background command is waited for before the board is asked about anyway (a dev server never finishes). */
+const WAIT_MS = 12e5;
+/**
+* Claude Code is still waiting for a background command it started (it's invoked again when that
+* finishes, so it isn't done yet): one started in the last 20 minutes with no notification since.
+*/
+function waiting(file, now = Date.now()) {
+	const started = /* @__PURE__ */ new Map();
+	for (const line of jsonLines(file)) {
+		if (line.isSidechain) continue;
+		const content = line.message?.content;
+		if (line.type === "assistant" && Array.isArray(content)) {
+			for (const p of content) if (p.type === "tool_use" && p.id && p.input?.run_in_background === true) started.set(p.id, Date.parse(String(line.timestamp ?? "")) || now);
+		} else if (line.type === "user" && started.size) {
+			const text = typeof content === "string" ? content : JSON.stringify(content ?? "");
+			if (!text.includes("<task-notification>")) continue;
+			for (const m of text.matchAll(/<tool-use-id>([^<]+)<\/tool-use-id>/g)) started.delete(m[1]);
+		}
+	}
+	return [...started.values()].some((at) => now - at < WAIT_MS);
+}
+/** Files nobody writes by hand, whatever the project: lockfiles, source maps, minified bundles. */
+const GENERATED = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|Gemfile\.lock|poetry\.lock|uv\.lock|composer\.lock)$|\.map$|\.min\.(js|css)$/;
+/**
+* The changed files that are build outputs, not work to note on the board: the usual ones by name,
+* and in git those the project marks `linguist-generated` in .gitattributes (as GitHub reads it).
+*/
+function generated(folder, files) {
+	const out = new Set(files.filter((f) => GENERATED.test(f)));
+	const rest = files.filter((f) => !out.has(f));
+	if (!rest.length) return out;
+	try {
+		const root = execFileSync("git", [
+			"--no-optional-locks",
+			"-C",
+			folder,
+			"rev-parse",
+			"--show-toplevel"
+		], {
+			encoding: "utf8",
+			stdio: [
+				"ignore",
+				"pipe",
+				"ignore"
+			],
+			timeout: 4e3
+		}).trim();
+		const parts = execFileSync("git", [
+			"--no-optional-locks",
+			"-C",
+			root,
+			"check-attr",
+			"-z",
+			"--stdin",
+			"linguist-generated"
+		], {
+			encoding: "utf8",
+			input: rest.join("\0") + "\0",
+			stdio: [
+				"pipe",
+				"pipe",
+				"ignore"
+			],
+			timeout: 4e3
+		}).split("\0");
+		for (let i = 0; i + 2 < parts.length; i += 3) if (parts[i + 2] === "set" || parts[i + 2] === "true") out.add(parts[i]);
+	} catch {}
+	return out;
 }
 /**
 * The folder's files as they are now, without pelota/: git's working tree (read-only, no index
@@ -1948,24 +2143,36 @@ function fingerprintDiff(a, b) {
 		committed: a.head !== b.head
 	};
 }
-/** The board's post-its as files (name, size, time): any change means the board was updated. */
+/** What an agent writes on a board: post-its, documents, images, files, sketches, links, MCP servers. Not conversations (saved by themselves) or the layout (moving cards). */
+const BOARD_DIRS = [
+	"notes",
+	"documents",
+	"images",
+	"files",
+	"sketches",
+	"links",
+	"mcp"
+];
+/** The board's cards as files (name, size, time): any change means the board was updated. */
 function notesPrint(folder) {
-	const dir = join(folder, "pelota", "notes");
-	try {
-		return readdirSync(dir).sort().map((f) => {
-			const st = statSync(join(dir, f));
-			return `${f}:${st.size}:${Math.round(st.mtimeMs)}`;
-		}).join("\n");
-	} catch {
-		return "";
+	const lines = [];
+	for (const d of BOARD_DIRS) {
+		const dir = join(folder, "pelota", d);
+		try {
+			for (const f of readdirSync(dir).sort()) {
+				const st = statSync(join(dir, f));
+				if (st.isFile()) lines.push(`${d}/${f}:${st.size}:${Math.round(st.mtimeMs)}`);
+			}
+		} catch {}
 	}
+	return lines.join("\n");
 }
 /** A Codex hook: its transcript is a Codex rollout file. */
 const fromCodex = (transcript) => !!transcript && /\/rollout-[^/]+\.jsonl$/.test(transcript);
 
 // server/stop.ts
-/** Tools that change post-its, under any name Pelota's MCP server has. */
-const BOARD_TOOL = /^mcp__.*pelota.*__(add_note|update_note|remove_note)$/;
+/** Tools that change what's on the board, under any name Pelota's MCP server has. */
+const BOARD_TOOL = /^mcp__.*pelota.*__(add_note|update_note|remove_note|move_note|write_file|add_source|add_heading)$/;
 const EDIT_TOOLS = /* @__PURE__ */ new Set([
 	"Edit",
 	"Write",
@@ -1996,6 +2203,7 @@ function main() {
 	const turn = uses.slice(seen + 1);
 	const wrote = codex ? calls > (before.calls ?? 0) : turn.some((u) => EDIT_TOOLS.has(u.name) || u.name === "Bash");
 	if (!wrote && !before.folder) return;
+	if (!codex && !input.stop_hook_active && waiting(input.transcript_path)) return;
 	let state;
 	let { box, folder } = before;
 	if (!folder && !box) {
@@ -2006,23 +2214,36 @@ function main() {
 	}
 	const fp = folder ? fingerprint(folder) : null;
 	const notesNow = folder ? notesPrint(folder) : void 0;
+	const mine = [];
+	let committed = false;
+	if (fp && before.fp && folder && wrote) {
+		const diff = fingerprintDiff(before.fp, fp);
+		const others = sessionsIn(folder, id);
+		const built = generated(folder, diff.files);
+		for (const f of diff.files) if (!built.has(f) && !others.some((o) => o.touched[f] === (fp.files[f] ?? "clean"))) mine.push(f);
+		committed = diff.committed && !others.some((o) => o.heads.includes(fp.head));
+	}
+	const touched = {
+		...before.touched,
+		...Object.fromEntries(mine.map((f) => [f, fp.files[f] ?? "clean"]))
+	};
+	const heads = committed ? [...before.heads ?? [], fp.head].slice(-20) : before.heads;
 	saveSession(id, {
 		box,
 		folder,
 		seen: uses.at(-1)?.id ?? before.seen,
 		calls,
 		fp: fp ?? void 0,
-		notes: notesNow
+		notes: notesNow,
+		agent: codex ? "Codex" : "Claude Code",
+		touched,
+		heads
 	});
 	const updated = turn.some((u) => BOARD_TOOL.test(u.name)) || before.notes !== void 0 && before.notes !== notesNow;
 	if (input.stop_hook_active || !wrote || updated) return;
 	const what = new Set(turn.map((u) => edited(u, folder)).filter(Boolean));
-	let committed = false;
-	if (fp && before.fp) {
-		const diff = fingerprintDiff(before.fp, fp);
-		for (const f of diff.files) what.add(basename(f));
-		committed = diff.committed;
-	}
+	for (const f of mine) what.add(basename(f));
+	if (folder) for (const f of generated(folder, [...what])) what.delete(f);
 	const shell = !(fp && before.fp) && turn.some(shellWrites);
 	if (!what.size && !committed && !shell) return;
 	state ??= readState();

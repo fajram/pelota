@@ -12,7 +12,20 @@ export type Use = { id: string; name: string; input: Record<string, unknown> }
 /** A git working tree at one moment: the commit, and each changed file's status, size and time. */
 export type Fingerprint = { head: string; files: Record<string, string> }
 
-export type Session = { box?: string; folder?: string; seen?: string; fp?: Fingerprint; notes?: string; calls?: number }
+export type Session = {
+  box?: string
+  folder?: string
+  seen?: string
+  fp?: Fingerprint
+  notes?: string
+  calls?: number
+  /** Claude Code or Codex. */
+  agent?: string
+  /** The files this session's turns changed, each as it was left (its fingerprint then, or `clean` once committed). */
+  touched?: Record<string, string>
+  /** The commits this session's turns made. */
+  heads?: string[]
+}
 
 const WEEK = 7 * 24 * 3600 * 1000
 const dir = () => join(pelotaHome(), 'sessions')
@@ -29,6 +42,54 @@ export function loadSession(id: string): Session {
 export function saveSession(id: string, s: Session) {
   mkdirSync(dir(), { recursive: true })
   writeFileSync(fileOf(id), JSON.stringify(s))
+}
+
+/** How long after its last turn a session still counts as working in its folder. */
+const ACTIVE_MS = 30 * 60 * 1000
+
+export type Other = { agent: string; at: number; touched: Record<string, string>; heads: string[] }
+
+/**
+ * The other agent sessions working in a board's folder: those whose last turn there (or start) was
+ * in the last half hour. `self` is the asking session's id, left out; without it, every session.
+ */
+export function sessionsIn(folder: string, self?: string, now = Date.now()): Other[] {
+  const out: Other[] = []
+  const mine = self ? fileOf(self) : ''
+  try {
+    for (const f of readdirSync(dir())) {
+      const p = join(dir(), f)
+      if (p === mine) continue
+      const at = statSync(p).mtimeMs
+      if (now - at > ACTIVE_MS) continue
+      const s = JSON.parse(readFileSync(p, 'utf8')) as Session
+      if (s.folder === folder && s.agent) out.push({ agent: s.agent, at, touched: s.touched ?? {}, heads: s.heads ?? [] })
+    }
+  } catch {
+    // no sessions yet
+  }
+  return out.sort((a, b) => b.at - a.at)
+}
+
+const listed = (files: string[], max = 6) => (files.length > max ? `${files.slice(0, max).join(', ')} and ${files.length - max} more` : files.join(', '))
+const minutesAgo = (at: number, now: number) => {
+  const m = Math.round((now - at) / 60000)
+  return m < 1 ? 'just now' : `${m} min ago`
+}
+
+/**
+ * For an agent: who else is working in this folder and which files they changed, so it doesn't take
+ * their uncommitted work for its own. Empty when nobody is.
+ */
+export function workingHere(folder: string, self?: string, now = Date.now()): string {
+  const others = sessionsIn(folder, self, now)
+  if (!others.length) return ''
+  const lines = others.map((o) => {
+    const files = Object.keys(o.touched)
+    return `- ${o.agent}, active ${minutesAgo(o.at, now)}${files.length ? `: changed ${listed(files)}` : ''}`
+  })
+  const whose = self ? 'Other agent sessions are working in this folder' : 'Agent sessions working in this folder in the last half hour (one may be yours)'
+  return `## Also working here\n\n${whose}. Changes to these files may be theirs: don't revert, rewrite or commit them as your own without asking the person.\n\n${lines.join('\n')}`
 }
 
 /** Forget sessions untouched for a week. */
@@ -66,6 +127,53 @@ export function toolUses(file: string): Use[] {
     }
   }
   return uses
+}
+
+/** How long a background command is waited for before the board is asked about anyway (a dev server never finishes). */
+const WAIT_MS = 20 * 60 * 1000
+
+/**
+ * Claude Code is still waiting for a background command it started (it's invoked again when that
+ * finishes, so it isn't done yet): one started in the last 20 minutes with no notification since.
+ */
+export function waiting(file: string, now = Date.now()): boolean {
+  const started = new Map<string, number>()
+  for (const line of jsonLines(file)) {
+    if (line.isSidechain) continue
+    const content = (line.message as { content?: unknown } | undefined)?.content
+    if (line.type === 'assistant' && Array.isArray(content)) {
+      for (const p of content as { type?: string; id?: string; input?: Record<string, unknown> }[]) {
+        if (p.type === 'tool_use' && p.id && p.input?.run_in_background === true) started.set(p.id, Date.parse(String(line.timestamp ?? '')) || now)
+      }
+    } else if (line.type === 'user' && started.size) {
+      const text = typeof content === 'string' ? content : JSON.stringify(content ?? '')
+      if (!text.includes('<task-notification>')) continue
+      for (const m of text.matchAll(/<tool-use-id>([^<]+)<\/tool-use-id>/g)) started.delete(m[1])
+    }
+  }
+  return [...started.values()].some((at) => now - at < WAIT_MS)
+}
+
+/** Files nobody writes by hand, whatever the project: lockfiles, source maps, minified bundles. */
+const GENERATED = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|Gemfile\.lock|poetry\.lock|uv\.lock|composer\.lock)$|\.map$|\.min\.(js|css)$/
+
+/**
+ * The changed files that are build outputs, not work to note on the board: the usual ones by name,
+ * and in git those the project marks `linguist-generated` in .gitattributes (as GitHub reads it).
+ */
+export function generated(folder: string, files: string[]): Set<string> {
+  const out = new Set(files.filter((f) => GENERATED.test(f)))
+  const rest = files.filter((f) => !out.has(f))
+  if (!rest.length) return out
+  try {
+    const root = execFileSync('git', ['--no-optional-locks', '-C', folder, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 }).trim()
+    // -z: path, attribute, value, each ended by NUL
+    const parts = execFileSync('git', ['--no-optional-locks', '-C', root, 'check-attr', '-z', '--stdin', 'linguist-generated'], { encoding: 'utf8', input: rest.join('\0') + '\0', stdio: ['pipe', 'pipe', 'ignore'], timeout: 4000 }).split('\0')
+    for (let i = 0; i + 2 < parts.length; i += 3) if (parts[i + 2] === 'set' || parts[i + 2] === 'true') out.add(parts[i])
+  } catch {
+    // not in git, or no git: the names are all there is to go by
+  }
+  return out
 }
 
 /**
@@ -146,20 +254,24 @@ export function fingerprintDiff(a: Fingerprint, b: Fingerprint): { files: string
   return { files, committed: a.head !== b.head }
 }
 
-/** The board's post-its as files (name, size, time): any change means the board was updated. */
+/** What an agent writes on a board: post-its, documents, images, files, sketches, links, MCP servers. Not conversations (saved by themselves) or the layout (moving cards). */
+const BOARD_DIRS = ['notes', 'documents', 'images', 'files', 'sketches', 'links', 'mcp']
+
+/** The board's cards as files (name, size, time): any change means the board was updated. */
 export function notesPrint(folder: string): string {
-  const dir = join(folder, 'pelota', 'notes')
-  try {
-    return readdirSync(dir)
-      .sort()
-      .map((f) => {
+  const lines: string[] = []
+  for (const d of BOARD_DIRS) {
+    const dir = join(folder, 'pelota', d)
+    try {
+      for (const f of readdirSync(dir).sort()) {
         const st = statSync(join(dir, f))
-        return `${f}:${st.size}:${Math.round(st.mtimeMs)}`
-      })
-      .join('\n')
-  } catch {
-    return '' // no post-its yet
+        if (st.isFile()) lines.push(`${d}/${f}:${st.size}:${Math.round(st.mtimeMs)}`)
+      }
+    } catch {
+      // none of that kind yet
+    }
   }
+  return lines.join('\n')
 }
 
 /** A Codex hook: its transcript is a Codex rollout file. */

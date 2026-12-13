@@ -31,6 +31,7 @@ import { prepareCopies, pathOf, putFile, readBytes, renameFile, writeText } from
 import { extOf, IMAGE_MIME } from './folders.ts'
 import { applyPatch, boardOp, findBox, PrimerError } from './ops.ts'
 import { closeTerm, followTerm, listTerms, termInput, termResize } from './terminal.ts'
+import { bringBack, archivedOn, archiveCards } from './archive.ts'
 import { runningAgents } from './running.ts'
 import { writeSelection } from './selection.ts'
 import { ensureWatching, onVersion } from './watch.ts'
@@ -137,6 +138,8 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
     }
     if (req.method === 'GET' && path === '/terms') return send(res, 200, { terms: listTerms() })
     if (req.method === 'GET' && path === '/running') return send(res, 200, { running: await runningAgents() })
+    // A board's archived post-its (pelota/archive/), the latest first
+    if (req.method === 'GET' && path === '/archive') return send(res, 200, { notes: archivedOn(new URL(req.url ?? '', 'http://x').searchParams.get('box') ?? '') })
     if (req.method === 'GET' && path === '/term/stream') {
       // One agent's terminal: what it showed so far, then each new piece (server-sent events).
       const id = new URL(req.url ?? '', 'http://x').searchParams.get('id') ?? ''
@@ -240,6 +243,11 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
       if (path === '/drop-folder') {
         const o = z.object({ name: z.string().min(1).max(255), entries: z.array(z.string().max(255)).max(2000), canvas: z.string().optional(), x: z.number(), y: z.number() }).parse(body)
         return send(res, 200, { dropped: await dropFolder(o) })
+      }
+      if (path === '/archive') {
+        const op = z.union([z.object({ op: z.literal('archive'), ids: z.array(z.string()).min(1).max(200) }), z.object({ op: z.literal('restore'), box: z.string(), file: z.string().max(255) })]).parse(body)
+        if (op.op === 'archive') return send(res, 200, { archived: archiveCards(op.ids) })
+        return send(res, 200, { id: bringBack(op.box, op.file) ?? null })
       }
       if (path === '/box') {
         const op = BoxOp.parse(body)

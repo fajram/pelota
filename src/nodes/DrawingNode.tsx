@@ -1,3 +1,4 @@
+import { PinMark } from '../components/CardMenu'
 import { ChangedMark } from '../components/ChangedMark'
 import type { NodeProps } from '@xyflow/react'
 import type { DrawingNode as DrawingNodeType } from '../types'
@@ -17,6 +18,7 @@ export function DrawingNode({ id, data, selected, width, height }: NodeProps<Dra
       ))}
     </svg>
     <ChangedMark id={id} />
+    {data.pinned && <PinMark />}
     </>
   )
 }

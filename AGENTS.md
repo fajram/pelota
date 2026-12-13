@@ -115,7 +115,12 @@ by Pelota** (`healMerge` in `server/folders.ts`, when a board is read): two peop
 `.board.json` and `board.canvas`, and Pelota writes both without markers, keeping every card and heading from both sides
 (for one both changed, the incoming side's). `git add` stays the person's. A layout file that's there but can't be read
 (`unreadable`) is never written over: the board's badge says **Layout in conflict** (`data.conflict`), agents are told,
-and cards' own files are still written. A post-it both sides edited still shows git's markers as its text. **Every card belongs to a
+and cards' own files are still written. **An older Pelota can't erase a newer one's layout**
+(an agent session started before an update keeps running its old code): fields in `.board.json` this
+Pelota doesn't know, the file's, a card's or a heading's, are kept when it saves (`keepUnknown`), so
+add new layout data as new fields. A change that can't be written around raises `LAYOUT_FORMAT` and
+sets `format` in the file: older Pelotas then leave the layout alone, the badge says **Needs a newer
+Pelota** (`data.newer`) and agents are told to update. A post-it both sides edited still shows git's markers as its text. **Every card belongs to a
 board**: the app won't create loose cards, dragging one off its board puts it
 back, and `applyPatch` drops any it gets. Deleting a card moves its file to the
 macOS Trash (`PELOTA_TRASH` in tests); Undo moves it back. **Boards and folders
@@ -169,8 +174,40 @@ for the first time starts clean.
 
 **There is no separate handoff log.** The board is the handoff: agents keep its
 post-its current (add decisions and next steps, update what changed).
-On the Pelota product board, keep finished tasks and use `move_note` to put them under
-**Completed**. Split out any unfinished points so they stay visible. Old files with
+**The archive** (`server/archive.ts`): an archived card leaves the board and is kept as a file in
+`pelota/archive/`, a folder no card reads (so older Pelotas ignore it). A post-it lies in it directly
+(front matter `archived`, and `x`/`y` for where it sat); any other card goes to a subfolder named like
+the one it came from (`archive/documents/…`), with when and its whole layout entry in `.board.json`'s
+`archived`, so **Bring back** returns the same card (id, place, size, signature, pin). Archived
+conversations stay out of git (`archive/conversations/` is added to `pelota/.gitignore`), and a
+session whose conversation is archived isn't saved onto the board again (`archivedSession`). It's
+"archived", not "done": some people keep a Done section on the board, and agents move finished
+post-its there instead when a board has one. Agents archive post-its only (`archive_note`); the
+person archives any card but AGENTS.md. The board's header says **N archived** (`data.archived`,
+`ArchiveList`): the list, the latest first, each with **Bring back**. `search` finds archived
+post-its and the text of archived documents and conversations, and `get_board` says how many there
+are. `remove_note` is for what was wrong. Split out any unfinished points first so they stay visible.
+
+**The ⋯ on a card** (`CardMenu`, shown on hover or when selected; not on AGENTS.md, images or sketches,
+which keep nothing on the picture): Edit (a document or
+post-it; **Open** for an image, conversation or other file: what double-click does) and Copy text
+where they apply, Pin, Archive, Delete. With other cards of the board selected too, it acts on
+all of them. Archive puts Undo on the toast.
+
+**Pin**: only the person pins, from that menu. A post-it's pin is in its own file (front matter
+`pinned: true`); any other card's is in the board's layout (`pin` on its entry, `data.pinned`; the one
+thing `applyPatch` takes from the app for a file card). A pinned card shows a small pin and is left
+where it is by Tidy, Stack, `arrange_board` and `stack_board`. A pinned post-it also never fades, is
+listed first for agents with what a pin means, keeps its pin through an agent's `update_note`, and
+can't be archived or removed by an agent (`PINNED`).
+
+**Two agents in one folder** (`server/session.ts`): each session's file notes its agent and the
+files its turns changed (`touched`, from the Stop hook's git comparison; the first session to stop
+after a change takes it). A session starts with **Also working here** (`workingHere`: the sessions
+active in the folder in the last half hour and their files), `get_board` ends with it, the Stop
+hook doesn't ask one agent about a file the other left as it is, and on the canvas an agent running
+in a board's folder has a green dot on its header icon, its files in the tooltip (`/api/running`,
+`changed`; `src/running.ts`). Old files with
 a `log` are migrated to signed post-its (`migrateLogs`).
 
 **Drag an agent onto a board to open it there** (`AgentDock`, `server/launch.ts`): it runs in
@@ -254,7 +291,7 @@ It's meant to be used by other people, so it's a product. Individuals first.
 - **MCP server:** `server/mcp.ts` (stdio, `@modelcontextprotocol/sdk`).
   Tools: `list_boards`, `get_board` (by board or folder; lists post-its with ids
   and authors), `add_note`, `update_note`, `remove_note`, `add_source`,
-  `update_agents_md`, `link_folder`, `create_board`, `add_heading` and `move_note` (see Headings),
+  `archive_note` (see The archive), `update_agents_md`, `link_folder`, `create_board`, `add_heading` and `move_note` (see Headings),
   `rename_board` (when the person asks, or to name an
   "Untitled" board), `search` (every word; also the full text of
   text files and conversations, with path, line and speaker), `tidy_board`,
@@ -286,8 +323,12 @@ It's meant to be used by other people, so it's a product. Individuals first.
   ~9,000 characters, Claude Code's inline limit: AGENTS.md is left out when
   CLAUDE.md is it or imports it, and given as a path when too big), a `Stop`
   hook (`server/stop.ts`) that sends Claude back once to update the post-its
-  when a turn changed files and didn't touch them (a board tool call, or any
-  change to `pelota/notes/`). Codex runs the same two scripts from
+  when a turn changed files and didn't touch the board (a board tool call, or any
+  change to a card's file in `pelota/`: a document counts, conversations and the layout don't).
+  Build outputs aren't changes to note (`generated` in `server/session.ts`: lockfiles, source maps,
+  and files the project marks `linguist-generated` in `.gitattributes`, as this repo does for
+  `bin/pelota.mjs` and `plugin/server/*.mjs`), and a turn that ends while Claude Code waits for a
+  background command isn't asked until that finishes (`waiting`, up to 20 minutes). Codex runs the same two scripts from
   `~/.codex/hooks.json` (`fromCodex`: its transcript is a rollout file, and its
   tools run through code, so for Codex only git says what changed). What changed comes from git:
   the SessionStart hook fingerprints the folder's working tree (`server/session.ts`,

@@ -13,7 +13,8 @@ export type NewSource = Source extends infer S ? (S extends Source ? Omit<S, 'id
  * A post-it. `by` is set when an agent wrote or last edited it (absent: the person). `edited` is
  * when its file last changed: read from the file, never written.
  */
-export type IdeaData = { text: string; by?: string; at?: string; edited?: string }
+/** `pinned`: the person pinned it (only they can): it matters most, never fades, and agents don't archive, remove or rearrange it. */
+export type IdeaData = { text: string; by?: string; at?: string; edited?: string; pinned?: boolean }
 
 /** A post-it unchanged this long is stale: the canvas fades it, and agents are asked to tidy. */
 export const STALE_DAYS = 7
@@ -22,7 +23,7 @@ export const TIDY_OVER = 12
 const DAY = 86_400_000
 /** Whole days since a post-it last changed (0 if unknown). */
 export const daysUnchanged = (d: { edited?: string }, now = Date.now()) => (d.edited ? Math.max(0, Math.floor((now - Date.parse(d.edited)) / DAY)) : 0)
-export const isStale = (d: { edited?: string }, now = Date.now()) => daysUnchanged(d, now) >= STALE_DAYS
+export const isStale = (d: { edited?: string; pinned?: boolean }, now = Date.now()) => !d.pinned && daysUnchanged(d, now) >= STALE_DAYS
 /** Does this board's set of post-its need tidying, and why (for get_board)? Empty if not. */
 export function tidyReason(notes: IdeaData[], now = Date.now()): string {
   const stale = notes.filter((n) => isStale(n, now)).length
@@ -34,13 +35,15 @@ export function tidyReason(notes: IdeaData[], now = Date.now()): string {
 }
 
 /** A source card. `url` is empty while the card is still being filled in. */
-export type SourceData = NewSource
+export type SourceData = NewSource & { pinned?: boolean }
 
 /**
  * A file on the canvas: a text file (AGENTS.md is one), an image, a saved conversation, or any
  * other file (opens in its own app). The bytes live in the board's folder; the node keeps a preview.
  */
 export type FileData = {
+  /** The person pinned it (see IdeaData). Kept in the board's layout, since a file can't carry it. */
+  pinned?: boolean
   /** Pending canvas duplicate. The server resolves the file by id on first save. */
   copyFrom?: string
   name: string
@@ -60,7 +63,7 @@ export type FileData = {
 }
 
 /** A pencil sketch: SVG path strings in the node's own coordinates. */
-export type DrawingData = { paths: string[] }
+export type DrawingData = { paths: string[]; pinned?: boolean }
 
 /**
  * A heading: plain text on a board ("Todo", "Done") that holds the cards below it in its column.
@@ -108,6 +111,10 @@ export type PrimerData = {
   missing?: boolean
   /** Its layout file (pelota/.board.json or board.canvas) can't be read, e.g. a git conflict: the layout isn't written until it can. */
   conflict?: boolean
+  /** Its layout was saved by a newer Pelota, in a format this one can't write: the layout isn't written until Pelota is updated. */
+  newer?: boolean
+  /** How many archived cards it keeps off the board, in pelota/archive/. */
+  archived?: number
   /** The sample board ("Try a sample board"): it says what to try, until an agent is opened on it or that's closed. */
   sample?: boolean
   /** Agents opened on this board from the dock (shown in its header with those that signed cards). */
@@ -181,8 +188,8 @@ export type FileAccess = {
 }
 
 const INLINE_TEXT = 2000
-const byLine = (d: { by?: string; at?: string; edited?: string }) =>
-  `${d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ''}` : ''}${isStale(d) ? `, unchanged ${daysUnchanged(d)} days` : ''}`
+const byLine = (d: { by?: string; at?: string; edited?: string; pinned?: boolean }) =>
+  `${d.pinned ? ', pinned' : ''}${d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ''}` : ''}${isStale(d) ? `, unchanged ${daysUnchanged(d)} days` : ''}`
 
 /** A box as Markdown: what an agent reads to pick up the project. Items carry ids so agents can edit them. */
 /** How much to write out: AGENTS.md as text, a path, or "already loaded"; the longest text file shown whole (0: paths). */
@@ -207,8 +214,10 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess, opts: M
   const noteLine = (n: Extract<StoredNode, { type: 'idea' }>) => `- ${n.data.text.trim().replace(/\n+/g, ' ')} [id ${n.id}${byLine(n.data)}]`
   // Post-its under no heading first, then each heading's, left to right
   const under = new Map(notes.map((n) => [n.id, headingOf(headings, n, n.width ?? 160)]))
-  const loose = notes.filter((n) => !under.get(n.id))
-  const sections = headings.map((h) => ({ h, notes: notes.filter((n) => under.get(n.id) === h) }))
+  // Pinned ones first: the person marked them as what matters most
+  const pinFirst = (ns: typeof notes) => [...ns].sort((a, b) => Number(!!b.data.pinned) - Number(!!a.data.pinned))
+  const loose = pinFirst(notes.filter((n) => !under.get(n.id)))
+  const sections = headings.map((h) => ({ h, notes: pinFirst(notes.filter((n) => under.get(n.id) === h)) }))
 
   const out = [`# ${title || 'Untitled'} (Pelota board)`, `Canvas: ${board.name || 'Untitled canvas'} · id: ${box.id}`]
   const rules = agentsMd ? files.text(agentsMd)?.trim() : ''
@@ -225,7 +234,7 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess, opts: M
             ...(loose.length ? [loose.map(noteLine).join('\n')] : []),
             ...sections.map(({ h, notes: ns }) => `### ${h.data.text.trim()} [heading id ${h.id}]\n\n${ns.length ? ns.map(noteLine).join('\n') : '(none)'}`),
           ].join('\n\n')
-    }${tidyReason(notes.map((n) => n.data)) ? `\n\nThis board needs tidying (${tidyReason(notes.map((n) => n.data))}). When you next update it, call tidy_board and clean it up.` : ''}`,
+    }${tidyReason(notes.map((n) => n.data)) ? `\n\nThis board needs tidying (${tidyReason(notes.map((n) => n.data))}). When you next update it, call tidy_board and clean it up.` : ''}${notes.some((n) => n.data.pinned) ? '\n\nThe person pinned the post-its marked "pinned": they matter most. Follow them, keep their meaning if you update one, and never archive or remove them.' : ''}${box.data.archived ? `\n\n${box.data.archived} archived ${box.data.archived === 1 ? 'card is' : 'cards are'} kept off the board in pelota/archive/ (post-its, and files the person archived; search finds them, and you can read them there). Archive post-its that are finished or no longer needed in view with archive_note.` : ''}`,
   )
   if (texts.length) {
     out.push(
@@ -267,7 +276,7 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess, opts: M
   }
   if (folder) {
     out.push(
-      `## Folder\n\n${folder}${box.data.missing ? ' (missing: ask the person to choose the folder again)' : ''}${box.data.conflict ? '\n\nThe board\'s layout file (pelota/.board.json or pelota/board.canvas) can\'t be read, usually a git merge conflict. Tell the person; headings and card places come back once it\'s fixed.' : ''}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/pelota (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`,
+      `## Folder\n\n${folder}${box.data.missing ? ' (missing: ask the person to choose the folder again)' : ''}${box.data.conflict ? '\n\nThe board\'s layout file (pelota/.board.json or pelota/board.canvas) can\'t be read, usually a git merge conflict. Tell the person; headings and card places come back once it\'s fixed.' : ''}${box.data.newer ? '\n\nThis board was saved by a newer Pelota than this session runs, so where its cards sit, its title and its headings can\'t be saved from here. Post-its and files still are. Tell the person to update Pelota (npx pelota@latest) and start a new session.' : ''}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/pelota (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`,
     )
   }
   return out.join('\n\n') + '\n'
