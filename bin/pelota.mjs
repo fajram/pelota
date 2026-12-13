@@ -5340,9 +5340,9 @@ function superRefine(fn, params) {
 }
 
 // server/connect.ts
-const ROOT$4 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
-const RUN$1 = join(ROOT$4, "plugin/server/run.sh");
-const MCP$1 = join(ROOT$4, "plugin/server/pelota-mcp.mjs");
+const ROOT$3 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const RUN$1 = join(ROOT$3, "plugin/server/run.sh");
+const MCP$1 = join(ROOT$3, "plugin/server/pelota-mcp.mjs");
 const run$2 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e4 }, (err, stdout, stderr) => resolve({
 	ok: !err,
 	out: `${stdout}${stderr}`
@@ -5398,7 +5398,7 @@ When the \`pelota\` MCP tools are available:
 * agents do it the same way.
 */
 function codexSkillText(command) {
-	const file = read(join(ROOT$4, "plugin", "commands", `${command}.md`));
+	const file = read(join(ROOT$3, "plugin", "commands", `${command}.md`));
 	const description = /^description: (.+)$/m.exec(file)?.[1] ?? "";
 	const body = file.replace(/^---[\s\S]*?---\s*/, "").replace(" (\"$ARGUMENTS\")", "").trim();
 	return `---\nname: pelota-${command}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`;
@@ -5422,7 +5422,7 @@ const tomlTools = `tools = { ${[
 const tomlSection = `[mcp_servers.pelota]\ncommand = "sh"\nargs = [${JSON.stringify(RUN$1)}, ${JSON.stringify(MCP$1)}]\n${tomlTools}\n`;
 const withoutSection = (toml) => toml.replace(/^\[mcp_servers\.(?:pelota|primer)\][\s\S]*?(?=^\[|(?![\s\S]))/gm, "").trimEnd();
 const withoutGuide = (md) => md.replace(/\n*<!-- (?:pelota|primer):begin -->[\s\S]*?<!-- (?:pelota|primer):end -->\n*/g, "\n").trim();
-const hookCommand = (script) => `sh ${JSON.stringify(RUN$1)} ${JSON.stringify(join(ROOT$4, "plugin/server", script))}`;
+const hookCommand = (script) => `sh ${JSON.stringify(RUN$1)} ${JSON.stringify(join(ROOT$3, "plugin/server", script))}`;
 const CODEX_HOOKS = {
 	SessionStart: { hooks: [{
 		type: "command",
@@ -5522,7 +5522,7 @@ async function connectAgent(id) {
 			"plugin",
 			"marketplace",
 			"add",
-			ROOT$4
+			ROOT$3
 		]);
 		let r = add.ok || /already/i.test(add.out) ? await run$2("claude", [
 			"plugin",
@@ -5680,10 +5680,10 @@ function refreshClaudePlugin() {
 		const copy = pluginCopy();
 		if (!copy) return false;
 		const known = marketplacePath();
-		const moved = !!known && !samePath(known, ROOT$4);
-		if (!moved && sameFiles(join(ROOT$4, "plugin"), copy)) return false;
+		const moved = !!known && !samePath(known, ROOT$3);
+		if (!moved && sameFiles(join(ROOT$3, "plugin"), copy)) return false;
 		const from = (await listedPlugin())?.readFromFolder;
-		if (!moved && from && samePath(from, join(ROOT$4, "plugin"))) return false;
+		if (!moved && from && samePath(from, join(ROOT$3, "plugin"))) return false;
 		await run$2("claude", [
 			"plugin",
 			"uninstall",
@@ -5699,7 +5699,7 @@ function refreshClaudePlugin() {
 			"plugin",
 			"marketplace",
 			"add",
-			ROOT$4
+			ROOT$3
 		], [
 			"plugin",
 			"install",
@@ -5760,97 +5760,8 @@ function boxSources(board, boxId) {
 /** An error worth showing the person or the agent as it is (not a crash). */
 var PrimerError = class extends Error {};
 
-// src/tidy.ts
-const TIDY_GAP = 16;
-/** New positions for `cards` (at least two), by id, `gap` apart. */
-function tidy(cards, gap = 16) {
-	const out = /* @__PURE__ */ new Map();
-	const left = Math.min(...cards.map((c) => c.x));
-	const top = Math.min(...cards.map((c) => c.y));
-	const right = Math.max(...cards.map((c) => c.x + c.w));
-	const minW = Math.min(...cards.map((c) => c.w));
-	const minH = Math.min(...cards.map((c) => c.h));
-	const colW = Math.max(...cards.map((c) => c.w));
-	const cols = Math.round((right - left + gap) / (colW + gap));
-	const packed = masonryAsIs(cards, left, top, cols, void 0, gap);
-	if (packed) return packed;
-	if (Math.max(...cards.map((c) => c.y)) - top < minH / 2) {
-		let x = left;
-		for (const c of [...cards].sort((a, b) => a.x - b.x)) {
-			out.set(c.id, {
-				x,
-				y: top
-			});
-			x += c.w + gap;
-		}
-		return out;
-	}
-	if (Math.max(...cards.map((c) => c.x)) - left < minW / 2) {
-		let y = top;
-		for (const c of [...cards].sort((a, b) => a.y - b.y)) {
-			out.set(c.id, {
-				x: left,
-				y
-			});
-			y += c.h + gap;
-		}
-		return out;
-	}
-	return pack(cards, left, top, cols, void 0, gap);
-}
-/** The cards' own positions if they already are a masonry of `cols` columns from (left, top), else null. */
-function masonryAsIs(cards, left, top, cols, first, gap = 16) {
-	const placed = [...cards].sort((a, b) => a.y - b.y || a.x - b.x);
-	if (first && placed[0].id !== first) return null;
-	const same = masonry(placed, left, top, cols, gap);
-	return cards.every((c) => same.get(c.id).x === c.x && same.get(c.id).y === c.y) ? same : null;
-}
-/**
-* Masonry for `cards` in reading order (`first` leading, if given), unless they already are one:
-* then where they are, so tidying twice changes nothing. (Masonry places each card no higher than
-* the one before, leftmost first, so sorting by top then left gives back its order.)
-*/
-function pack(cards, left, top, cols, first, gap = 16) {
-	const same = masonryAsIs(cards, left, top, cols, first, gap);
-	if (same) return same;
-	const order = readingOrder(cards);
-	const at = order.findIndex((c) => c.id === first);
-	if (at > 0) order.unshift(...order.splice(at, 1));
-	return masonry(order, left, top, cols, gap);
-}
-/** Top to bottom, then left to right: cards whose tops are within half the shortest card share a row. */
-function readingOrder(cards) {
-	const minH = Math.min(...cards.map((c) => c.h));
-	const rows = [];
-	for (const c of [...cards].sort((a, b) => a.y - b.y)) {
-		const row = rows.at(-1);
-		if (row && c.y - row[0].y < minH / 2) row.push(c);
-		else rows.push([c]);
-	}
-	return rows.flatMap((r) => r.sort((a, b) => a.x - b.x));
-}
-/**
-* Masonry: each card in turn goes to the shortest column (leftmost first), columns as wide as the
-* widest card, from (left, top). Used by Tidy and by agents' arrange_board.
-*/
-function masonry(order, left, top, cols, gap = 16) {
-	const out = /* @__PURE__ */ new Map();
-	const n = Math.max(1, Math.min(order.length, cols));
-	const colW = Math.max(...order.map((c) => c.w));
-	const heights = Array(n).fill(top);
-	for (const c of order) {
-		const col = heights.indexOf(Math.min(...heights));
-		out.set(c.id, {
-			x: left + col * (colW + gap),
-			y: heights[col]
-		});
-		heights[col] += c.h + gap;
-	}
-	return out;
-}
-
 // server/place.ts
-const PAD = 24;
+const PAD$1 = 24;
 const HEADER = 64;
 /** Post-its are squares, like FigJam's. Keep in step with NOTE_SIZE in src/store.ts. */
 const NOTE = 160;
@@ -5881,19 +5792,19 @@ function place(board, boxId, node) {
 	const box = board.nodes.find((n) => n.id === boxId);
 	const size = estimateSize(node);
 	const cell = 176;
-	const cols = Math.max(1, Math.floor(((box.width ?? 420) - PAD) / cell));
+	const cols = Math.max(1, Math.floor(((box.width ?? 420) - PAD$1) / cell));
 	const taken = childrenOf(board, boxId).map((c) => ({
 		...c.position,
 		...estimateSize(c)
 	}));
 	const free = (x, y) => !taken.some((t) => x < t.x + t.w + 12 && t.x < x + size.w + 12 && y < t.y + t.h + 12 && t.y < y + size.h + 12);
 	let position = {
-		x: PAD,
+		x: PAD$1,
 		y: HEADER
 	};
 	search: for (let row = 0; row < 200; row++) for (let col = 0; col < cols; col++) {
 		const p = {
-			x: PAD + col * cell,
+			x: PAD$1 + col * cell,
 			y: HEADER + row * 44
 		};
 		if (free(p.x, p.y)) {
@@ -5901,64 +5812,13 @@ function place(board, boxId, node) {
 			break search;
 		}
 	}
-	box.width = Math.max(box.width ?? 420, position.x + size.w + PAD);
-	box.height = Math.max(box.height ?? 260, position.y + size.h + PAD);
+	box.width = Math.max(box.width ?? 420, position.x + size.w + PAD$1);
+	box.height = Math.max(box.height ?? 260, position.y + size.h + PAD$1);
 	return {
 		...node,
 		parentId: boxId,
 		position
 	};
-}
-const GAP = 16;
-const MIN_H = 260;
-/**
-* Tidy a whole board: the same masonry as Tidy on the canvas (src/tidy.ts), in reading order with
-* AGENTS.md first, as many columns as fit the board's width. The board grows to fit, and its height
-* fits them. With `only` (the cards the person selected on the canvas), just those, where they are,
-* exactly as Tidy does there. Returns how many cards moved.
-*/
-function arrange(board, boxId, only) {
-	const box = board.nodes.find((n) => n.id === boxId);
-	const cards = childrenOf(board, boxId).filter((n) => n.type !== "heading" && (!only || only.has(n.id)));
-	if (!cards.length) return 0;
-	const rects = cards.map((n) => ({
-		id: n.id,
-		x: n.position.x,
-		y: n.position.y,
-		...estimateSize(n)
-	}));
-	if (only) {
-		if (cards.length < 2) return 0;
-		const at = tidy(rects, GAP);
-		let moved = 0;
-		for (const n of cards) {
-			const p = at.get(n.id);
-			if (n.position.x !== p.x || n.position.y !== p.y) moved++;
-			n.position = p;
-			const { w, h } = estimateSize(n);
-			box.width = Math.max(box.width ?? 420, p.x + w + PAD);
-			box.height = Math.max(box.height ?? 260, p.y + h + PAD);
-		}
-		return moved;
-	}
-	const colW = Math.max(...rects.map((r) => r.w));
-	const inner = (box.width ?? 420) - 48;
-	const guide = cards.find((n) => n.type === "file" && n.data.guide)?.id;
-	const at = pack(rects, PAD, HEADER, Math.floor((inner + GAP) / (colW + GAP)), guide);
-	let moved = 0;
-	let right = 0;
-	let bottom = HEADER;
-	for (const n of cards) {
-		const p = at.get(n.id);
-		if (n.position.x !== p.x || n.position.y !== p.y) moved++;
-		n.position = p;
-		const { w, h } = estimateSize(n);
-		right = Math.max(right, p.x + w);
-		bottom = Math.max(bottom, p.y + h);
-	}
-	box.width = Math.max(box.width ?? 420, right + PAD);
-	box.height = Math.max(MIN_H, bottom + PAD);
-	return moved;
 }
 
 // server/home.ts
@@ -6103,6 +5963,8 @@ function fileRel(name, conversation = false) {
 /** Where boards without a folder of their own live: ~/Pelota/<title>. */
 const workspaceRoot = () => process.env.PELOTA_WORKSPACES || join(homedir(), "Pelota");
 const inWorkspaces = (folder) => folder.startsWith(workspaceRoot() + sep);
+/** The sample board's folder ("Try a sample board", server/sample.ts): ~/Pelota/Tip calculator, with its tip.js. */
+const isSample = (folder) => inWorkspaces(folder) && /^Tip calculator( \d+)?$/.test(basename(folder)) && existsSync(join(folder, "tip.js"));
 /** Deleted cards go here (the macOS Trash), so they can be put back. */
 const trashDir = () => process.env.PELOTA_TRASH || join(homedir(), ".Trash");
 const list = (dir) => {
@@ -6728,6 +6590,7 @@ function readBox(entry, cache, now) {
 			folder,
 			...there ? {} : { missing: true },
 			...conflict ? { conflict: true } : {},
+			...there && isSample(folder) ? { sample: true } : {},
 			...inWorkspaces(folder) ? { workspace: true } : {},
 			...entry.agents?.length ? { agents: entry.agents } : {}
 		}
@@ -7725,10 +7588,11 @@ function applyPatch(state, boardId, upserts, removes) {
 	const safe = upserts.filter((n) => n.type === "primer" || n.parentId).map((n) => {
 		const old = current.get(n.id);
 		if (n.type === "primer") {
-			const { folder, missing, conflict, workspace, agents } = old?.type === "primer" ? old.data : {
+			const { folder, missing, conflict, sample, workspace, agents } = old?.type === "primer" ? old.data : {
 				folder: "",
 				missing: void 0,
 				conflict: void 0,
+				sample: void 0,
 				workspace: void 0,
 				agents: void 0
 			};
@@ -7739,6 +7603,7 @@ function applyPatch(state, boardId, upserts, removes) {
 					folder,
 					...missing ? { missing } : {},
 					...conflict ? { conflict } : {},
+					...sample ? { sample } : {},
 					...workspace ? { workspace } : {},
 					...agents ? { agents } : {}
 				}
@@ -8166,10 +8031,10 @@ function endWithPelota() {
 }
 
 // server/launch.ts
-const ROOT$3 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
-const RUN = join(ROOT$3, "plugin/server/run.sh");
-const MCP = join(ROOT$3, "plugin/server/pelota-mcp.mjs");
-const IMPORTER = join(ROOT$3, "plugin/server/pelota-codex-import.mjs");
+const ROOT$2 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const RUN = join(ROOT$2, "plugin/server/run.sh");
+const MCP = join(ROOT$2, "plugin/server/pelota-mcp.mjs");
+const IMPORTER = join(ROOT$2, "plugin/server/pelota-codex-import.mjs");
 const run$1 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e5 }, (err, stdout) => resolve({
 	ok: !err,
 	out: stdout.trim()
@@ -8657,16 +8522,10 @@ function prepareCopies(state, boardId, upserts) {
 
 // server/sample.ts
 const TITLE = "Tip calculator";
-/** Pelota's own folder: the repo (server/sample.ts) or the package (bin/pelota.mjs). */
-const ROOT$2 = fileURLToPath(new URL("..", import.meta.url));
-/** The photo, from public/ (the repo) or dist/ (the built app, which the build copies it into). */
-function photo() {
-	for (const dir of ["public", "dist"]) {
-		const p = join(ROOT$2, dir, "sample", "casio.jpg");
-		if (existsSync(p)) return readFileSync(p);
-	}
-	return null;
-}
+/** The sample's layout: the board's padding, the gap between cards, and where cards start under its header. */
+const PAD = 24;
+const GAP = 16;
+const TOP = 64;
 const FILES = {
 	"AGENTS.md": `# Tip calculator
 
@@ -8719,7 +8578,7 @@ function conversation(at) {
 
 **You:** what's next?
 
-**Claude Code:** Splitting the bill between people. The catch is the cents: $100 split 3 ways is $33.34 + $33.33 + $33.33, so the shares have to add up to the total. I've left it on the board as the next step for whoever picks it up.
+**Claude Code:** A default tip, so \`tip(50)\` works without a percentage. I've put 15% on the board as the next step. If you'd tip differently, change the number on the post-it and whoever picks it up will use yours.
 `;
 }
 const pad = (n) => String(n).padStart(2, "0");
@@ -8760,10 +8619,13 @@ function makeSample(o) {
 			folder
 		}).ref;
 		if (fresh) {
-			const mine = addNote(s, ref.box.id, "Keep it dependency-free", "You");
-			const note = ref.board.nodes.find((n) => n.id === mine.id);
-			if (note) note.data = { text: "Keep it dependency-free" };
-			addNote(s, ref.box.id, "Rounding is in, 4 tests pass. Next: split the bill between people, with shares that add up to the total", "Claude Code");
+			const mine = (text) => {
+				const made = addNote(s, ref.box.id, text, "You");
+				const note = ref.board.nodes.find((n) => n.id === made.id);
+				if (note) note.data = { text };
+			};
+			mine("Keep it dependency-free");
+			addNote(s, ref.box.id, "Rounding is in, 4 tests pass. Next: add a default tip of 15%", "Claude Code");
 			const at = /* @__PURE__ */ new Date(Date.now() - 36e5);
 			const name = `Claude Code ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`;
 			putFile(s, ref.box.id, {
@@ -8777,33 +8639,28 @@ function makeSample(o) {
 	mutate((s) => {
 		const { board, box } = findBox(s, result);
 		if (fresh) {
-			box.width = 2 * Math.max(...childrenOf(board, box.id).map((n) => estimateSize(n).w)) + 16 + 48;
-			arrange(board, box.id);
-			const jpg = photo();
-			if (jpg) {
-				const cards = childrenOf(board, box.id);
-				const top = Math.min(...cards.map((n) => n.position.y));
-				const left = Math.min(...cards.map((n) => n.position.x));
-				const { node: pic } = putFile(s, box.id, {
-					name: "Casio calculator.jpg",
-					kind: "image"
-				}, jpg, { size: {
-					w: 200,
-					h: 352
-				} });
-				const shift = (pic.width ?? 200) + 16;
-				for (const n of cards) n.position = {
-					x: n.position.x + shift,
-					y: n.position.y
+			const kids = childrenOf(board, box.id);
+			const row = (nodes, y) => {
+				let x = PAD;
+				let bottom = y;
+				for (const n of nodes) {
+					const { w, h } = estimateSize(n);
+					n.position = {
+						x,
+						y
+					};
+					x += w + GAP;
+					bottom = Math.max(bottom, y + h);
+				}
+				return {
+					right: x - GAP,
+					bottom
 				};
-				pic.position = {
-					x: left,
-					y: top
-				};
-				const all = [...cards, pic];
-				box.width = Math.max(...all.map((n) => n.position.x + estimateSize(n).w)) + 24;
-				box.height = Math.max(...all.map((n) => n.position.y + estimateSize(n).h)) + 24;
-			}
+			};
+			const notes = row(kids.filter((n) => n.type === "idea"), TOP);
+			const cards = row(kids.filter((n) => n.type !== "idea").sort((a, b) => Number(b.type === "file" && !!b.data.guide) - Number(a.type === "file" && !!a.data.guide)), notes.bottom + GAP);
+			box.width = Math.max(notes.right, cards.right) + PAD;
+			box.height = cards.bottom + PAD;
 		}
 		box.position = {
 			x: Math.round(o.x - (box.width ?? 420) / 2),

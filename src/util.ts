@@ -44,6 +44,11 @@ export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).
 export const conversationTitle = (at?: string) =>
   at ? `Conversation — ${new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'Conversation'
 
+const SAMPLE_TIP_KEY = 'pelota.sampleTipClosed'
+/** The sample board's banner was closed: it stays closed. */
+export const sampleTipClosed = () => localStorage.getItem(SAMPLE_TIP_KEY) === '1'
+export const closeSampleTip = () => localStorage.setItem(SAMPLE_TIP_KEY, '1')
+
 const KEPT_KEY = 'primer-kept-in-home'
 export const keptInHome = (): string[] => {
   try {

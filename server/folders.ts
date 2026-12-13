@@ -80,6 +80,8 @@ function fileRel(name: string, conversation = false) {
 /** Where boards without a folder of their own live: ~/Pelota/<title>. */
 export const workspaceRoot = () => process.env.PELOTA_WORKSPACES || join(homedir(), 'Pelota')
 const inWorkspaces = (folder: string) => folder.startsWith(workspaceRoot() + sep)
+/** The sample board's folder ("Try a sample board", server/sample.ts): ~/Pelota/Tip calculator, with its tip.js. */
+export const isSample = (folder: string) => inWorkspaces(folder) && /^Tip calculator( \d+)?$/.test(basename(folder)) && existsSync(join(folder, 'tip.js'))
 /** Deleted cards go here (the macOS Trash), so they can be put back. */
 const trashDir = () => process.env.PELOTA_TRASH || join(homedir(), '.Trash')
 
@@ -589,7 +591,7 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     position: { x: entry.x, y: entry.y },
     width: entry.w,
     height: entry.h,
-    data: { title: meta.title || basename(folder), folder, ...(there ? {} : { missing: true }), ...(conflict ? { conflict: true } : {}), ...(inWorkspaces(folder) ? { workspace: true } : {}), ...(entry.agents?.length ? { agents: entry.agents } : {}) },
+    data: { title: meta.title || basename(folder), folder, ...(there ? {} : { missing: true }), ...(conflict ? { conflict: true } : {}), ...(there && isSample(folder) ? { sample: true } : {}), ...(inWorkspaces(folder) ? { workspace: true } : {}), ...(entry.agents?.length ? { agents: entry.agents } : {}) },
   }
   const locs = new Map<string, Loc>()
   // A folder Pelota made, removed in Finder: the board goes too. A project's folder that's gone may

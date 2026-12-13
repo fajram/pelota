@@ -5,7 +5,7 @@ import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, useStore } from '../store'
 import type { PrimerNode as PrimerNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
 import { chooseFolder, revealFolder } from '../sync'
-import { folderName, keepInHome, keptInHome } from '../util'
+import { closeSampleTip, folderName, keepInHome, keptInHome, sampleTipClosed } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
 import { useShallow } from 'zustand/react/shallow'
 import { changesIn } from '../seen'
@@ -36,6 +36,9 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   const empty = useStore((s) => !s.nodes.some((n) => n.parentId === id && !(n.type === 'file' && n.data.guide)))
   const [kept, setKept] = useState(() => keptInHome().includes(id))
   const askWhere = unplaced && empty && !kept
+  // The sample board says what to try, until an agent has been opened on it or the person closes that.
+  const [tipClosed, setTipClosed] = useState(sampleTipClosed)
+  const sampleTip = !!data.sample && !data.agents?.length && !tipClosed
   const fit = useStore((s) => {
     let w = 240
     let h = 140
@@ -96,6 +99,25 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
         lineClassName="frame-resize-line"
         handleClassName="frame-resize-handle"
       />
+      {sampleTip && (
+        <div className="sample-tip nodrag" role="note">
+          <p>
+            <b>A sample project:</b> a tiny tip calculator in ~/Pelota/{folderName(data.folder)}.
+            <br />
+            Change 15% on Claude Code’s post-it to what you’d tip, then drag an agent onto the board and tell it to build the next step.
+          </p>
+          <button
+            className="sample-tip-close"
+            aria-label="Close"
+            onClick={() => {
+              closeSampleTip()
+              setTipClosed(true)
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
       <div
         className={classes}
         onDoubleClick={(e) => {

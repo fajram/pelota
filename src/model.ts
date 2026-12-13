@@ -108,6 +108,8 @@ export type PrimerData = {
   missing?: boolean
   /** Its layout file (pelota/.board.json or board.canvas) can't be read, e.g. a git conflict: the layout isn't written until it can. */
   conflict?: boolean
+  /** The sample board ("Try a sample board"): it says what to try, until an agent is opened on it or that's closed. */
+  sample?: boolean
   /** Agents opened on this board from the dock (shown in its header with those that signed cards). */
   agents?: string[]
   /** The folder is Pelota's own (~/Pelota/<title>), not a project's: the board asks for one. */

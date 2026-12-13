@@ -61,6 +61,9 @@ const NO_BOARD = 'Cards live on a board: add one first (B)'
 const IDEA_W = DEFAULT_SIZE.idea.w
 const IDEA_H = DEFAULT_SIZE.idea.h
 
+/** Where the top bar (canvas switcher, toolbar, agents) ends, with a little air below it. */
+const TOP_BAR = 76
+
 export default function App() {
   const loaded = useStore((s) => s.loaded)
   const offline = useStore((s) => s.offline)
@@ -96,7 +99,7 @@ function Board() {
   // A fresh install (one canvas, nothing on it) shows only its one line; any other canvas has Feedback.
   const fresh = useStore((s) => s.boards.length <= 1) && nodes.length === 0
   const onNodesChange = useStore((s) => s.onNodesChange)
-  const { screenToFlowPosition, getInternalNode, fitView } = useReactFlow<AppNode>()
+  const { screenToFlowPosition, getInternalNode, fitView, getViewport, setViewport } = useReactFlow<AppNode>()
   const pencilHistory = useRef<PencilHistory>(null)
   const clipboard = useRef<{ token: string; cards: ReturnType<typeof snapshotCards> } | null>(null)
   const pointer = useRef({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
@@ -109,9 +112,20 @@ function Board() {
     if (nodes.length === 0) wasEmpty.current = true
     else if (wasEmpty.current && measured) {
       wasEmpty.current = false
-      requestAnimationFrame(() => void fitView({ padding: 0.3, maxZoom: 1 }))
+      requestAnimationFrame(
+        () =>
+          void fitView({ padding: 0.3, maxZoom: 1 }).then(() => {
+            // The sample board's banner sits above it: on a short window, keep it clear of the top bar
+            const tip = document.querySelector('.sample-tip')?.getBoundingClientRect()
+            const under = tip ? TOP_BAR - tip.top : 0
+            if (under > 0) {
+              const v = getViewport()
+              void setViewport({ ...v, y: v.y + under })
+            }
+          }),
+      )
     }
-  }, [nodes.length, measured, fitView])
+  }, [nodes.length, measured, fitView, getViewport, setViewport])
 
   /** Absolute rect of a box on the canvas. */
   const boxRect = useCallback(

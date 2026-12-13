@@ -193,6 +193,8 @@ function fileRel(name, conversation = false) {
 /** Where boards without a folder of their own live: ~/Pelota/<title>. */
 const workspaceRoot = () => process.env.PELOTA_WORKSPACES || join(homedir(), "Pelota");
 const inWorkspaces = (folder) => folder.startsWith(workspaceRoot() + sep);
+/** The sample board's folder ("Try a sample board", server/sample.ts): ~/Pelota/Tip calculator, with its tip.js. */
+const isSample = (folder) => inWorkspaces(folder) && /^Tip calculator( \d+)?$/.test(basename(folder)) && existsSync(join(folder, "tip.js"));
 /** Deleted cards go here (the macOS Trash), so they can be put back. */
 const trashDir = () => process.env.PELOTA_TRASH || join(homedir(), ".Trash");
 const list = (dir) => {
@@ -790,6 +792,7 @@ function readBox(entry, cache, now) {
 			folder,
 			...there ? {} : { missing: true },
 			...conflict ? { conflict: true } : {},
+			...there && isSample(folder) ? { sample: true } : {},
 			...inWorkspaces(folder) ? { workspace: true } : {},
 			...entry.agents?.length ? { agents: entry.agents } : {}
 		}

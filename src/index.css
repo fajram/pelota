@@ -1010,3 +1010,18 @@ body.copying, body.copying * { cursor: copy !important; }
 
 /* A drag-to-select passing over Tidy and Stack doesn't select their labels */
 .tidy-bar { user-select: none; -webkit-user-select: none; }
+
+/* The sample board's banner: what to try, above the board, closed with its × */
+.sample-tip {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 8px);
+  display: flex; align-items: flex-start; gap: 8px; padding: 10px 8px 10px 14px;
+  border: 1px solid var(--line-2); border-radius: var(--r-shape); background: var(--card);
+  color: var(--ink-2); font-size: 13px; line-height: 19px; cursor: default; user-select: none; -webkit-user-select: none;
+}
+.sample-tip p { margin: 0; flex: 1; text-wrap: pretty; }
+.sample-tip b { color: var(--ink); font-weight: 600; }
+.sample-tip-close {
+  flex: none; width: 24px; height: 24px; margin-top: -2px; border: 0; border-radius: 6px; background: none;
+  color: var(--ink-2); font-size: 18px; line-height: 1; cursor: pointer;
+}
+.sample-tip-close:hover { color: var(--ink); background: var(--card-2); }

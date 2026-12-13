@@ -1764,7 +1764,23 @@ try {
     check(await until(() => sampleBox.count().then((c) => c === 1)), 'pressing it makes the sample board on the empty canvas')
     check(await until(async () => (await offCentre('Tip calculator')) < 4), 'centred in view')
     const SAMPLE = join(WORKSPACES, 'Tip calculator')
-    check(await until(() => page.locator('.idea .idea-by', { hasText: 'Claude' }).count().then((c) => c >= 1)) && (await page.locator('.idea', { hasText: 'Keep it dependency-free' }).count()) === 1 && (await page.locator('.file-card', { hasText: 'Claude Code' }).count()) >= 1 && (await until(() => page.locator('.kind-image img[alt="Casio calculator.jpg"]').evaluate((i) => i.complete && i.naturalWidth > 0).catch(() => false))), "with the person's post-it, Claude Code's next step, the conversation that left it, and a photo of an old calculator")
+    check(await until(() => page.locator('.idea .idea-by', { hasText: 'Claude' }).count().then((c) => c >= 1)) && (await page.locator('.idea', { hasText: 'Keep it dependency-free' }).count()) === 1 && (await page.locator('.file-card', { hasText: 'Claude Code' }).count()) >= 1 && (await page.locator('.idea', { hasText: 'Next: add a default tip of 15%' }).count()) === 1 && (await page.locator('.idea').count()) === 2 && !existsSync(join(SAMPLE, 'pelota', 'images')), "with the person's post-it, Claude Code's next step (a number to change) and the conversation that left it")
+    // What to try is a banner above the sample board: closed with its ×, or once an agent is opened on the board
+    const tip = page.locator('.sample-tip')
+    check((await tip.count()) === 1 && (await tip.textContent()).includes('Change 15% on Claude Code’s post-it') && !readdirSync(join(SAMPLE, 'pelota', 'notes')).some((f) => f.startsWith('try-')), 'the sample board says what to try in a banner, not a post-it')
+    check((await tip.textContent()).includes('a tiny tip calculator in ~/Pelota/Tip calculator'), 'it names the project and its folder')
+    await tip.locator('.sample-tip-close').click()
+    await page.reload()
+    await sampleBox.waitFor()
+    check((await tip.count()) === 0, 'its × closes it for good')
+    await page.evaluate(() => localStorage.removeItem('pelota.sampleTipClosed'))
+    await page.reload()
+    await sampleBox.waitFor()
+    await tip.waitFor()
+    await dragTo('Claude Code', 'Tip calculator', { panel: true })
+    check(await until(() => tip.count().then((c) => c === 0), 8000), 'and it goes once an agent is opened on the board')
+    await page.locator('.term-tab-close').first().click().catch(() => {})
+    await until(() => page.locator('.term-panel').count().then((c) => c === 0))
     const tests = spawnSync('node', ['--test'], { cwd: SAMPLE, encoding: 'utf8' })
     const log = spawnSync('git', ['log', '--oneline'], { cwd: SAMPLE, encoding: 'utf8' })
     check(['AGENTS.md', 'tip.js', 'tip.test.js', 'package.json'].every((f) => existsSync(join(SAMPLE, f))) && tests.status === 0 && /pass 4/.test(tests.stdout) && log.stdout.trim().split('\n').length === 1, `its folder in ~/Pelota is a real project: its 4 tests pass and git has one commit${tests.status ? ` (${tests.stdout.slice(-300)})` : ''}`)
@@ -1953,7 +1969,7 @@ try {
       'mcp/example.json': JSON.stringify({ name: 'Example', url: 'https://example.org/mcp' }),
       'sketches/test.svg': '<svg data-pelota-sketch="1" width="50" height="50"><path d="M 0 0 L 25 25"/></svg>',
       'conversations/Chat.md': '# Chat\n',
-      'Photo.jpg': readFileSync('public/sample/casio.jpg'),
+      'Photo.jpg': readFileSync('scripts/fixtures/photo.jpg'),
       'Brief.md': 'Complete content '.repeat(200),
       'Other.bin': Buffer.from([0, 127, 255]),
     }
