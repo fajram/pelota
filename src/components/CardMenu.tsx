@@ -2,7 +2,7 @@
 // apply, Pin, Archive, Delete. With other cards of the board selected too, it acts on all of them.
 // And the small pin a pinned card shows in its corner.
 import { PinIcon } from '@primer/octicons-react'
-import { useReactFlow } from '@xyflow/react'
+import { useOnViewportChange, useReactFlow } from '@xyflow/react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from '../store'
@@ -13,26 +13,26 @@ import { useFloatingTip } from './FloatingTip'
 /** Cards the menu can act on: not boards, headings, a board's AGENTS.md, or images and sketches (they have no ⋯: nothing on a picture). */
 const menuable = (n: AppNode) => n.type === 'idea' || n.type === 'source' || (n.type === 'file' && !n.data.guide && n.data.kind !== 'image')
 
-export function CardMenu({ id, selected, pinned, onEdit, editLabel = 'Edit', copy }: { id: string; selected: boolean; pinned?: boolean; onEdit?: () => void; editLabel?: string; copy?: string }) {
+/** `editOnly`: a board's AGENTS.md, which can be opened and pinned (just itself), never archived or deleted. */
+export function CardMenu({ id, selected, pinned, onEdit, editLabel = 'Edit', copy, editOnly }: { id: string; selected: boolean; pinned?: boolean; onEdit?: () => void; editLabel?: string; copy?: string; editOnly?: boolean }) {
   const tip = useFloatingTip('More')
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const button = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const { deleteElements } = useReactFlow()
+  // The canvas moves under it: close (React Flow keeps wheel events to itself, so this is its own signal)
+  useOnViewportChange({ onStart: () => setMenu(null) })
   useEffect(() => {
     if (!menu) return
     const close = (e: Event) => {
       const t = e.target as Node
       if (!list.current?.contains(t) && !button.current?.contains(t)) setMenu(null)
     }
-    const closeNow = () => setMenu(null)
     const key = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(null)
     window.addEventListener('pointerdown', close)
-    window.addEventListener('wheel', closeNow, { passive: true })
     window.addEventListener('keydown', key)
     return () => {
       window.removeEventListener('pointerdown', close)
-      window.removeEventListener('wheel', closeNow)
       window.removeEventListener('keydown', key)
     }
   }, [menu])
@@ -83,15 +83,19 @@ export function CardMenu({ id, selected, pinned, onEdit, editLabel = 'Edit', cop
                 Copy text
               </button>
             )}
-            <button role="menuitem" onClick={() => pick(() => useStore.getState().togglePin(these()))}>
+            <button role="menuitem" onClick={() => pick(() => useStore.getState().togglePin(editOnly ? [id] : these()))}>
               {pinned ? 'Unpin' : 'Pin'}
             </button>
-            <button role="menuitem" onClick={() => pick(() => void archiveCards(these()))}>
-              Archive
-            </button>
-            <button role="menuitem" className="danger" onClick={() => pick(() => void deleteElements({ nodes: these().map((n) => ({ id: n })) }))}>
-              Delete
-            </button>
+            {!editOnly && (
+              <>
+                <button role="menuitem" onClick={() => pick(() => void archiveCards(these()))}>
+                  Archive
+                </button>
+                <button role="menuitem" className="danger" onClick={() => pick(() => void deleteElements({ nodes: these().map((n) => ({ id: n })) }))}>
+                  Delete
+                </button>
+              </>
+            )}
           </div>,
           document.body,
         )}

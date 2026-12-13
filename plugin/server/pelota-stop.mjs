@@ -1940,7 +1940,7 @@ function sessionsIn(folder, self, now = Date.now()) {
 			const at = statSync(p).mtimeMs;
 			if (now - at > ACTIVE_MS) continue;
 			const s = JSON.parse(readFileSync(p, "utf8"));
-			if (s.folder === folder && s.agent) out.push({
+			if (s.folder === folder && s.agent && !s.ended) out.push({
 				agent: s.agent,
 				at,
 				touched: s.touched ?? {},

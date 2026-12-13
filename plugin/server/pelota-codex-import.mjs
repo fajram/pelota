@@ -2098,11 +2098,31 @@ function importCodex(boxId, since, folder = process.cwd()) {
 	return saved;
 }
 
+// server/session.ts
+const dir = () => join(pelotaHome(), "sessions");
+/**
+* Codex has no hook for a session ending. When one that Pelota opened in a Terminal exits, its
+* sessions in that folder are ended; another Codex still running there counts again at its next turn.
+*/
+function endSessionsIn(folder, agent) {
+	try {
+		for (const f of readdirSync(dir())) {
+			const s = JSON.parse(readFileSync(join(dir(), f), "utf8"));
+			if (s.folder === folder && s.agent === agent && !s.ended) writeFileSync(join(dir(), f), JSON.stringify({
+				...s,
+				ended: (/* @__PURE__ */ new Date()).toISOString()
+			}));
+		}
+	} catch {}
+}
+
 // server/codex-import.ts
 const [box, since] = process.argv.slice(2);
 try {
 	if (box) {
 		if (importCodex(box, Number(since) || Date.now() - 6e4)) process.stdout.write(`Pelota saved this conversation to the box.\n`);
+		const folder = findBox(readState(), box)?.box.data.folder;
+		if (folder) endSessionsIn(folder, "Codex");
 	}
 } catch (e) {
 	process.stderr.write(`Pelota: couldn't save the conversation: ${e instanceof Error ? e.message : String(e)}\n`);

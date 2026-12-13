@@ -25,6 +25,8 @@ export type Session = {
   touched?: Record<string, string>
   /** The commits this session's turns made. */
   heads?: string[]
+  /** When the session ended. Starting or stopping a turn saves it without this, so a resumed session counts again. */
+  ended?: string
 }
 
 const WEEK = 7 * 24 * 3600 * 1000
@@ -42,6 +44,27 @@ export function loadSession(id: string): Session {
 export function saveSession(id: string, s: Session) {
   mkdirSync(dir(), { recursive: true })
   writeFileSync(fileOf(id), JSON.stringify(s))
+}
+
+/** The session is over: it's no longer working in its folder, so the next one isn't told to leave its files alone. */
+export function endSession(id: string) {
+  const s = loadSession(id)
+  if (s.folder && !s.ended) saveSession(id, { ...s, ended: new Date().toISOString() })
+}
+
+/**
+ * Codex has no hook for a session ending. When one that Pelota opened in a Terminal exits, its
+ * sessions in that folder are ended; another Codex still running there counts again at its next turn.
+ */
+export function endSessionsIn(folder: string, agent: string) {
+  try {
+    for (const f of readdirSync(dir())) {
+      const s = JSON.parse(readFileSync(join(dir(), f), 'utf8')) as Session
+      if (s.folder === folder && s.agent === agent && !s.ended) writeFileSync(join(dir(), f), JSON.stringify({ ...s, ended: new Date().toISOString() }))
+    }
+  } catch {
+    // no sessions yet
+  }
 }
 
 /** How long after its last turn a session still counts as working in its folder. */
@@ -63,7 +86,7 @@ export function sessionsIn(folder: string, self?: string, now = Date.now()): Oth
       const at = statSync(p).mtimeMs
       if (now - at > ACTIVE_MS) continue
       const s = JSON.parse(readFileSync(p, 'utf8')) as Session
-      if (s.folder === folder && s.agent) out.push({ agent: s.agent, at, touched: s.touched ?? {}, heads: s.heads ?? [] })
+      if (s.folder === folder && s.agent && !s.ended) out.push({ agent: s.agent, at, touched: s.touched ?? {}, heads: s.heads ?? [] })
     }
   } catch {
     // no sessions yet

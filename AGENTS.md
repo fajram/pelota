@@ -189,8 +189,10 @@ person archives any card but AGENTS.md. The board's header says **N archived** (
 post-its and the text of archived documents and conversations, and `get_board` says how many there
 are. `remove_note` is for what was wrong. Split out any unfinished points first so they stay visible.
 
-**The ⋯ on a card** (`CardMenu`, shown on hover or when selected; not on AGENTS.md, images or sketches,
-which keep nothing on the picture): Edit (a document or
+**The ⋯ on a card** (`CardMenu`, shown on hover or when selected; AGENTS.md has Edit and Pin only, and images
+and sketches have no menu, keeping the picture clear). Its menus, the archived list and the folder menu
+are fixed to the screen, so they close when the canvas moves (`useOnViewportChange`; a `wheel` listener
+on the window never fires, React Flow keeps those events): Edit (a document or
 post-it; **Open** for an image, conversation or other file: what double-click does) and Copy text
 where they apply, Pin, Archive, Delete. With other cards of the board selected too, it acts on
 all of them. Archive puts Undo on the toast.
@@ -205,7 +207,9 @@ can't be archived or removed by an agent (`PINNED`).
 **Two agents in one folder** (`server/session.ts`): each session's file notes its agent and the
 files its turns changed (`touched`, from the Stop hook's git comparison; the first session to stop
 after a change takes it). A session starts with **Also working here** (`workingHere`: the sessions
-active in the folder in the last half hour and their files), `get_board` ends with it, the Stop
+active in the folder in the last half hour and their files), `get_board` ends with it, a session that ended isn't listed (`endSession` from Claude Code's SessionEnd hook;
+Codex has no such hook, so a Codex opened in a Terminal is ended by `pelota-codex-import.mjs`, and one
+closed in the panel counts for the half hour), the Stop
 hook doesn't ask one agent about a file the other left as it is, and on the canvas an agent running
 in a board's folder has a green dot on its header icon, its files in the tooltip (`/api/running`,
 `changed`; `src/running.ts`). Old files with

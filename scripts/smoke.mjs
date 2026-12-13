@@ -1670,6 +1670,17 @@ try {
   const alsoHere = JSON.parse(spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: GIT, session_id: 'g4', transcript_path: join(HOME, 'stop-g4.jsonl'), hook_event_name: 'SessionStart' }), encoding: 'utf8' }).stdout).hookSpecificOutput.additionalContext
   check(/## Also working here[\s\S]*- Codex, active [^\n]*changed[^\n]*b\.txt/.test(alsoHere), "a session starts knowing who else is working in the folder and which files they've changed")
   check(/## Also working here[\s\S]*- Codex/.test((await call('get_board', { folder: GIT })).text), 'and get_board says so too')
+  // A session that ended isn't working there any more: the next one isn't told to leave its files alone
+  const startIn = (id) => JSON.parse(spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: GIT, session_id: id, transcript_path: join(HOME, `stop-${id}.jsonl`), hook_event_name: 'SessionStart' }), encoding: 'utf8' }).stdout).hookSpecificOutput.additionalContext
+  const beforeEnd = startIn('g5')
+  spawnSync('node', ['server/session-end.ts'], { env, input: JSON.stringify({ cwd: GIT, session_id: 'g3' }) })
+  spawnSync('node', ['server/session-end.ts'], { env, input: JSON.stringify({ cwd: GIT, session_id: 'g4' }) })
+  const afterEnd = startIn('g5')
+  const workingCount = (text) => (text.match(/^- Claude Code, active/gm) ?? []).length
+  if (workingCount(afterEnd) !== workingCount(beforeEnd) - 2) console.log('DEBUG ended', workingCount(beforeEnd), workingCount(afterEnd), afterEnd.match(/## Also working here[\s\S]{0,500}/)?.[0])
+  check(workingCount(afterEnd) === workingCount(beforeEnd) - 2 && /- Codex, active/.test(afterEnd), 'a session that ended is no longer listed as working in the folder')
+  spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: GIT, session_id: 'g3', transcript_path: join(HOME, 'stop-g3.jsonl') }), encoding: 'utf8' })
+  check(workingCount(startIn('g5')) === workingCount(afterEnd) + 1, 'and counts again when it is resumed')
   // Outside git (a ~/Pelota workspace, say), a snapshot of the folder's files says what changed
   const PLAIN = join(HOME, 'code', 'plain-notes')
   mkdirSync(PLAIN, { recursive: true })
@@ -1740,13 +1751,13 @@ try {
     const later = JSON.parse(readFileSync(metaFile, 'utf8'))
     const aCard = Object.keys(later.cards)[0]
     const aHeading = Object.keys(later.headings)[0]
-    later.cards[aCard].pin = true
+    later.cards[aCard].tint = 'blue'
     later.headings[aHeading].colour = 'red'
     later.sections = { a: 1 }
     writeFileSync(metaFile, j(later))
     await call('add_note', { board: 'Merge me', text: 'Added by an older session' })
     const kept = JSON.parse(readFileSync(metaFile, 'utf8'))
-    check(Object.keys(kept.cards).length > Object.keys(later.cards).length && kept.cards[aCard].pin === true && kept.headings[aHeading].colour === 'red' && kept.sections?.a === 1, "fields this Pelota doesn't know in a board's layout are kept when it saves")
+    check(Object.keys(kept.cards).length > Object.keys(later.cards).length && kept.cards[aCard].tint === 'blue' && kept.headings[aHeading].colour === 'red' && kept.sections?.a === 1, "fields this Pelota doesn't know in a board's layout are kept when it saves")
     // A layout in a newer format is left alone, and the agent is told to update
     const future = j({ ...kept, format: 99 })
     writeFileSync(metaFile, future)
@@ -1804,6 +1815,23 @@ try {
       await page.locator('.card-menu button', { hasText: text }).evaluate((el) => el.click())
     }
     const layoutNow = () => JSON.parse(readFileSync(metaFile, 'utf8'))
+    // A board's AGENTS.md has the menu too: Edit and Pin, and its pin is saved
+    {
+      const guide = page.locator('.file-card.is-agents-md').first()
+      await guide.locator('.card-more').evaluate((el) => el.click())
+      await page.locator('.card-menu').waitFor()
+      const items = (await page.locator('.card-menu button').allTextContents()).map((t) => t.trim())
+      check(items.join() === 'Edit,Pin', "AGENTS.md's ⋯ menu has Edit and Pin only")
+      await page.locator('.card-menu button', { hasText: 'Pin' }).evaluate((el) => el.click())
+      const saved = await until(async () => {
+        const st = await (await fetch(`${URL}/api/state`)).json()
+        return st.boards.some((b) => b.nodes.some((n) => n.type === 'file' && n.data.guide && n.data.pinned))
+      }, 5000)
+      check(saved && (await guide.locator('.card-pin').count()) === 1, 'pinning AGENTS.md shows its pin and is saved')
+      await guide.locator('.card-more').evaluate((el) => el.click())
+      await page.locator('.card-menu button', { hasText: 'Unpin' }).evaluate((el) => el.click())
+      await until(() => guide.locator('.card-pin').count().then((c) => c === 0), 3000)
+    }
     await specMenu('Edit')
     check(await until(() => page.locator('.doc-editor, .file-viewer, .modal').count().then((c) => c > 0), 5000), "Edit in a document's menu opens it")
     await page.keyboard.press('Escape')
@@ -1814,6 +1842,15 @@ try {
     check((await until(() => existsSync(join(doneDir, 'documents', 'Spec.md')) && !existsSync(join(MERGE, 'pelota', 'documents', 'Spec.md')), 8000)) && layoutNow().archived?.['documents/Spec.md']?.id === specId && (await until(() => spec.count().then((c) => c === 0), 8000)), "and archived: its file moves to pelota/archive/documents/, its layout entry kept")
     check(/archived file "Spec\.md"[^\n]*pelota\/archive\/documents\/Spec\.md:3/.test((await call('search', { query: 'walnuts' })).text), "search finds the text of an archived document, with its path")
     await page.keyboard.press('Escape')
+    // The archived list is fixed to the screen: it closes when the canvas moves under it
+    await mergeBox.locator('.archived-count').evaluate((el) => el.click())
+    await page.locator('.archive-list').waitFor()
+    await page.mouse.move(700, 500)
+    await page.mouse.wheel(0, 120)
+    const listClosed = await until(() => page.locator('.archive-list').count().then((c) => c === 0), 3000)
+    await page.mouse.wheel(0, -120)
+    await page.waitForTimeout(300)
+    check(listClosed, 'the archived list closes when the canvas is scrolled, so it never follows the view')
     await mergeBox.locator('.archived-count').evaluate((el) => el.click())
     const specRow = page.locator('.archive-list .archived-note', { hasText: 'Spec.md' })
     await specRow.waitFor()

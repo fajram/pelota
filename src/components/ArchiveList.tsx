@@ -1,5 +1,6 @@
 // "12 archived" on a board's header: its archived cards (pelota/archive/), the latest first, each
 // with Bring back. They're archived on the canvas (Archive in a card's ⋯ menu) or by agents (archive_note).
+import { useOnViewportChange } from '@xyflow/react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from '../store'
@@ -15,6 +16,9 @@ export function ArchiveList({ box, count }: { box: string; count: number }) {
   const button = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const tip = useFloatingTip('Cards taken off the board, kept in pelota/archive/')
+  // The canvas moves under it (scroll, pinch, drag, the zoom buttons): close, like the other menus.
+  // React Flow keeps wheel events to itself, so this is its own signal, not a wheel listener.
+  useOnViewportChange({ onStart: () => setAt(null) })
   const fail = (e: Error) => useStore.getState().showToast(e.message, { tone: 'error' })
   // Open, or the count changed while open: read them again
   useEffect(() => {
@@ -32,15 +36,11 @@ export function ArchiveList({ box, count }: { box: string; count: number }) {
       if (!list.current?.contains(t) && !button.current?.contains(t)) setAt(null)
     }
     const key = (e: KeyboardEvent) => e.key === 'Escape' && setAt(null)
-    // The canvas scrolls or zooms under it: close, like the other menus (scrolling the list itself is fine)
-    const wheel = (e: Event) => !list.current?.contains(e.target as Node) && setAt(null)
     window.addEventListener('pointerdown', close)
     window.addEventListener('keydown', key)
-    window.addEventListener('wheel', wheel, { passive: true })
     return () => {
       window.removeEventListener('pointerdown', close)
       window.removeEventListener('keydown', key)
-      window.removeEventListener('wheel', wheel)
     }
   }, [at])
   return (

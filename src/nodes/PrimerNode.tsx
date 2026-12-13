@@ -1,4 +1,5 @@
-import { NodeResizer, useReactFlow, type NodeProps } from '@xyflow/react'
+import { XIcon } from '@primer/octicons-react'
+import { NodeResizer, useReactFlow, type NodeProps, useOnViewportChange } from '@xyflow/react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, useStore } from '../store'
@@ -70,14 +71,13 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
       const t = e.target as Node
       if (!menuRef.current?.contains(t) && !badgeRef.current?.contains(t)) setFolderMenu(null)
     }
-    const closeNow = () => setFolderMenu(null)
     window.addEventListener('pointerdown', close)
-    window.addEventListener('wheel', closeNow, { passive: true })
     return () => {
       window.removeEventListener('pointerdown', close)
-      window.removeEventListener('wheel', closeNow)
     }
   }, [folderMenu])
+  // The canvas moves under the folder menu: close it (React Flow keeps wheel events to itself)
+  useOnViewportChange({ onStart: () => setFolderMenu(null) })
   const toggleMenu = () => {
     const r = badgeRef.current?.getBoundingClientRect()
     setFolderMenu((m) => (m || !r ? null : { x: r.left, y: r.bottom + 6 }))
@@ -122,7 +122,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
               setTipClosed(true)
             }}
           >
-            ×
+            <XIcon size={16} />
           </button>
         </div>
       )}

@@ -2079,9 +2079,33 @@ function saveConversation(boxId, agent, session, started, turns) {
 	}, md)).result;
 }
 
+// server/session.ts
+const dir = () => join(pelotaHome(), "sessions");
+const fileOf = (id) => join(dir(), `${id.replace(/[^\w.-]/g, "_")}.json`);
+function loadSession(id) {
+	try {
+		return JSON.parse(readFileSync(fileOf(id), "utf8"));
+	} catch {
+		return {};
+	}
+}
+function saveSession(id, s) {
+	mkdirSync(dir(), { recursive: true });
+	writeFileSync(fileOf(id), JSON.stringify(s));
+}
+/** The session is over: it's no longer working in its folder, so the next one isn't told to leave its files alone. */
+function endSession(id) {
+	const s = loadSession(id);
+	if (s.folder && !s.ended) saveSession(id, {
+		...s,
+		ended: (/* @__PURE__ */ new Date()).toISOString()
+	});
+}
+
 // server/session-end.ts
 try {
 	const input = JSON.parse(readFileSync(0, "utf8") || "{}");
+	if (input.session_id) endSession(input.session_id);
 	const ref = input.transcript_path ? boxForSession(readState(), input.cwd ?? process.cwd()) : null;
 	if (ref && input.transcript_path) {
 		const started = new Date(statSync(input.transcript_path).birthtimeMs || Date.now());
