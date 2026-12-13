@@ -21,16 +21,16 @@ whether to start when you log in (Enter means yes), so you can close Terminal.
 1. Drop a project folder on the canvas to make it a board, or double-click the
    canvas for a new one. Or press **Try a sample board** for a small project
    with a next step waiting.
-2. Drag Claude Code or Codex from the toolbar onto the board. It opens in
-   Terminal, in your project, with the board loaded. The first time also
-   connects the agent to Pelota.
+2. Drag Claude Code or Codex from the toolbar onto the board. It opens in a
+   panel beside the canvas, in your project, with the board loaded (hold ⌥ for
+   a Terminal window). The first time also connects the agent to Pelota.
 3. Drag the other one on when you want a second opinion.
 
 ## Commands
 
 | Claude Code     | Codex           | What it does                                                                            |
 | --------------- | --------------- | --------------------------------------------------------------------------------------- |
-| `/pelota:tidy`  | `$pelota-tidy`  | Saves what changed as post-its, removes what's done, and lines the cards up in a grid.  |
+| `/pelota:tidy`  | `$pelota-tidy`  | Saves what changed as post-its, archives what's done, and lines the cards up in a grid. |
 | `/pelota:stack` | `$pelota-stack` | Piles the post-its up, and stacks the other cards by kind.                              |
 
 Select a few cards on the canvas first, and both work on just those.
@@ -38,13 +38,29 @@ Select a few cards on the canvas first, and both work on just those.
 ## On the canvas
 
 - **Double-click** the canvas for a new board, or inside a board for a post-it.
-  The toolbar adds boards (**B**), post-its (**N**), text files (**T**), files
-  and MCP servers (**S**). **P** draws a sketch.
+  The toolbar adds boards (**B**), post-its (**N**), headings (**H**), text
+  files (**T**), files and MCP servers (**S**). **P** draws a sketch.
 - **Drop** images, files and links onto a board. Double-click a card to open it.
 - **Diagrams**: a text file with a ```` ```mermaid ```` block (or a `.mmd` file)
   shows the diagram on its card. Ask an agent to draw one, or write it yourself.
-- **What changed**: cards that changed since you last looked get a dot, and the
-  board says how many. Press a card, or the count, to mark it seen.
+- **Headings** split a board into sections like Todo and Done. The post-its
+  below a heading belong to it, and agents keep them under the right one.
+- **Select** with a click, ⌘-click for more, or a box dragged on the empty
+  canvas (hold ⌘ to drag one inside a board). **Tidy** and **Stack** appear
+  above two or more selected cards. ⌘C, ⌘V and ⌥-drag copy; ⌘Z undoes your own
+  steps and leaves what agents did.
+- **The ⋯ on a card** edits or opens it, copies its text, and pins, archives or
+  deletes it.
+- **Archive** takes a card off the board and keeps its file in
+  `pelota/archive/`. The board's header says how many are archived, and brings
+  any back where it was. Agents archive finished post-its, and can still search
+  the archive.
+- **Pin** what should stay in view. A pinned card never fades, Tidy and Stack
+  leave it where it is, and agents can't archive or remove it.
+- **What changed**: cards that changed since you last looked get a blue corner,
+  and the board says how many. Press a card, or the count, to mark it seen.
+- **Two agents at once**: an agent running on a board shows a green dot on its
+  header, and each is told which files the other changed.
 - **AGENTS.md** is the folder's own: double-click it to write what every agent
   should follow.
 - **Post-its** an agent wrote are signed with its name. Edit one and it's yours.
@@ -60,7 +76,8 @@ Every card is a file in your project's `pelota/` folder, so you can commit it
 with your code (saved conversations are left out of git, since they can hold
 secrets). Changes from agents, editors, Finder and git show up on the canvas
 right away. Deleting a card moves its file to the Trash, and Undo brings it
-back. `~/.pelota` only remembers which folders are boards and where they sit.
+back. When two people change the same board, Pelota merges the layout after a
+git pull or merge. `~/.pelota` only remembers which folders are boards and where they sit.
 
 Pelota creates subfolders as you add cards. Markdown, diagrams and other text
 go in `documents/`, pictures in `images/`, and PDFs and other attachments in
