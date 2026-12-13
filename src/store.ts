@@ -376,7 +376,9 @@ export const useStore = create<Store>()((set, get) => ({
     get().checkpoint()
     const id = newId()
     const node: IdeaNode = { id, type: 'idea', position, parentId, data: { text: '' } }
-    set({ nodes: [...clean(get().nodes), node], editingId: id })
+    // The editor is skipped during measurement. Fit the square before it opens.
+    const nodes = [...clean(get().nodes), node]
+    set({ nodes: parentId ? fitBoxes(nodes, [parentId]) : nodes, editingId: id })
     get().bringToFront(id)
     return id
   },

@@ -62,6 +62,11 @@ secrets). Changes from agents, editors, Finder and git show up on the canvas
 right away. Deleting a card moves its file to the Trash, and Undo brings it
 back. `~/.pelota` only remembers which folders are boards and where they sit.
 
+Pelota creates subfolders as you add cards. Markdown, diagrams and other text
+go in `documents/`, pictures in `images/`, and PDFs and other attachments in
+`files/`. Existing loose files move there when Pelota reads the board, keeping
+their card positions. The project's `AGENTS.md` stays at the project root.
+
 The layout is also saved as `pelota/board.canvas`, in the open
 [JSON Canvas](https://jsoncanvas.org) format, so a board opens in Obsidian (with
 the project as the vault) and other canvas apps. Move cards there and they move

@@ -14,7 +14,7 @@ import {
   type PrimerState,
   type StoredNode,
   headingOf,
-  HEADING_H,
+  headingHeight,
 } from '../src/model.ts'
 
 export { PrimerError } from './errors.ts'
@@ -109,7 +109,7 @@ export function addHeading(state: PrimerState, boxRef: string, text: string) {
     position = { x: GAP, y: bottom + GAP }
   }
   const lines = title.split('\n')
-  const height = HEADING_H + (lines.length - 1) * 26
+  const height = headingHeight(title)
   const node: Heading = { id: randomUUID(), type: 'heading', parentId: ref.box.id, position, width: headingWidth(lines), height, data: { text: title } }
   ref.board.nodes.push(node)
   growTo(ref.box, position.x + Math.max(node.width!, NOTE), position.y + height + NOTE)

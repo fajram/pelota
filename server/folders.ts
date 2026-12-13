@@ -7,7 +7,7 @@
 //     links/*.webloc                    links (what Safari makes when a URL is dragged into Finder)
 //     mcp/*.json                        MCP servers: { name, url, token: "$NAME" }
 //     conversations/*.md                saved sessions (gitignored)
-//     anything else                     text, image or other file cards
+//     documents/, images/, files/       text, image and other file cards
 //     .board.json                       the title and where each card sits
 //     board.canvas                      the same layout as JSON Canvas (jsoncanvas.org), for Obsidian and other canvas apps
 //
@@ -16,10 +16,10 @@
 // and a cache (inodes and hashes, so renamed files keep their place). Both run under db's lock.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, constants, copyFileSync, cpSync, realpathSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, copyFileSync, cpSync, realpathSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
-import { allBoxes, AGENTS_MD, childrenOf, HEADING_H, type Board, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
+import { allBoxes, AGENTS_MD, childrenOf, HEADING_H, headingHeight, type Board, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
 import { PrimerError } from './errors.ts'
 import { estimateSize, place } from './place.ts'
 import { whereNow } from './refs.ts'
@@ -58,7 +58,8 @@ export const DIR = 'pelota'
 const META = `${DIR}/.board.json`
 const CANVAS = `${DIR}/board.canvas`
 const GUIDES = [AGENTS_MD, 'CLAUDE.md']
-const SUBS = ['notes', 'sketches', 'links', 'mcp', 'conversations'] as const
+const FILE_DIRS = { text: 'documents', image: 'images', other: 'files', conversation: 'conversations' } as const
+const SUBS = ['notes', 'sketches', 'links', 'mcp', ...Object.values(FILE_DIRS)]
 const ORPHAN_KEEP_MS = 7 * 24 * 60 * 60 * 1000
 const TRASH_KEEP_MS = 7 * 24 * 60 * 60 * 1000
 export const MAX_FILE_BYTES = 20_000_000
@@ -70,6 +71,11 @@ export const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'imag
 
 export const extOf = (name: string) => extname(name).slice(1).toLowerCase()
 export const kindOf = (name: string): FileData['kind'] => (IMAGE.has(extOf(name)) ? 'image' : TEXT.has(extOf(name)) ? 'text' : 'other')
+
+// Use the same extension rules as readCard, including for Finder drops and renames.
+function fileRel(name: string, conversation = false) {
+  return join(DIR, FILE_DIRS[conversation ? 'conversation' : kindOf(name)], name)
+}
 
 /** Where boards without a folder of their own live: ~/Pelota/<title>. */
 export const workspaceRoot = () => process.env.PELOTA_WORKSPACES || join(homedir(), 'Pelota')
@@ -176,10 +182,12 @@ export function safeName(name: string, fallback = 'Untitled.md'): string {
 /** `rel`, or `name 2.ext`, `name 3.ext`, … if that's taken on disk or in `claimed`. */
 function freeRel(folder: string, rel: string, claimed: Set<string> = new Set(), dash = false): string {
   const dir = dirname(rel)
+  const target = lstatSync(join(folder, dir), { throwIfNoEntry: false })
+  if (target && !target.isDirectory()) throw new PrimerError(`Cannot save in ${dir}. Move the file or shortcut with that name and try again.`)
   const ext = extname(rel)
   const stem = basename(rel, ext)
   let out = rel
-  for (let i = 2; existsSync(join(folder, out)) || claimed.has(out); i++) out = join(dir, `${stem}${dash ? '-' : ' '}${i}${ext}`)
+  for (let i = 2; lstatSync(join(folder, out), { throwIfNoEntry: false }) || claimed.has(out); i++) out = join(dir, `${stem}${dash ? '-' : ' '}${i}${ext}`)
   claimed.add(out)
   return out
 }
@@ -246,7 +254,7 @@ function newRel(folder: string, n: Node, claimed: Set<string>): string | null {
     if (n.data.kind === 'link') return freeRel(folder, `${DIR}/links/${slug(n.data.url, 'link')}.webloc`, claimed, true)
     return n.data.name ? freeRel(folder, `${DIR}/mcp/${slug(n.data.name, 'mcp')}.json`, claimed, true) : null
   }
-  if (n.type === 'file') return freeRel(folder, `${DIR}/${n.data.kind === 'conversation' ? 'conversations/' : ''}${safeName(n.data.name)}`, claimed)
+  if (n.type === 'file') return freeRel(folder, fileRel(safeName(n.data.name), n.data.kind === 'conversation'), claimed)
   return null
 }
 
@@ -331,7 +339,7 @@ function scan(folder: string): string[] {
     const abs = join(folder, DIR, name)
     const st = statOf(abs)
     if (st?.isFile()) rels.push(`${DIR}/${name}`)
-    else if (st?.isDirectory() && (SUBS as readonly string[]).includes(name)) {
+    else if (st?.isDirectory() && SUBS.includes(name) && lstatSync(abs, { throwIfNoEntry: false })?.isDirectory()) {
       for (const f of list(abs).sort()) if (!ignored(f) && isFile(join(abs, f))) rels.push(`${DIR}/${name}/${f}`)
     }
   }
@@ -339,6 +347,18 @@ function scan(folder: string): string[] {
 }
 
 const stableId = (boxId: string, rel: string) => `c-${createHash('sha1').update(`${boxId}\0${rel}`).digest('hex').slice(0, 16)}`
+
+// Keep the old location through assembly so layout, identity and any edits are
+// read from the original file. Only migrate under the normal write lock.
+function fileDestination(folder: string, rel: string) {
+  const dir = dirname(rel)
+  if (dir !== DIR && !['documents', 'images', 'files'].includes(basename(dir))) return rel
+  const dest = fileRel(basename(rel))
+  if (dest === rel) return rel
+  const target = lstatSync(join(folder, dirname(dest)), { throwIfNoEntry: false })
+  if (target && !target.isDirectory()) return rel
+  return lstatSync(join(folder, rel), { throwIfNoEntry: false })?.isFile() ? dest : rel
+}
 
 /** A card from its file. */
 function readCard(folder: string, rel: string, id: string, layout: Layout | undefined, st: { size: number; mtimeMs: number }, guide: boolean): Node {
@@ -442,10 +462,11 @@ function canvasPlaces(folder: string, boxId: string) {
   const group = nodes.find((n) => n.id === boxId && n.type === 'group')
   const ox = group ? Math.round(group.x) : 0
   const oy = group ? Math.round(group.y) : 0
-  type Place = { id: string; x: number; y: number; w?: number; h?: number; text?: string }
+  type Place = { id: string; x: number; y: number; w?: number; h?: number; text?: string; pelotaHeading?: string }
   const at = (n: CanvasNode): Place => ({
     id: n.id,
     ...(n.type === 'text' && typeof n.text === 'string' ? { text: n.text } : {}),
+    ...(typeof n.pelotaHeading === 'string' ? { pelotaHeading: n.pelotaHeading } : {}),
     x: Math.round(n.x) - ox,
     y: Math.round(n.y) - oy,
     ...(Number.isFinite(n.width) ? { w: Math.round(n.width) } : {}),
@@ -607,6 +628,7 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     const node = { ...readCard(folder, rel, id, layout, st, rel === guideRel), parentId: entry.id } as Node
     if (rel === guideRel && !guide && node.type === 'file') node.data = { ...node.data, preview: '', size: 0 }
     locs.set(id, { box: entry.id, rel })
+    if (node.type === 'file' && !node.data.guide && fileDestination(folder, rel) !== rel) dirty = true
     if (layout) kids.push(node)
     else unplaced.push(node)
   }
@@ -623,19 +645,25 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
   // Headings: board.canvas wins for where they sit and what they say (a text node, "## Todo").
   for (const [id, h] of Object.entries(meta.headings)) {
     const c = byId.get(id)
-    const text = c?.text !== undefined ? headingText(c.text) : h.text
+    const title = c?.text !== undefined ? headingText(c.text) : h.text
+    // 0.1.15 rewrites both files with just the first line and resets the height.
+    // Recover only that combination, so a rename in another canvas app still wins.
+    const text = c?.h === HEADING_H && !h.h && h.text === title && c.pelotaHeading?.startsWith(title + '\n')
+      ? c.pelotaHeading : title
+    const height = Math.max(c?.h ?? h.h ?? HEADING_H, headingHeight(text))
     const x = c?.x ?? h.x
     const y = c?.y ?? h.y
     const w = c?.w ?? h.w
     if (text !== h.text || x !== h.x || y !== h.y || w !== h.w) dirty = true
-    kids.push({ id, type: 'heading', parentId: entry.id, position: { x, y }, ...(w ? { width: w } : {}), height: c?.h ?? h.h ?? HEADING_H, data: { text } })
+    kids.push({ id, type: 'heading', parentId: entry.id, position: { x, y }, ...(w ? { width: w } : {}), height, data: { text } })
   }
   // A heading only board.canvas has ("## Todo"): written there by another canvas app, or
   // kept there by an older Pelota (an agent's MCP server started before headings) that saved
   // .board.json without it. It's a heading all the same.
   for (const c of byId.values()) {
     if (meta.headings[c.id] || c.text === undefined || !/^#{1,6}\s+\S/.test(c.text.trim())) continue
-    kids.push({ id: c.id, type: 'heading', parentId: entry.id, position: { x: c.x, y: c.y }, ...(c.w ? { width: c.w } : {}), height: c.h ?? HEADING_H, data: { text: headingText(c.text) } })
+    const text = headingText(c.text)
+    kids.push({ id: c.id, type: 'heading', parentId: entry.id, position: { x: c.x, y: c.y }, ...(c.w ? { width: c.w } : {}), height: Math.max(c.h ?? 0, headingHeight(text)), data: { text } })
     dirty = true
   }
   // Post-its oldest first, so the newest is drawn on top (in a pile, it's the one you read).
@@ -920,6 +948,23 @@ function writeBox(
       const bytes = cardBytes(kid)
       if (bytes !== null) writeIfChanged(join(folder, loc.rel), bytes)
     }
+    if (kid.type === 'file' && !kid.data.guide) {
+      const before = o.beforeLocs.get(kid.id)
+      const previous = before?.box === box.id ? before.rel : loc.rel
+      const dest = fileDestination(folder, loc.rel)
+      if (dest !== loc.rel) {
+        const rel = freeRel(folder, dest, claimed)
+        move(join(folder, loc.rel), join(folder, rel))
+        loc = { box: box.id, rel }
+        o.locs.set(kid.id, loc)
+        kid.data.name = basename(rel)
+      }
+      // A Finder rename can arrive before the next scan. Keep the inode with the card.
+      if (previous !== loc.rel && bc.files[previous]) {
+        bc.files[loc.rel] = bc.files[previous]
+        delete bc.files[previous]
+      }
+    }
     cards[loc.rel] = layoutOf(kid)
     placed.push({ kid, rel: loc.rel })
   }
@@ -959,6 +1004,9 @@ function writeCanvas(folder: string, box: Box, placed: { kid: Node; rel: string 
     const node: CanvasNode = { id: kid.id, type: heading ? 'text' : link ? 'link' : 'file', ...geo }
     const what = heading ? { text: `## ${kid.data.text.trim()}` } : link ? { url: kid.data.url } : { file: rel }
     Object.assign(node, prevNodes.find((n) => n.id === kid.id), { id: kid.id, type: node.type }, what, geo, kid.type === 'idea' ? { color: '3' } : {})
+    // Older Pelota writers preserve extra JSON Canvas fields even when they truncate text.
+    if (heading && kid.data.text.trim().includes('\n')) node.pelotaHeading = kid.data.text.trim()
+    else delete node.pelotaHeading
     nodes.push(node)
   }
   const ours = new Set(nodes.map((n) => n.id))
@@ -1064,7 +1112,7 @@ export function fromOldState(old: { boards: Board[] }, oldFiles: string): Primer
       if (repoGuide) {
         const repoText = readFileSync(join(folder, repoGuide), 'utf8')
         if (guideText.trim() && guideText.trim() !== repoText.trim()) {
-          const rel = freeRel(folder, `${DIR}/AGENTS (from Pelota).md`, claimed)
+          const rel = freeRel(folder, fileRel('AGENTS (from Pelota).md'), claimed)
           writeIfChanged(join(folder, rel), guideText)
           const id = `${guideId}-primer`
           out.push({ id, type: 'file', parentId: b.id, position: { x: guidePos.x + 24, y: guidePos.y + 24 }, width: 200, height: 132, data: { name: basename(rel), kind: 'text' } })

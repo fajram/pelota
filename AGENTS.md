@@ -53,7 +53,10 @@ no content (see Storage). It has:
    (`pelota/mcp/<name>.json`). Tokens are `$NAME` references only. The MCP
    server refuses raw secrets.
 4. **Files** (`type: 'file'`, `kind: text | image | conversation | other`):
-   anything else in `pelota/`. Agents get text inline (up to 2,000
+   `pelota/documents/` for Markdown, diagrams and other text, `pelota/images/` for images,
+   `pelota/files/` for other attachments. Created on demand. Loose files and files whose
+   extension changes move on save (`fileDestination` in `server/folders.ts`), keeping their
+   ids and layout. Agents get text inline (up to 2,000
    characters), other files as paths, and `read_file` / `write_file` tools.
    `other` files open in their own app on double-click (`POST /api/open`).
    A text file with a Mermaid diagram (a `.mmd` file, or the first ```` ```mermaid ````
@@ -81,7 +84,9 @@ no content (see Storage). It has:
    `server/ops.ts`. Arrange and Stack leave headings where they are. Not built yet: Arrange by heading,
    straight pencil lines (see Headings.md on the board). Selected headings keep their ink and get a thin outline. Enter and
    Shift-Enter add lines, clicking away saves, and Escape cancels. Width follows the longest line. Dimensions are measured
-   on the canvas and saved so agents can place notes below the whole heading.
+   on the canvas and saved so agents can place notes below the whole heading. Multiline text also
+   lives in the JSON Canvas node’s `pelotaHeading` field for recovery if a 0.1.15 writer
+   truncates both files to the first line and resets the height.
 
 **⌘C / ⌘V and Option-drag** duplicate only the selected cards, preserving spacing across boards.
 Selecting a heading alone copies just that heading. Boards and their guide cards are excluded.

@@ -72,6 +72,8 @@ export type HeadingData = { text: string }
 export const HEADING_COLUMN = 160
 /** A heading's height on the canvas. */
 export const HEADING_H = 32
+/** One 26px line per explicit break plus the heading's vertical padding. */
+export const headingHeight = (text: string) => HEADING_H + (text.split('\n').length - 1) * 26
 
 type Rect = { position: { x: number; y: number }; width?: number }
 /**

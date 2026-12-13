@@ -1,7 +1,7 @@
 import { NodeResizer, useReactFlow, type NodeProps } from '@xyflow/react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CARD_PAD, DEFAULT_SIZE, useStore } from '../store'
+import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, useStore } from '../store'
 import type { PrimerNode as PrimerNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
 import { chooseFolder, revealFolder } from '../sync'
@@ -104,7 +104,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
           e.stopPropagation()
           const at = screenToFlowPosition({ x: e.clientX, y: e.clientY })
           const origin = getInternalNode(id)?.internals.positionAbsolute ?? { x: 0, y: 0 }
-          addIdea({ x: at.x - origin.x - 20, y: at.y - origin.y - 16 }, id)
+          addIdea({ x: Math.max(CARD_PAD, at.x - origin.x - 20), y: Math.max(BOX_HEADER, at.y - origin.y - 16) }, id)
         }}
       >
         <header>

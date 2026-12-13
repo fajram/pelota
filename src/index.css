@@ -1001,9 +1001,12 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .copy-preview, .copy-preview * { pointer-events: none !important; }
 body.copying, body.copying * { cursor: copy !important; }
 
-/* The canvas background is a place, not a button: React Flow gives a drag-to-select pane a pointer */
-.react-flow__pane, .react-flow__pane.selection { cursor: default; }
-.react-flow__pane.dragging { cursor: grabbing; }
+/* React Flow paints the background cursor on the pane's full-size pseudo-element. */
+.board .react-flow__pane { cursor: default; }
+.board .react-flow__pane::before { cursor: inherit; }
+.board .react-flow__pane.dragging { cursor: grabbing; }
+.react-flow__node-primer:not(.dragging) .primer { cursor: default; }
+.react-flow__node-primer:not(.dragging) .primer header { cursor: grab; }
 
 /* A drag-to-select passing over Tidy and Stack doesn't select their labels */
 .tidy-bar { user-select: none; -webkit-user-select: none; }

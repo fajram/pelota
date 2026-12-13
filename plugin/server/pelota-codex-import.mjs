@@ -1,10 +1,14 @@
-import { closeSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 
 // src/model.ts
+/** A heading's height on the canvas. */
+const HEADING_H = 32;
+/** One 26px line per explicit break plus the heading's vertical padding. */
+const headingHeight = (text) => 32 + (text.split("\n").length - 1) * 26;
 /** The file every box has: standing instructions agents read first. */
 const AGENTS_MD = "AGENTS.md";
 const boxesOf = (b) => b.nodes.filter((n) => n.type === "primer");
@@ -162,12 +166,18 @@ const DIR = "pelota";
 const META = `${DIR}/.board.json`;
 const CANVAS = `${DIR}/board.canvas`;
 const GUIDES = [AGENTS_MD, "CLAUDE.md"];
+const FILE_DIRS = {
+	text: "documents",
+	image: "images",
+	other: "files",
+	conversation: "conversations"
+};
 const SUBS = [
 	"notes",
 	"sketches",
 	"links",
 	"mcp",
-	"conversations"
+	...Object.values(FILE_DIRS)
 ];
 const ORPHAN_KEEP_MS = 6048e5;
 const TRASH_KEEP_MS = 6048e5;
@@ -177,6 +187,9 @@ const TEXT = new Set("md markdown mmd mermaid txt text json jsonc yaml yml toml 
 const IMAGE = new Set("png jpg jpeg gif webp svg heic avif bmp".split(" "));
 const extOf = (name) => extname(name).slice(1).toLowerCase();
 const kindOf = (name) => IMAGE.has(extOf(name)) ? "image" : TEXT.has(extOf(name)) ? "text" : "other";
+function fileRel(name, conversation = false) {
+	return join(DIR, FILE_DIRS[conversation ? "conversation" : kindOf(name)], name);
+}
 /** Where boards without a folder of their own live: ~/Pelota/<title>. */
 const workspaceRoot = () => process.env.PELOTA_WORKSPACES || join(homedir(), "Pelota");
 const inWorkspaces = (folder) => folder.startsWith(workspaceRoot() + sep);
@@ -260,10 +273,12 @@ function safeName(name, fallback = "Untitled.md") {
 /** `rel`, or `name 2.ext`, `name 3.ext`, … if that's taken on disk or in `claimed`. */
 function freeRel(folder, rel, claimed = /* @__PURE__ */ new Set(), dash = false) {
 	const dir = dirname(rel);
+	const target = lstatSync(join(folder, dir), { throwIfNoEntry: false });
+	if (target && !target.isDirectory()) throw new PrimerError(`Cannot save in ${dir}. Move the file or shortcut with that name and try again.`);
 	const ext = extname(rel);
 	const stem = basename(rel, ext);
 	let out = rel;
-	for (let i = 2; existsSync(join(folder, out)) || claimed.has(out); i++) out = join(dir, `${stem}${dash ? "-" : " "}${i}${ext}`);
+	for (let i = 2; lstatSync(join(folder, out), { throwIfNoEntry: false }) || claimed.has(out); i++) out = join(dir, `${stem}${dash ? "-" : " "}${i}${ext}`);
 	claimed.add(out);
 	return out;
 }
@@ -330,7 +345,7 @@ function newRel(folder, n, claimed) {
 		if (n.data.kind === "link") return freeRel(folder, `${DIR}/links/${slug(n.data.url, "link")}.webloc`, claimed, true);
 		return n.data.name ? freeRel(folder, `${DIR}/mcp/${slug(n.data.name, "mcp")}.json`, claimed, true) : null;
 	}
-	if (n.type === "file") return freeRel(folder, `${DIR}/${n.data.kind === "conversation" ? "conversations/" : ""}${safeName(n.data.name)}`, claimed);
+	if (n.type === "file") return freeRel(folder, fileRel(safeName(n.data.name), n.data.kind === "conversation"), claimed);
 	return null;
 }
 const SIZES = {
@@ -446,13 +461,26 @@ function scan(folder) {
 		const abs = join(folder, DIR, name);
 		const st = statOf(abs);
 		if (st?.isFile()) rels.push(`${DIR}/${name}`);
-		else if (st?.isDirectory() && SUBS.includes(name)) {
+		else if (st?.isDirectory() && SUBS.includes(name) && lstatSync(abs, { throwIfNoEntry: false })?.isDirectory()) {
 			for (const f of list(abs).sort()) if (!ignored(f) && isFile(join(abs, f))) rels.push(`${DIR}/${name}/${f}`);
 		}
 	}
 	return rels;
 }
 const stableId = (boxId, rel) => `c-${createHash("sha1").update(`${boxId}\0${rel}`).digest("hex").slice(0, 16)}`;
+function fileDestination(folder, rel) {
+	const dir = dirname(rel);
+	if (dir !== "pelota" && ![
+		"documents",
+		"images",
+		"files"
+	].includes(basename(dir))) return rel;
+	const dest = fileRel(basename(rel));
+	if (dest === rel) return rel;
+	const target = lstatSync(join(folder, dirname(dest)), { throwIfNoEntry: false });
+	if (target && !target.isDirectory()) return rel;
+	return lstatSync(join(folder, rel), { throwIfNoEntry: false })?.isFile() ? dest : rel;
+}
 /** A card from its file. */
 function readCard(folder, rel, id, layout, st, guide) {
 	const abs = join(folder, rel);
@@ -607,6 +635,7 @@ function canvasPlaces(folder, boxId) {
 	const at = (n) => ({
 		id: n.id,
 		...n.type === "text" && typeof n.text === "string" ? { text: n.text } : {},
+		...typeof n.pelotaHeading === "string" ? { pelotaHeading: n.pelotaHeading } : {},
 		x: Math.round(n.x) - ox,
 		y: Math.round(n.y) - oy,
 		...Number.isFinite(n.width) ? { w: Math.round(n.width) } : {},
@@ -840,6 +869,7 @@ function readBox(entry, cache, now) {
 			box: entry.id,
 			rel
 		});
+		if (node.type === "file" && !node.data.guide && fileDestination(folder, rel) !== rel) dirty = true;
 		if (layout) kids.push(node);
 		else unplaced.push(node);
 	}
@@ -869,7 +899,9 @@ function readBox(entry, cache, now) {
 	}
 	for (const [id, h] of Object.entries(meta.headings)) {
 		const c = byId.get(id);
-		const text = c?.text !== void 0 ? headingText(c.text) : h.text;
+		const title = c?.text !== void 0 ? headingText(c.text) : h.text;
+		const text = c?.h === 32 && !h.h && h.text === title && c.pelotaHeading?.startsWith(title + "\n") ? c.pelotaHeading : title;
+		const height = Math.max(c?.h ?? h.h ?? 32, headingHeight(text));
 		const x = c?.x ?? h.x;
 		const y = c?.y ?? h.y;
 		const w = c?.w ?? h.w;
@@ -883,12 +915,13 @@ function readBox(entry, cache, now) {
 				y
 			},
 			...w ? { width: w } : {},
-			height: c?.h ?? h.h ?? 32,
+			height,
 			data: { text }
 		});
 	}
 	for (const c of byId.values()) {
 		if (meta.headings[c.id] || c.text === void 0 || !/^#{1,6}\s+\S/.test(c.text.trim())) continue;
+		const text = headingText(c.text);
 		kids.push({
 			id: c.id,
 			type: "heading",
@@ -898,8 +931,8 @@ function readBox(entry, cache, now) {
 				y: c.y
 			},
 			...c.w ? { width: c.w } : {},
-			height: c.h ?? 32,
-			data: { text: headingText(c.text) }
+			height: Math.max(c.h ?? 0, headingHeight(text)),
+			data: { text }
 		});
 		dirty = true;
 	}
@@ -1224,6 +1257,25 @@ function writeBox(box, board, o) {
 			const bytes = cardBytes(kid);
 			if (bytes !== null) writeIfChanged(join(folder, loc.rel), bytes);
 		}
+		if (kid.type === "file" && !kid.data.guide) {
+			const before = o.beforeLocs.get(kid.id);
+			const previous = before?.box === box.id ? before.rel : loc.rel;
+			const dest = fileDestination(folder, loc.rel);
+			if (dest !== loc.rel) {
+				const rel = freeRel(folder, dest, claimed);
+				move(join(folder, loc.rel), join(folder, rel));
+				loc = {
+					box: box.id,
+					rel
+				};
+				o.locs.set(kid.id, loc);
+				kid.data.name = basename(rel);
+			}
+			if (previous !== loc.rel && bc.files[previous]) {
+				bc.files[loc.rel] = bc.files[previous];
+				delete bc.files[previous];
+			}
+		}
 		cards[loc.rel] = layoutOf(kid);
 		placed.push({
 			kid,
@@ -1288,6 +1340,8 @@ function writeCanvas(folder, box, placed, before) {
 			id: kid.id,
 			type: node.type
 		}, what, geo, kid.type === "idea" ? { color: "3" } : {});
+		if (heading && kid.data.text.trim().includes("\n")) node.pelotaHeading = kid.data.text.trim();
+		else delete node.pelotaHeading;
 		nodes.push(node);
 	}
 	const ours = new Set(nodes.map((n) => n.id));
@@ -1393,7 +1447,7 @@ function fromOldState(old, oldFiles) {
 			if (repoGuide) {
 				const repoText = readFileSync(join(folder, repoGuide), "utf8");
 				if (guideText.trim() && guideText.trim() !== repoText.trim()) {
-					const rel = freeRel(folder, `${DIR}/AGENTS (from Pelota).md`, claimed);
+					const rel = freeRel(folder, fileRel("AGENTS (from Pelota).md"), claimed);
 					writeIfChanged(join(folder, rel), guideText);
 					const id = `${guideId}-primer`;
 					out.push({

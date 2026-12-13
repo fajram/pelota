@@ -123,6 +123,7 @@ try {
   check(readdirSync(join(WORKSPACES, 'Website relaunch', 'pelota', 'notes')).includes('keep-the-old-urls-working.md'), 'and every post-it is a file in pelota/notes')
   check(readdirSync(HOME).some((f) => f.startsWith('backup-')), 'the old data file is kept as a backup')
   check((await page.locator('.file-card.is-agents-md').count()) === 2, 'and it shows as a file card in the box')
+  check(['documents', 'images', 'files'].every((dir) => !existsSync(join(WORKSPACES, 'Website relaunch', 'pelota', dir))), 'file folders appear only when needed')
   const sq = await page.locator('.idea', { hasText: 'Keep the old URLs' }).boundingBox()
   check(Math.round(sq.width) === Math.round(sq.height), 'post-its are square')
 
@@ -168,7 +169,19 @@ try {
   const ib = await box('Mobile app').boundingBox()
   await page.mouse.dblclick(ib.x + ib.width - 50, ib.y + ib.height - 30)
   await page.waitForSelector('.idea textarea:focus')
+  check(await until(async () => {
+    const b = await box('Mobile app').boundingBox()
+    const note = await page.locator('.idea.is-editing').boundingBox()
+    return b.width > ib.width && b.height > ib.height && b.x + b.width > note.x + note.width && b.y + b.height > note.y + note.height
+  }), 'double-click near the bottom right grows the board around the post-it while editing')
   await page.keyboard.type('Offline mode')
+  if (process.env.PELOTA_EDGE_SHOTS) {
+    for (const colorScheme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme })
+      await page.waitForTimeout(300)
+      await box('Mobile app').screenshot({ path: process.env.PELOTA_EDGE_SHOTS + '-' + colorScheme + '.png' })
+    }
+  }
   await call('add_note', { board: 'Mobile app', text: 'Push notifications' })
   await page.keyboard.press('Enter')
   check(
@@ -197,7 +210,12 @@ try {
   check(await until(() => pill().textContent().then((t) => t.startsWith('2 changes'))), 'an agent editing a post-it marks it again')
   await pill().click()
   check(await until(() => page.locator('.primer', { hasText: 'Mobile app' }).first().locator('.changes-count').count().then((c) => c === 0)) && (await noteNode('iOS first').locator('.changed-mark').count()) + (await noteNode('Dark mode icons').locator('.changed-mark').count()) === 0, 'the count marks the whole board as seen')
-  check((await page.locator('.react-flow__pane').evaluate((e) => getComputedStyle(e).cursor)) === 'default', 'the canvas background shows the normal arrow, not a pointer')
+  check(await page.locator('.react-flow__pane').evaluate((el) =>
+    getComputedStyle(el).cursor === 'default' && getComputedStyle(el, '::before').cursor === 'default'
+  ), 'the canvas and its selection overlay both show the normal arrow')
+  check(await box('Website relaunch').evaluate((el) =>
+    getComputedStyle(el).cursor === 'default' && getComputedStyle(el.querySelector('header')).cursor === 'grab'
+  ), 'blank board space shows the arrow while the header keeps its grab cursor')
   await page.locator('.react-flow__pane').click({ position: { x: 5, y: 300 } })
 
   // 6. Folders: an agent moves a board into a repo, the hook loads it there
@@ -290,6 +308,22 @@ try {
   await page.locator('.heading textarea').blur()
   const longHeading = 'Todo\n' + 'A'.repeat(85) + '\nLast'
   check(await until(() => readCanvas().nodes.some((n) => n.text === '## ' + longHeading && n.width > 480 && n.height === 84)), 'headings grow beyond 480px and 80 characters and save Enter and Shift-Enter')
+  // A still-running 0.1.15 agent can rewrite both files with only the first line.
+  {
+    const legacy = readCanvas()
+    const title = legacy.nodes.find((n) => n.text === '## ' + longHeading)
+    const meta = JSON.parse(readFileSync(metaFile, 'utf8'))
+    title.text = '## Todo'
+    title.height = 32
+    meta.headings[title.id].text = 'Todo'
+    delete meta.headings[title.id].h
+    writeFileSync(metaFile, JSON.stringify(meta))
+    writeFileSync(canvasFile, JSON.stringify(legacy))
+    check(await until(() => diskBox(title.id)?.data.text === longHeading &&
+      readCanvas().nodes.some((n) => n.id === title.id && n.height === 84 && n.text === '## ' + longHeading) &&
+      JSON.parse(readFileSync(metaFile, 'utf8')).headings[title.id].text === longHeading),
+      'a legacy first-line rewrite recovers the complete heading and its height in both files')
+  }
   await page.locator('.heading h3').dblclick({ position: { x: 12, y: 12 } })
   await page.locator('.heading textarea').fill('Discard this')
   await page.keyboard.press('Escape')
@@ -873,11 +907,11 @@ try {
   })
   await page.mouse.move(over.x + 100, over.y)
   await page.keyboard.press('Meta+v')
-  const duplicateDeck = join(REPO, 'pelota', 'Copy deck 2.md')
-  check(await until(() => readFileSync(duplicateDeck, 'utf8') === readFileSync(join(REPO, 'pelota', 'Copy deck.md'), 'utf8')), 'a file duplicate has its own complete contents')
+  const duplicateDeck = join(REPO, 'pelota', 'documents', 'Copy deck 2.md')
+  check(await until(() => readFileSync(duplicateDeck, 'utf8') === readFileSync(join(REPO, 'pelota', 'documents', 'Copy deck.md'), 'utf8')), 'a file duplicate has its own complete contents')
   await page.keyboard.press('Meta+z')
   releaseCopy.resolve()
-  check(await until(() => !existsSync(duplicateDeck) && existsSync(join(REPO, 'pelota', 'Copy deck.md'))), 'undo removes only the duplicate file even with its save in flight')
+  check(await until(() => !existsSync(duplicateDeck) && existsSync(join(REPO, 'pelota', 'documents', 'Copy deck.md'))), 'undo removes only the duplicate file even with its save in flight')
   await page.unroute('**/api/patch')
   const fileRect = await page.locator('.file-card', { hasText: 'Copy deck.md' }).boundingBox()
   await page.mouse.move(fileRect.x + 35, fileRect.y + 30)
@@ -886,7 +920,7 @@ try {
   await page.mouse.move(fileRect.x - 60, fileRect.y - 20, { steps: 6 })
   await page.mouse.up()
   await page.keyboard.up('Alt')
-  check(await until(() => readFileSync(duplicateDeck).equals(readFileSync(join(REPO, 'pelota', 'Copy deck.md')))), 'Option-drag creates a second file in the folder')
+  check(await until(() => readFileSync(duplicateDeck).equals(readFileSync(join(REPO, 'pelota', 'documents', 'Copy deck.md')))), 'Option-drag creates a second file in the folder')
   await page.keyboard.press('Meta+z')
   check(await until(() => !existsSync(duplicateDeck)), 'undo removes the Option-drag file from disk')
   // Paste an image
@@ -908,7 +942,7 @@ try {
   check(imgNode.width === 320 && imgNode.height === 160, 'at a sensible size, keeping its shape')
   check(await until(() => page.locator('.file-card.kind-image img').evaluate((i) => i.complete && i.naturalWidth === 400).catch(() => false)), 'and the image shows on the canvas')
   const withFiles = (await call('get_board', { board: 'site' })).text
-  check(withFiles.includes('Headline: Faster checkout') && withFiles.includes('## Images') && withFiles.includes(`${REPO}/pelota/Pasted image`), 'agents get the text file inline and the image path, in the folder')
+  check(withFiles.includes('Headline: Faster checkout') && withFiles.includes('## Images') && withFiles.includes(`${REPO}/pelota/images/Pasted image`), 'agents get the text file inline and the image path, in the folder')
   // Any kind of file
   const pdf = await page.evaluateHandle(() => {
     const d = new DataTransfer()
@@ -916,10 +950,10 @@ try {
     return d
   })
   await page.dispatchEvent('.board', 'drop', { dataTransfer: pdf, clientX: over.x - 60, clientY: over.y })
-  check(await until(() => existsSync(join(REPO, 'pelota', 'Brief.pdf')) && page.locator('.file-card.kind-other', { hasText: 'Brief.pdf' }).count().then((c) => c === 1)), 'any file (a PDF) can go on a board, as a file in its folder')
+  check(await until(() => existsSync(join(REPO, 'pelota', 'files', 'Brief.pdf')) && page.locator('.file-card.kind-other', { hasText: 'Brief.pdf' }).count().then((c) => c === 1)), 'any file (a PDF) can go on a board, as a file in its folder')
   // Dropped where the pasted image may sit (cards can overlap), so send the double-click to the card itself.
   await page.locator('.file-card.kind-other', { hasText: 'Brief.pdf' }).dispatchEvent('dblclick')
-  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`open ${join(REPO, 'pelota', 'Brief.pdf')}`)), 'double-clicking it opens it in its own app')
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`open ${join(REPO, 'pelota', 'files', 'Brief.pdf')}`)), 'double-clicking it opens it in its own app')
   const seen = await agent.callTool({ name: 'read_file', arguments: { id: imgNode.id } })
   check(seen.content[0].type === 'image' && seen.content[0].mimeType === 'image/png', 'read_file shows an agent the image itself')
   // The last thing clicked stays on top; boxes are solid
@@ -1103,9 +1137,9 @@ try {
   const img = diskNodes().find((n) => n.type === 'file' && n.parentId === 'site' && n.data.kind === 'image')
   await clickVisible(card(img.id))
   await page.keyboard.press('Backspace')
-  check(await until(() => !existsSync(join(REPO, 'pelota', img.data.name)) && existsSync(join(TRASH, img.data.name))), 'deleting a card moves its file to the Trash')
+  check(await until(() => !existsSync(join(REPO, 'pelota', 'images', img.data.name)) && existsSync(join(TRASH, img.data.name))), 'deleting a card moves its file to the Trash')
   await page.locator('.toast button', { hasText: 'Undo' }).click()
-  check(await until(() => existsSync(join(REPO, 'pelota', img.data.name)) && !existsSync(join(TRASH, img.data.name))), 'Undo brings the file back')
+  check(await until(() => existsSync(join(REPO, 'pelota', 'images', img.data.name)) && !existsSync(join(TRASH, img.data.name))), 'Undo brings the file back')
   // Every card belongs to a board: dragged out, it goes back
   const deck = page.locator('.file-card', { hasText: 'Copy deck.md' })
   const deckId = await deck.evaluate((el) => el.closest('.react-flow__node').dataset.id)
@@ -1839,6 +1873,35 @@ try {
     check(await until(async () => (await offlineBox.count()) === 0 && !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.id === offline.id)), 'which deletes the board')
   }
 
+  // An existing project has a loose document and a namesake already in documents/.
+  {
+    const project = join(HOME, 'code', 'old-layout')
+    const root = join(project, 'pelota')
+    mkdirSync(join(root, 'documents'), { recursive: true })
+    writeFileSync(join(project, 'AGENTS.md'), 'Keep this at the root')
+    writeFileSync(join(root, 'Brief.md'), 'Original text')
+    writeFileSync(join(root, 'documents', 'Brief.md'), 'Already here')
+    writeFileSync(join(root, '.board.json'), JSON.stringify({ title: 'Old layout', cards: {
+      'pelota/Brief.md': { id: 'old-brief', x: 51, y: 89, w: 244, h: 143 },
+    } }))
+    await call('create_board', { title: 'Old layout', folder: project, canvas: 'Try it' })
+    const moved = join(root, 'documents', 'Brief 2.md')
+    const card = diskBox('old-brief')
+    check(existsSync(moved) && readFileSync(moved, 'utf8') === 'Original text' &&
+      readFileSync(join(root, 'documents', 'Brief.md'), 'utf8') === 'Already here' &&
+      !existsSync(join(root, 'Brief.md')) && readFileSync(join(project, 'AGENTS.md'), 'utf8') === 'Keep this at the root',
+      'migration numbers conflicting names, keeps both files and leaves the project guide alone')
+    check(card?.position.x === 51 && card.position.y === 89 && card.width === 244 && card.height === 143 &&
+      JSON.parse(readFileSync(join(root, 'board.canvas'), 'utf8')).nodes.some((n) => n.id === card.id && n.file === 'pelota/documents/Brief 2.md'),
+      'a migrated document keeps its id, position and size, with the new path in JSON Canvas')
+    await call('write_file', { board: 'Old layout', name: 'Brief 2.md', content: 'Updated text' })
+    check(existsSync(moved) && readFileSync(moved, 'utf8') === 'Updated text' && diskBox('old-brief')?.data.preview === 'Updated text',
+      'an agent edits the migrated file in place')
+    renameSync(moved, join(root, 'documents', 'Changed.pdf'))
+    check(await until(() => existsSync(join(root, 'files', 'Changed.pdf')) && diskBox('old-brief')?.data.name === 'Changed.pdf'),
+      'a Finder extension change moves the document to files and keeps its card')
+  }
+
   // A paste can reach the server in the very same patch as its new board.
   {
     await call('create_board', { title: 'Copy originals', canvas: 'Try it' })
@@ -1880,7 +1943,7 @@ try {
       return ids.length === 9 && ids.every((id) => saved.includes(id) && layout.nodes.some((n) => n.id === id)) &&
         Object.entries(meta.cards).filter(([, c]) => ids.includes(c.id)).every(([rel]) => existsSync(join(into, '..', rel)))
     }), 'a mixed paste creates every card on disk with its new board, including the heading in both layouts')
-    check(['Photo.jpg', 'Brief.md', 'Other.bin', 'conversations/Chat.md'].every((rel) => existsSync(join(into, rel)) && readFileSync(join(into, rel)).equals(readFileSync(join(from, rel)))), 'file copies preserve complete bytes in the destination')
+    check(['images/Photo.jpg', 'documents/Brief.md', 'files/Other.bin', 'conversations/Chat.md'].every((rel) => existsSync(join(into, rel)) && readFileSync(join(into, rel)).equals(readFileSync(join(from, rel)))), 'file copies preserve complete bytes in the destination')
     await page.reload()
     check(await until(() => page.evaluate((ids) => ids.every((id) => window.primerStore.getState().nodes.some((n) => n.id === id)), ids)), 'all nine copies retain their identities after reload')
   }
