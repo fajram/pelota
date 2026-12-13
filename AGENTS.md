@@ -208,8 +208,9 @@ can't be archived or removed by an agent (`PINNED`).
 files its turns changed (`touched`, from the Stop hook's git comparison; the first session to stop
 after a change takes it). A session starts with **Also working here** (`workingHere`: the sessions
 active in the folder in the last half hour and their files), `get_board` ends with it, a session that ended isn't listed (`endSession` from Claude Code's SessionEnd hook;
-Codex has no such hook, so a Codex opened in a Terminal is ended by `pelota-codex-import.mjs`, and one
-closed in the panel counts for the half hour), the Stop
+Codex has no such hook, so each session also notes its agent's process, `agentPid`, and is over once
+that's gone), a file Claude Code's own Edit or Write calls name is its own even when the other agent
+stopped first and took it (`disown`), the Stop
 hook doesn't ask one agent about a file the other left as it is, and on the canvas an agent running
 in a board's folder has a green dot on its header icon, its files in the tooltip (`/api/running`,
 `changed`; `src/running.ts`). Old files with

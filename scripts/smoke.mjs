@@ -1688,6 +1688,16 @@ try {
   check(workingCount(afterEnd) === workingCount(beforeEnd) - 2 && /- Codex, active/.test(afterEnd), 'a session that ended is no longer listed as working in the folder')
   spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: GIT, session_id: 'g3', transcript_path: join(HOME, 'stop-g3.jsonl') }), encoding: 'utf8' })
   check(workingCount(startIn('g5')) === workingCount(afterEnd) + 1, 'and counts again when it is resumed')
+  // An agent that's gone without saying so (Codex has no hook for ending; a crash): its process tells
+  const g3File = join(HOME, 'sessions', 'g3.json')
+  writeFileSync(g3File, JSON.stringify({ ...JSON.parse(readFileSync(g3File, 'utf8')), pid: 2147483646 }))
+  check(workingCount(startIn('g5')) === workingCount(afterEnd), "a session whose agent process is gone isn't listed either")
+  // The files a session left are still its own after it ends: the one still working isn't asked about them
+  spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: GIT, session_id: 'g6', transcript_path: join(HOME, 'stop-g6.jsonl') }), encoding: 'utf8' })
+  writeFileSync(join(GIT, 'c.txt'), 'by the session that ends\n')
+  const g6Asked = stopRun('g6', [{ name: 'Bash', input: { command: 'node make.mjs' } }], inGit)?.reason.includes('changed c.txt')
+  spawnSync('node', ['server/session-end.ts'], { env, input: JSON.stringify({ cwd: GIT, session_id: 'g6' }) })
+  check(g6Asked && stopRun('g3', [{ name: 'Bash', input: { command: 'ls' } }, { name: 'Bash', input: { command: 'ls -la' } }], inGit) === null, "a file left by a session that has ended isn't another session's to note")
   // Outside git (a ~/Pelota workspace, say), a snapshot of the folder's files says what changed
   const PLAIN = join(HOME, 'code', 'plain-notes')
   mkdirSync(PLAIN, { recursive: true })

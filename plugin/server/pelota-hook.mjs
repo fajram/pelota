@@ -2028,13 +2028,55 @@ function saveSession(id, s) {
 	mkdirSync(dir(), { recursive: true });
 	writeFileSync(fileOf$1(id), JSON.stringify(s));
 }
+/**
+* The agent process this hook runs under: the nearest ancestor named claude or codex. PELOTA_AGENT_PID
+* overrides it (tests). Undefined when there's none to find; the session then counts by time alone.
+*/
+function agentPid() {
+	if (process.env.PELOTA_AGENT_PID) return Number(process.env.PELOTA_AGENT_PID) || void 0;
+	try {
+		const rows = execFileSync("ps", ["-axo", "pid=,ppid=,comm="], {
+			encoding: "utf8",
+			stdio: [
+				"ignore",
+				"pipe",
+				"ignore"
+			],
+			timeout: 3e3
+		});
+		const procs = /* @__PURE__ */ new Map();
+		for (const line of rows.split("\n")) {
+			const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+			if (m) procs.set(Number(m[1]), {
+				ppid: Number(m[2]),
+				comm: m[3].trim()
+			});
+		}
+		let pid = process.ppid;
+		for (let i = 0; i < 8 && pid > 1; i++) {
+			const p = procs.get(pid);
+			if (!p) return void 0;
+			if (/(^|\/)(claude|codex)$/.test(p.comm)) return pid;
+			pid = p.ppid;
+		}
+	} catch {}
+}
+const alive = (pid) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (e) {
+		return e.code === "EPERM";
+	}
+};
 /** How long after its last turn a session still counts as working in its folder. */
 const ACTIVE_MS = 18e5;
 /**
 * The other agent sessions working in a board's folder: those whose last turn there (or start) was
 * in the last half hour. `self` is the asking session's id, left out; without it, every session.
 */
-function sessionsIn(folder, self, now = Date.now()) {
+/** `over`: also the ones that ended in that time, whose files are still theirs (for telling whose a change is). */
+function sessionsIn(folder, self, now = Date.now(), over = false) {
 	const out = [];
 	const mine = self ? fileOf$1(self) : "";
 	try {
@@ -2044,7 +2086,7 @@ function sessionsIn(folder, self, now = Date.now()) {
 			const at = statSync(p).mtimeMs;
 			if (now - at > ACTIVE_MS) continue;
 			const s = JSON.parse(readFileSync(p, "utf8"));
-			if (s.folder === folder && s.agent && !s.ended) out.push({
+			if (s.folder === folder && s.agent && (over || !s.ended && !(s.pid && !alive(s.pid)))) out.push({
 				agent: s.agent,
 				at,
 				touched: s.touched ?? {},
@@ -2320,7 +2362,8 @@ function remember(input, box, folder) {
 			calls,
 			agent: fromCodex(input.transcript_path) ? "Codex" : "Claude Code",
 			fp: folder && fingerprint(folder) || void 0,
-			notes: folder ? notesPrint(folder) : void 0
+			notes: folder ? notesPrint(folder) : void 0,
+			pid: agentPid()
 		});
 	} catch (e) {
 		process.stderr.write(`Pelota: ${e instanceof Error ? e.message : String(e)}\n`);

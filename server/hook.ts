@@ -7,7 +7,7 @@ import { allBoxes, childrenOf, type BoxRef } from '../src/model.ts'
 import { boxMarkdown } from './files.ts'
 import { readState } from './db.ts'
 import { boxForFolder, findBox } from './ops.ts'
-import { codexCalls, fingerprint, fromCodex, notesPrint, pruneSessions, saveSession, toolUses, workingHere } from './session.ts'
+import { agentPid, codexCalls, fingerprint, fromCodex, notesPrint, pruneSessions, saveSession, toolUses, workingHere } from './session.ts'
 import { sinceLastSession } from './since.ts'
 
 // Claude Code shows about 10,000 characters of hook context inline; more goes to a file.
@@ -46,7 +46,7 @@ function remember(input: { session_id?: string; transcript_path?: string }, box:
     } catch {
       // a new session has no transcript yet
     }
-    saveSession(id, { box, folder, seen, calls, agent: fromCodex(input.transcript_path) ? 'Codex' : 'Claude Code', fp: (folder && fingerprint(folder)) || undefined, notes: folder ? notesPrint(folder) : undefined })
+    saveSession(id, { box, folder, seen, calls, agent: fromCodex(input.transcript_path) ? 'Codex' : 'Claude Code', fp: (folder && fingerprint(folder)) || undefined, notes: folder ? notesPrint(folder) : undefined, pid: agentPid() })
   } catch (e) {
     process.stderr.write(`Pelota: ${e instanceof Error ? e.message : String(e)}\n`)
   }

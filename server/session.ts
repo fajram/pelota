@@ -27,6 +27,8 @@ export type Session = {
   heads?: string[]
   /** When the session ended. Starting or stopping a turn saves it without this, so a resumed session counts again. */
   ended?: string
+  /** The agent's process. Once it's gone the session is over, whether or not a hook said so (Codex has none for that). */
+  pid?: number
 }
 
 const WEEK = 7 * 24 * 3600 * 1000
@@ -44,6 +46,59 @@ export function loadSession(id: string): Session {
 export function saveSession(id: string, s: Session) {
   mkdirSync(dir(), { recursive: true })
   writeFileSync(fileOf(id), JSON.stringify(s))
+}
+
+/**
+ * The agent process this hook runs under: the nearest ancestor named claude or codex. PELOTA_AGENT_PID
+ * overrides it (tests). Undefined when there's none to find; the session then counts by time alone.
+ */
+export function agentPid(): number | undefined {
+  if (process.env.PELOTA_AGENT_PID) return Number(process.env.PELOTA_AGENT_PID) || undefined
+  try {
+    const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,comm='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 })
+    const procs = new Map<number, { ppid: number; comm: string }>()
+    for (const line of rows.split('\n')) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)
+      if (m) procs.set(Number(m[1]), { ppid: Number(m[2]), comm: m[3].trim() })
+    }
+    let pid = process.ppid
+    for (let i = 0; i < 8 && pid > 1; i++) {
+      const p = procs.get(pid)
+      if (!p) return undefined
+      if (/(^|\/)(claude|codex)$/.test(p.comm)) return pid
+      pid = p.ppid
+    }
+  } catch {
+    // no ps: count by time
+  }
+  return undefined
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/** Another session's claim on these files is dropped: this one's own transcript shows it wrote them. */
+export function disown(folder: string, self: string, files: string[]) {
+  if (!files.length) return
+  const mine = fileOf(self)
+  try {
+    for (const f of readdirSync(dir())) {
+      const p = join(dir(), f)
+      if (p === mine) continue
+      const s = JSON.parse(readFileSync(p, 'utf8')) as Session
+      if (s.folder !== folder || !s.touched || !files.some((x) => x in s.touched!)) continue
+      for (const x of files) delete s.touched[x]
+      writeFileSync(p, JSON.stringify(s))
+    }
+  } catch {
+    // no sessions yet
+  }
 }
 
 /** The session is over: it's no longer working in its folder, so the next one isn't told to leave its files alone. */
@@ -76,7 +131,8 @@ export type Other = { agent: string; at: number; touched: Record<string, string>
  * The other agent sessions working in a board's folder: those whose last turn there (or start) was
  * in the last half hour. `self` is the asking session's id, left out; without it, every session.
  */
-export function sessionsIn(folder: string, self?: string, now = Date.now()): Other[] {
+/** `over`: also the ones that ended in that time, whose files are still theirs (for telling whose a change is). */
+export function sessionsIn(folder: string, self?: string, now = Date.now(), over = false): Other[] {
   const out: Other[] = []
   const mine = self ? fileOf(self) : ''
   try {
@@ -86,7 +142,7 @@ export function sessionsIn(folder: string, self?: string, now = Date.now()): Oth
       const at = statSync(p).mtimeMs
       if (now - at > ACTIVE_MS) continue
       const s = JSON.parse(readFileSync(p, 'utf8')) as Session
-      if (s.folder === folder && s.agent && !s.ended) out.push({ agent: s.agent, at, touched: s.touched ?? {}, heads: s.heads ?? [] })
+      if (s.folder === folder && s.agent && (over || (!s.ended && !(s.pid && !alive(s.pid))))) out.push({ agent: s.agent, at, touched: s.touched ?? {}, heads: s.heads ?? [] })
     }
   } catch {
     // no sessions yet

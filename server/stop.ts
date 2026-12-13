@@ -8,7 +8,7 @@ import { basename, join, sep } from 'node:path'
 import { boxForSession } from './conversations.ts'
 import { readState } from './db.ts'
 import type { PrimerState } from '../src/model.ts'
-import { codexCalls, fingerprint, fingerprintDiff, fromCodex, generated, loadSession, notesPrint, saveSession, sessionsIn, smallEdit, toolUses, waiting, type Use } from './session.ts'
+import { agentPid, codexCalls, disown, fingerprint, fingerprintDiff, fromCodex, generated, loadSession, notesPrint, saveSession, sessionsIn, smallEdit, toolUses, waiting, type Use } from './session.ts'
 
 type Input = { transcript_path?: string; cwd?: string; session_id?: string; stop_hook_active?: boolean }
 
@@ -66,15 +66,19 @@ function main() {
   let committed = false
   if (fp && before.fp && folder && wrote) {
     const diff = fingerprintDiff(before.fp, fp)
-    const others = sessionsIn(folder, id)
+    const others = sessionsIn(folder, id, Date.now(), true)
     const built = generated(folder, diff.files)
-    for (const f of diff.files) if (!built.has(f) && !others.some((o) => o.touched[f] === (fp.files[f] ?? 'clean'))) mine.push(f)
+    // Files this turn's own Edit and Write calls name are its own, whoever stopped first and took them
+    const named = turn.filter((u) => EDIT_TOOLS.has(u.name)).map((u) => String(u.input.file_path ?? u.input.notebook_path ?? ''))
+    const own = diff.files.filter((f) => !built.has(f) && named.some((p) => p === join(folder!, f) || p.endsWith(sep + f)))
+    disown(folder, id, own)
+    for (const f of diff.files) if (!built.has(f) && (own.includes(f) || !others.some((o) => o.touched[f] === (fp.files[f] ?? 'clean')))) mine.push(f)
     committed = diff.committed && !others.some((o) => o.heads.includes(fp.head))
   }
   const touched = { ...before.touched, ...Object.fromEntries(mine.map((f) => [f, fp!.files[f] ?? 'clean'])) }
   const heads = committed ? [...(before.heads ?? []), fp!.head].slice(-20) : before.heads
   // The next turn is compared with now.
-  saveSession(id, { box, folder, seen: uses.at(-1)?.id ?? before.seen, calls, fp: fp ?? undefined, notes: notesNow, agent: codex ? 'Codex' : 'Claude Code', touched, heads })
+  saveSession(id, { box, folder, seen: uses.at(-1)?.id ?? before.seen, calls, fp: fp ?? undefined, notes: notesNow, agent: codex ? 'Codex' : 'Claude Code', touched, heads, pid: before.pid ?? agentPid() })
   const updated = turn.some((u) => BOARD_TOOL.test(u.name)) || (before.notes !== undefined && before.notes !== notesNow)
   // Already sent back once, nothing written, or the board was updated: let it stop.
   if (input.stop_hook_active || !wrote || updated) return

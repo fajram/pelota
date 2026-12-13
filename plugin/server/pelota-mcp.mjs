@@ -24710,13 +24710,22 @@ function selectionOn(boxId) {
 // server/session.ts
 const dir = () => join(pelotaHome(), "sessions");
 const fileOf = (id) => join(dir(), `${id.replace(/[^\w.-]/g, "_")}.json`);
+const alive = (pid) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (e) {
+		return e.code === "EPERM";
+	}
+};
 /** How long after its last turn a session still counts as working in its folder. */
 const ACTIVE_MS = 18e5;
 /**
 * The other agent sessions working in a board's folder: those whose last turn there (or start) was
 * in the last half hour. `self` is the asking session's id, left out; without it, every session.
 */
-function sessionsIn(folder, self, now = Date.now()) {
+/** `over`: also the ones that ended in that time, whose files are still theirs (for telling whose a change is). */
+function sessionsIn(folder, self, now = Date.now(), over = false) {
 	const out = [];
 	const mine = self ? fileOf(self) : "";
 	try {
@@ -24726,7 +24735,7 @@ function sessionsIn(folder, self, now = Date.now()) {
 			const at = statSync(p).mtimeMs;
 			if (now - at > ACTIVE_MS) continue;
 			const s = JSON.parse(readFileSync(p, "utf8"));
-			if (s.folder === folder && s.agent && !s.ended) out.push({
+			if (s.folder === folder && s.agent && (over || !s.ended && !(s.pid && !alive(s.pid)))) out.push({
 				agent: s.agent,
 				at,
 				touched: s.touched ?? {},
