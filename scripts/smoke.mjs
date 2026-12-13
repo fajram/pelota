@@ -1665,6 +1665,40 @@ try {
   const found = (await call('search', { query: 'row locks postgres' })).text
   check(/conversation "Codex 2026-12-10 09\.00\.md".*plain-notes\/pelota\/conversations\/Codex 2026-12-10 09\.00\.md:5, Codex: Postgres, because/.test(found), 'search finds the exchange in a saved conversation, with its line and speaker')
 
+  // Two people changed the board and git left its layout in conflict: Pelota merges both sides itself
+  {
+    const MERGE = join(HOME, 'code', 'merge-me')
+    mkdirSync(MERGE, { recursive: true })
+    await call('create_board', { title: 'Merge me', folder: MERGE })
+    await call('add_note', { board: 'Merge me', text: 'Shared decision' })
+    await call('add_heading', { board: 'Merge me', text: 'Todo' })
+    const metaFile = join(MERGE, 'pelota', '.board.json')
+    const canvasFile = join(MERGE, 'pelota', 'board.canvas')
+    const base = JSON.parse(readFileSync(metaFile, 'utf8'))
+    const shared = Object.keys(base.cards).find((k) => k.includes('shared-decision'))
+    const side = (name, x) => {
+      mkdirSync(join(MERGE, 'pelota', 'notes'), { recursive: true })
+      writeFileSync(join(MERGE, 'pelota', 'notes', `${name}.md`), `From ${name}\n`)
+      return { ...base, cards: { ...base.cards, [shared]: { ...base.cards[shared], x }, [`pelota/notes/${name}.md`]: { id: `id-${name}`, x: 24, y: 900 } } }
+    }
+    const conflict = (ours, theirs) => `<<<<<<< HEAD\n${ours}=======\n${theirs}>>>>>>> 038ab32\n`
+    const j = (o) => `${JSON.stringify(o, null, 1)}\n`
+    const canvas = readFileSync(canvasFile, 'utf8')
+    writeFileSync(metaFile, conflict(j(side('ours', 300)), j(side('theirs', 500))))
+    writeFileSync(canvasFile, conflict(canvas, canvas))
+    const merged = (await call('get_board', { board: 'Merge me' })).text
+    const now = JSON.parse(readFileSync(metaFile, 'utf8'))
+    check(now.title === 'Merge me' && /### Todo/.test(merged) && /From ours/.test(merged) && /From theirs/.test(merged), "a layout git left in conflict is merged: the title, headings and both sides' post-its are kept")
+    check(now.cards['pelota/notes/ours.md']?.id === 'id-ours' && now.cards['pelota/notes/theirs.md']?.id === 'id-theirs' && !/<{7}|>{7}/.test(readFileSync(canvasFile, 'utf8')), 'both layout files are written without conflict markers')
+    const broken = '{\n<<<<<<< HEAD\n "cards": {{{\n=======\n "cards": [[[\n>>>>>>> x\n}\n'
+    writeFileSync(metaFile, broken)
+    const stuck = (await call('get_board', { folder: MERGE })).text
+    await call('add_note', { board: stuck.match(/id: ([0-9a-f-]+)/)?.[1] ?? '', text: 'Written during the conflict' })
+    check(readFileSync(metaFile, 'utf8') === broken && /can't be read/.test(stuck), "a layout Pelota can't merge is never written over, and the agent is told")
+    check(readdirSync(join(MERGE, 'pelota', 'notes')).some((f) => f.startsWith('written-during')), 'a post-it added meanwhile still gets its file')
+    writeFileSync(metaFile, j(now))
+  }
+
   // 17. A Mermaid diagram in a board file is drawn on its card; a broken one shows as text
   const shown = (await page.locator('.primer-title').first().textContent()).trim()
   await call('write_file', { board: shown, name: 'Login flow.md', content: '# Login flow\n\n```mermaid\nflowchart LR\n  Open --> SignIn[Sign in with Apple] --> Home\n```\n' })

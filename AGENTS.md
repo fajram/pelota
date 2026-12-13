@@ -110,7 +110,12 @@ opens in Obsidian and other canvas apps: the board is a group, each card a
 `file` node (a link card a `link` node; post-its are color `"3"`). Its
 positions win when read (`canvasPlaces`), so moving cards there moves them here;
 the rest stays in `.board.json`, so nothing depends on another app keeping our
-fields. Nodes and edges another app added are kept (`writeCanvas`). **Every card belongs to a
+fields. Nodes and edges another app added are kept (`writeCanvas`). **A layout git left in conflict is merged
+by Pelota** (`healMerge` in `server/folders.ts`, when a board is read): two people changing a board conflict in
+`.board.json` and `board.canvas`, and Pelota writes both without markers, keeping every card and heading from both sides
+(for one both changed, the incoming side's). `git add` stays the person's. A layout file that's there but can't be read
+(`unreadable`) is never written over: the board's badge says **Layout in conflict** (`data.conflict`), agents are told,
+and cards' own files are still written. A post-it both sides edited still shows git's markers as its text. **Every card belongs to a
 board**: the app won't create loose cards, dragging one off its board puts it
 back, and `applyPatch` drops any it gets. Deleting a card moves its file to the
 macOS Trash (`PELOTA_TRASH` in tests); Undo moves it back. **Boards and folders

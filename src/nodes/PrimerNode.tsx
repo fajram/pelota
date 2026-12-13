@@ -166,12 +166,12 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
             <span className="folder-wrap">
               <button
                 ref={badgeRef}
-                className={`nodrag folder-badge${data.missing ? ' is-missing' : ''}`}
-                title={data.missing ? `${data.folder} isn't there anymore` : data.folder}
+                className={`nodrag folder-badge${data.missing || data.conflict ? ' is-missing' : ''}`}
+                title={data.missing ? `${data.folder} isn't there anymore` : data.conflict ? `pelota/.board.json or board.canvas in ${data.folder} can't be read, usually a git merge conflict. Fix it in your editor and the board's layout comes back. Nothing is written over it.` : data.folder}
                 aria-expanded={!!folderMenu}
                 onClick={toggleMenu}
               >
-                {data.missing ? 'Folder missing' : unplaced ? `~/Pelota/${folderName(data.folder) || 'Untitled'}` : folderName(data.folder)}
+                {data.missing ? 'Folder missing' : data.conflict ? 'Layout in conflict' : unplaced ? `~/Pelota/${folderName(data.folder) || 'Untitled'}` : folderName(data.folder)}
               </button>
               {folderMenu &&
                 createPortal(

@@ -435,6 +435,81 @@ const safeHead = (abs: string) => {
   }
 }
 
+/**
+ * Both sides of a file git left in conflict (`<<<<<<<`, `=======`, `>>>>>>>`), or null without markers.
+ * What git merged cleanly is in both; the base section of a diff3 conflict is dropped.
+ */
+export function conflictSides(text: string): { ours: string; theirs: string } | null {
+  if (!/^<{7}( |$)/m.test(text) || !/^>{7}( |$)/m.test(text)) return null
+  const ours: string[] = []
+  const theirs: string[] = []
+  let at: 'both' | 'ours' | 'base' | 'theirs' = 'both'
+  for (const line of text.split('\n')) {
+    if (/^<{7}( |$)/.test(line)) at = 'ours'
+    else if (/^\|{7}( |$)/.test(line) && at === 'ours') at = 'base'
+    else if (/^={7}$/.test(line) && (at === 'ours' || at === 'base')) at = 'theirs'
+    else if (/^>{7}( |$)/.test(line) && at === 'theirs') at = 'both'
+    else {
+      if (at === 'both' || at === 'ours') ours.push(line)
+      if (at === 'both' || at === 'theirs') theirs.push(line)
+    }
+  }
+  return { ours: ours.join('\n'), theirs: theirs.join('\n') }
+}
+const parsed = <T>(text: string): T | null => {
+  try {
+    const v = JSON.parse(text) as T
+    return v && typeof v === 'object' ? v : null
+  } catch {
+    return null
+  }
+}
+/**
+ * A layout file git left in conflict (two people changed the board) is merged here, so a merge
+ * never needs the person: every card and heading from both sides, and for one both changed, the
+ * incoming side's. The file is written without markers; `git add` is still theirs to run.
+ */
+function healMerge(folder: string) {
+  const sides = <T>(rel: string) => {
+    const abs = join(folder, rel)
+    if (!isFile(abs)) return null
+    const s = conflictSides(readFileSync(abs, 'utf8'))
+    const ours = s && parsed<T>(s.ours)
+    const theirs = s && parsed<T>(s.theirs)
+    return ours && theirs ? { abs, ours, theirs } : null
+  }
+  const meta = sides<Partial<Meta>>(META)
+  if (meta) {
+    const { ours, theirs } = meta
+    writeFileSync(meta.abs, metaJson({ title: (typeof ours.title === 'string' && ours.title) || (typeof theirs.title === 'string' ? theirs.title : ''), cards: { ...ours.cards, ...theirs.cards }, headings: { ...ours.headings, ...theirs.headings } }))
+  }
+  const canvas = sides<Canvas>(CANVAS)
+  if (canvas) {
+    const { ours, theirs } = canvas
+    const nodes = (Array.isArray(ours.nodes) ? ours.nodes : []).filter(isCanvasNode)
+    for (const n of (Array.isArray(theirs.nodes) ? theirs.nodes : []).filter(isCanvasNode)) {
+      const i = nodes.findIndex((o) => o.id === n.id)
+      if (i < 0) nodes.push(n)
+      // The board's own node keeps its place and is big enough for both sides' cards.
+      else if (n.type === 'group') nodes[i] = { ...n, ...nodes[i]!, width: Math.max(nodes[i]!.width, n.width), height: Math.max(nodes[i]!.height, n.height) }
+      else nodes[i] = n
+    }
+    const edges = [...(Array.isArray(ours.edges) ? ours.edges : [])]
+    for (const e of Array.isArray(theirs.edges) ? theirs.edges : []) if (e && !edges.some((o) => o?.id === e.id)) edges.push(e)
+    writeFileSync(canvas.abs, `${JSON.stringify({ ...theirs, ...ours, nodes, edges }, null, '\t')}\n`)
+  }
+}
+/** A layout file that's there but can't be read (a conflict Pelota couldn't merge, a half-written edit): it's never written over. */
+const unreadable = (folder: string) =>
+  [META, CANVAS].some((rel) => {
+    try {
+      const text = readFileSync(join(folder, rel), 'utf8')
+      return text.trim() !== '' && !parsed(text)
+    } catch {
+      return false
+    }
+  })
+
 /** The board's own file: title and where each card sits. */
 function readMeta(folder: string): Meta {
   const m = readJson<Partial<Meta>>(join(folder, META))
@@ -504,6 +579,8 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
   const { folder } = entry
   adoptPrimerFolder(folder)
   const there = statOf(folder)?.isDirectory() ?? false
+  if (there) healMerge(folder)
+  const conflict = there && unreadable(folder)
   const meta = readMeta(folder)
   const bc = boxCache(cache, entry.id)
   const box: Box = {
@@ -512,7 +589,7 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     position: { x: entry.x, y: entry.y },
     width: entry.w,
     height: entry.h,
-    data: { title: meta.title || basename(folder), folder, ...(there ? {} : { missing: true }), ...(inWorkspaces(folder) ? { workspace: true } : {}), ...(entry.agents?.length ? { agents: entry.agents } : {}) },
+    data: { title: meta.title || basename(folder), folder, ...(there ? {} : { missing: true }), ...(conflict ? { conflict: true } : {}), ...(inWorkspaces(folder) ? { workspace: true } : {}), ...(entry.agents?.length ? { agents: entry.agents } : {}) },
   }
   const locs = new Map<string, Loc>()
   // A folder Pelota made, removed in Finder: the board goes too. A project's folder that's gone may
@@ -976,6 +1053,9 @@ function writeBox(
     trash(o.cache, box.id, id, folder, loc.rel, o.now)
   }
   for (const [id, t] of Object.entries(bc.trashed)) if (o.now - t.at > TRASH_KEEP_MS) delete bc.trashed[id]
+  // A layout file that can't be read is the person's to fix (a git conflict): writing a new one
+  // would lose the title, headings and every card's place. Cards' own files are still written.
+  if (unreadable(folder)) return
   const was = readMeta(folder)
   const before = new Set([...Object.values(was.cards).map((l) => l.id), ...Object.keys(was.headings)])
   writeIfChanged(join(folder, META), metaJson({ title: box.data.title, cards, headings }))

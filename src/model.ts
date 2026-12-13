@@ -106,6 +106,8 @@ export type PrimerData = {
   folder: string
   /** The folder isn't there anymore (moved or deleted): nothing is written until one is chosen. */
   missing?: boolean
+  /** Its layout file (pelota/.board.json or board.canvas) can't be read, e.g. a git conflict: the layout isn't written until it can. */
+  conflict?: boolean
   /** Agents opened on this board from the dock (shown in its header with those that signed cards). */
   agents?: string[]
   /** The folder is Pelota's own (~/Pelota/<title>), not a project's: the board asks for one. */
@@ -263,7 +265,7 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess, opts: M
   }
   if (folder) {
     out.push(
-      `## Folder\n\n${folder}${box.data.missing ? ' (missing: ask the person to choose the folder again)' : ''}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/pelota (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`,
+      `## Folder\n\n${folder}${box.data.missing ? ' (missing: ask the person to choose the folder again)' : ''}${box.data.conflict ? '\n\nThe board\'s layout file (pelota/.board.json or pelota/board.canvas) can\'t be read, usually a git merge conflict. Tell the person; headings and card places come back once it\'s fixed.' : ''}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/pelota (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`,
     )
   }
   return out.join('\n\n') + '\n'

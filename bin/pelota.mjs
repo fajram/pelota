@@ -6522,6 +6522,103 @@ const safeHead = (abs) => {
 		return "";
 	}
 };
+/**
+* Both sides of a file git left in conflict (`<<<<<<<`, `=======`, `>>>>>>>`), or null without markers.
+* What git merged cleanly is in both; the base section of a diff3 conflict is dropped.
+*/
+function conflictSides(text) {
+	if (!/^<{7}( |$)/m.test(text) || !/^>{7}( |$)/m.test(text)) return null;
+	const ours = [];
+	const theirs = [];
+	let at = "both";
+	for (const line of text.split("\n")) if (/^<{7}( |$)/.test(line)) at = "ours";
+	else if (/^\|{7}( |$)/.test(line) && at === "ours") at = "base";
+	else if (/^={7}$/.test(line) && (at === "ours" || at === "base")) at = "theirs";
+	else if (/^>{7}( |$)/.test(line) && at === "theirs") at = "both";
+	else {
+		if (at === "both" || at === "ours") ours.push(line);
+		if (at === "both" || at === "theirs") theirs.push(line);
+	}
+	return {
+		ours: ours.join("\n"),
+		theirs: theirs.join("\n")
+	};
+}
+const parsed = (text) => {
+	try {
+		const v = JSON.parse(text);
+		return v && typeof v === "object" ? v : null;
+	} catch {
+		return null;
+	}
+};
+/**
+* A layout file git left in conflict (two people changed the board) is merged here, so a merge
+* never needs the person: every card and heading from both sides, and for one both changed, the
+* incoming side's. The file is written without markers; `git add` is still theirs to run.
+*/
+function healMerge(folder) {
+	const sides = (rel) => {
+		const abs = join(folder, rel);
+		if (!isFile(abs)) return null;
+		const s = conflictSides(readFileSync(abs, "utf8"));
+		const ours = s && parsed(s.ours);
+		const theirs = s && parsed(s.theirs);
+		return ours && theirs ? {
+			abs,
+			ours,
+			theirs
+		} : null;
+	};
+	const meta = sides(META);
+	if (meta) {
+		const { ours, theirs } = meta;
+		writeFileSync(meta.abs, metaJson({
+			title: typeof ours.title === "string" && ours.title || (typeof theirs.title === "string" ? theirs.title : ""),
+			cards: {
+				...ours.cards,
+				...theirs.cards
+			},
+			headings: {
+				...ours.headings,
+				...theirs.headings
+			}
+		}));
+	}
+	const canvas = sides(CANVAS);
+	if (canvas) {
+		const { ours, theirs } = canvas;
+		const nodes = (Array.isArray(ours.nodes) ? ours.nodes : []).filter(isCanvasNode);
+		for (const n of (Array.isArray(theirs.nodes) ? theirs.nodes : []).filter(isCanvasNode)) {
+			const i = nodes.findIndex((o) => o.id === n.id);
+			if (i < 0) nodes.push(n);
+			else if (n.type === "group") nodes[i] = {
+				...n,
+				...nodes[i],
+				width: Math.max(nodes[i].width, n.width),
+				height: Math.max(nodes[i].height, n.height)
+			};
+			else nodes[i] = n;
+		}
+		const edges = [...Array.isArray(ours.edges) ? ours.edges : []];
+		for (const e of Array.isArray(theirs.edges) ? theirs.edges : []) if (e && !edges.some((o) => o?.id === e.id)) edges.push(e);
+		writeFileSync(canvas.abs, `${JSON.stringify({
+			...theirs,
+			...ours,
+			nodes,
+			edges
+		}, null, "	")}\n`);
+	}
+}
+/** A layout file that's there but can't be read (a conflict Pelota couldn't merge, a half-written edit): it's never written over. */
+const unreadable = (folder) => [META, CANVAS].some((rel) => {
+	try {
+		const text = readFileSync(join(folder, rel), "utf8");
+		return text.trim() !== "" && !parsed(text);
+	} catch {
+		return false;
+	}
+});
 /** The board's own file: title and where each card sits. */
 function readMeta(folder) {
 	const m = readJson$1(join(folder, META));
@@ -6613,6 +6710,8 @@ function readBox(entry, cache, now) {
 	const { folder } = entry;
 	adoptPrimerFolder(folder);
 	const there = statOf(folder)?.isDirectory() ?? false;
+	if (there) healMerge(folder);
+	const conflict = there && unreadable(folder);
 	const meta = readMeta(folder);
 	const bc = boxCache(cache, entry.id);
 	const box = {
@@ -6628,6 +6727,7 @@ function readBox(entry, cache, now) {
 			title: meta.title || basename(folder),
 			folder,
 			...there ? {} : { missing: true },
+			...conflict ? { conflict: true } : {},
 			...inWorkspaces(folder) ? { workspace: true } : {},
 			...entry.agents?.length ? { agents: entry.agents } : {}
 		}
@@ -7225,6 +7325,7 @@ function writeBox(box, board, o) {
 		trash(o.cache, box.id, id, folder, loc.rel, o.now);
 	}
 	for (const [id, t] of Object.entries(bc.trashed)) if (o.now - t.at > TRASH_KEEP_MS) delete bc.trashed[id];
+	if (unreadable(folder)) return;
 	const was = readMeta(folder);
 	const before = /* @__PURE__ */ new Set([...Object.values(was.cards).map((l) => l.id), ...Object.keys(was.headings)]);
 	writeIfChanged(join(folder, META), metaJson({
@@ -7624,9 +7725,10 @@ function applyPatch(state, boardId, upserts, removes) {
 	const safe = upserts.filter((n) => n.type === "primer" || n.parentId).map((n) => {
 		const old = current.get(n.id);
 		if (n.type === "primer") {
-			const { folder, missing, workspace, agents } = old?.type === "primer" ? old.data : {
+			const { folder, missing, conflict, workspace, agents } = old?.type === "primer" ? old.data : {
 				folder: "",
 				missing: void 0,
+				conflict: void 0,
 				workspace: void 0,
 				agents: void 0
 			};
@@ -7636,6 +7738,7 @@ function applyPatch(state, boardId, upserts, removes) {
 					title: n.data.title,
 					folder,
 					...missing ? { missing } : {},
+					...conflict ? { conflict } : {},
 					...workspace ? { workspace } : {},
 					...agents ? { agents } : {}
 				}

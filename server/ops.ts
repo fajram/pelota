@@ -293,8 +293,8 @@ export function applyPatch(state: PrimerState, boardId: string, upserts: StoredN
     .map((n): StoredNode => {
       const old = current.get(n.id)
       if (n.type === 'primer') {
-        const { folder, missing, workspace, agents } = old?.type === 'primer' ? old.data : { folder: '', missing: undefined, workspace: undefined, agents: undefined }
-        return { ...n, data: { title: n.data.title, folder, ...(missing ? { missing } : {}), ...(workspace ? { workspace } : {}), ...(agents ? { agents } : {}) } }
+        const { folder, missing, conflict, workspace, agents } = old?.type === 'primer' ? old.data : { folder: '', missing: undefined, conflict: undefined, workspace: undefined, agents: undefined }
+        return { ...n, data: { title: n.data.title, folder, ...(missing ? { missing } : {}), ...(conflict ? { conflict } : {}), ...(workspace ? { workspace } : {}), ...(agents ? { agents } : {}) } }
       }
       if (n.type === 'file' && old?.type === 'file') return { ...n, data: old.data }
       return n
