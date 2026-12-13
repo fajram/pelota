@@ -505,9 +505,26 @@ function Board() {
 
   const pencil = useStore((s) => s.tool === 'pencil')
 
+  // Holding ⌘ lets a drag that starts on a board draw a selection box, as one from the empty
+  // canvas does: while it's held, presses fall through a board's body to the canvas (its header and
+  // its cards are still pressed, so ⌘-click selects as before).
+  const [boxSelect, setBoxSelect] = useState(false)
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => setBoxSelect(e.metaKey)
+    const off = () => setBoxSelect(false)
+    window.addEventListener('keydown', key)
+    window.addEventListener('keyup', key)
+    window.addEventListener('blur', off)
+    return () => {
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('keyup', key)
+      window.removeEventListener('blur', off)
+    }
+  }, [])
+
   return (
     <div
-      className="board"
+      className={`board${boxSelect ? ' is-box-select' : ''}`}
       onPointerMove={(e) => (pointer.current = { x: e.clientX, y: e.clientY })}
       // Whatever you press on (to click or drag) comes to the front.
       onPointerDownCapture={(e) => {

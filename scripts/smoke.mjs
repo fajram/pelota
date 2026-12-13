@@ -1888,6 +1888,21 @@ try {
     const sampleBox = page.locator('.primer', { hasText: 'Tip calculator' })
     check(await until(() => sampleBox.count().then((c) => c === 1)), 'pressing it makes the sample board on the empty canvas')
     check(await until(async () => (await offCentre('Tip calculator')) < 4), 'centred in view')
+    // ⌘-drag from inside a board draws a selection box (a plain drag there moves the board)
+    {
+      const at = await sampleBox.boundingBox()
+      await page.keyboard.down('Meta')
+      await page.mouse.move(at.x + 8, at.y + 56)
+      await page.mouse.down()
+      await page.mouse.move(at.x + 200, at.y + 150, { steps: 6 })
+      await page.mouse.move(at.x + 24 + 160 + 16 + 160 + 12, at.y + 64 + 160 + 8, { steps: 6 })
+      await page.mouse.up()
+      await page.keyboard.up('Meta')
+      const after = await sampleBox.boundingBox()
+      check((await page.locator('.idea.is-selected').count()) === 2 && Math.abs(after.x - at.x) < 2 && Math.abs(after.y - at.y) < 2, '⌘-drag inside a board selects the cards in the box, and the board stays put')
+      await page.keyboard.press('Escape')
+      await page.mouse.click(at.x - 40, at.y + 100)
+    }
     const SAMPLE = join(WORKSPACES, 'Tip calculator')
     check(await until(() => page.locator('.idea .idea-by', { hasText: 'Claude' }).count().then((c) => c >= 1)) && (await page.locator('.idea', { hasText: 'Keep it dependency-free' }).count()) === 1 && (await page.locator('.file-card', { hasText: 'Claude Code' }).count()) >= 1 && (await page.locator('.idea', { hasText: 'Next: add a default tip of 15%' }).count()) === 1 && (await page.locator('.idea').count()) === 2 && !existsSync(join(SAMPLE, 'pelota', 'images')), "with the person's post-it, Claude Code's next step (a number to change) and the conversation that left it")
     // What to try is a banner above the sample board: closed with its ×, or once an agent is opened on the board

@@ -150,8 +150,9 @@ cards its header offers **Choose folder…** or **Keep in ~/Pelota**
 (remembered in localStorage, `keepInHome`). Choosing moves its files into the
 project and removes the empty workspace folder.
 
-**Tidy and Stack** (`src/tidy.ts`, `TidyBar`): select two or more cards on one board (⌘-click, or drag a
-box from outside it) and two small buttons sit above them: **Tidy** (⌃⌥T) and
+**Tidy and Stack** (`src/tidy.ts`, `TidyBar`): select two or more cards on one board (⌘-click, drag a
+box from outside it, or ⌘-drag a box from inside it: `is-box-select` in `App.tsx`, while ⌘ is held a
+press on a board's body falls through to the canvas) and two small buttons sit above them: **Tidy** (⌃⌥T) and
 **Stack** (⌃⌥S: a stack per kind of card where the selection is, post-its in a messy
 pile; `stack`, shared with `stack_board`). Tidy: Cards roughly in a row
 or a column are lined up and evenly spaced; anything else is packed into masonry columns where the
