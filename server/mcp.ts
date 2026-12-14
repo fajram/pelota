@@ -3,17 +3,19 @@
 //
 //   node server/mcp.ts            (dev)
 //   node plugin/server/pelota-mcp.mjs  (bundled into the Claude Code plugin)
+import { readFileSync, statSync } from 'node:fs'
+import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
-import { allBoxes, childrenOf, daysUnchanged, isTokenRef, STALE_DAYS, TIDY_OVER } from '../src/model.ts'
+import { type PrimerState, allBoxes, childrenOf, daysUnchanged, isTokenRef, STALE_DAYS, TIDY_OVER } from '../src/model.ts'
 import { mutate, readState, setFolder } from './db.ts'
-import { boxMarkdown, pathOf, putFile, readBytes, writeText } from './files.ts'
+import { fileAccess, boxMarkdown, pathOf, putFile, readBytes, writeText } from './files.ts'
 import { basename } from 'node:path'
 import { existingTitle, IMAGE_MIME, extOf, safeName } from './folders.ts'
-import { arrange, stackBoard } from './place.ts'
+import { arrange, estimateSize, stackBoard } from './place.ts'
 import { archiveCards, PINNED } from './archive.ts'
-import { selectionOn } from './selection.ts'
+import { selectionGuide, selectionIntent, selectionOn } from './selection.ts'
 import { workingHere } from './session.ts'
 import {
   addHeading,
@@ -35,10 +37,11 @@ const server = new McpServer(
   { name: 'pelota', version: '0.1.23' },
   {
     instructions: [
+      selectionGuide,
       'Pelota stores the person\'s projects as "boards" on a canvas, like desktops. A board is a project folder: its AGENTS.md holds standing instructions, and its pelota/ subfolder holds the post-its, text files, images, sketches, sources and saved past conversations, each a plain file. Claude Code and Codex share these boards, so either can pick up where the other stopped.',
       "When you start work on a project, call get_board (with the board, or the folder you're working in) and follow its AGENTS.md. The post-its are the project's current state.",
-      'Keep the board current, so the next agent (possibly a different tool) can continue: when a decision is made or a step is finished, add a post-it for it, update one whose point changed, and remove ones that are wrong. One short point per post-it (under ~200 characters).',
-      'A post-it is one point, not a log. When the step on a post-it is finished, archive it (archive_note: it leaves the board and is kept in pelota/archive/, where search finds it) and add a new post-it for what comes next. Never rewrite it into a status report of what was done.',
+      'Keep the board current, so the next agent (possibly a different tool) can continue: read existing post-its before adding anything. Skip unchanged points. Use update_note on the original id for a revised decision. Add only new facts, decisions and agreed next steps. One short point per post-it (under ~200 characters).',
+      'A post-it is one point, not a log. When the step on a post-it is finished, move it to the board’s Done or Completed section with move_note if present, otherwise archive it (archive_note: it leaves the board and is kept in pelota/archive/, where search finds it) and add a follow-up only if agreed. Never rewrite it into a status report of what was done.',
       'Do this before you finish a meaningful piece of work. Leave the board as it is after a question or a trivial change (a typo, a rename). Write down a next step only when the person asked for it or agreed to it: keep your own suggestions in your reply, and never record that nothing is planned. Change post-its others wrote only when they are clearly out of date.',
       `Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${TIDY_OVER} post-its, or ones unchanged for ${STALE_DAYS} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
       'Look at the board\'s images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail.',
@@ -96,24 +99,100 @@ server.registerTool(
   }),
 )
 
+const boardArgs = {
+  board: boxArg.optional(),
+  folder: z.string().optional().describe('An absolute folder path, e.g. the current working directory.'),
+}
+
+function requestedBoard(state: PrimerState, { board, folder }: { board?: string; folder?: string }) {
+  const dir = folder || process.cwd()
+  const ref = board ? findBox(state, board) : !folder && process.env.PELOTA_BOX ? findBox(state, process.env.PELOTA_BOX) : boxForFolder(state, dir)
+  if (!ref) throw new PrimerError(`No board has ${dir} as its folder. Use link_folder or create_board, or pass a board (list_boards shows them).`)
+  return ref
+}
+
+server.registerTool(
+  'get_selection',
+  {
+    title: 'Read selected cards',
+    description: 'Read the current canvas selection for short corrections, edits, questions or “build this”. Returns only selected cards on this board, including text, images, sketches, board-relative positions and file ids for read_file. Defaults to the session board. Call again when the person changes the selection.',
+    inputSchema: boardArgs,
+    annotations: { readOnlyHint: true },
+  },
+  async (args: { board?: string; folder?: string }) => {
+    try {
+      const state = readState()
+      const { board, box } = requestedBoard(state, args)
+      const ids = selectionOn(box.id, 1)
+      if (!ids) return text(`No cards selected on "${box.data.title}". Select one or more cards on this board.`)
+      const cards = childrenOf(board, box.id).filter((n) => ids.has(n.id))
+        .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
+      if (cards.length !== ids.size) return text('The selection changed or is still saving. Check get_selection again before acting.')
+      const content: ContentBlock[] = [{ type: 'text', text: `${cards.length} selected on "${box.data.title}". Positions in pixels from the board’s top left. ${selectionIntent}` }]
+      const files = fileAccess(state)
+      let imageBudget = 3_000_000
+      let textBudget = 16_000
+      for (const n of cards) {
+        const { w, h } = estimateSize(n)
+        const label = `[id ${n.id}, x ${n.position.x}, y ${n.position.y}, ${w}×${h}]`
+        const add = (body: string) => {
+          const last = content.at(-1)
+          const line = `${label} ${body}`
+          if (last?.type === 'text') last.text += `\n\n${line}`
+          else content.push({ type: 'text', text: line })
+        }
+        if (n.type === 'idea') add(`Post-it${n.data.pinned ? ' (pinned)' : ''}: ${n.data.text}`)
+        if (n.type === 'heading') add(`Heading: ${n.data.text}`)
+        if (n.type === 'source') add(n.data.kind === 'link' ? n.data.url : `MCP server: ${n.data.name} ${n.data.url}`)
+        if (n.type !== 'file' && n.type !== 'drawing') continue
+        const path = files.path(n)
+        const name = n.type === 'drawing' ? 'Sketch (SVG)' : `${n.data.name} (${n.data.kind})`
+        const head = `${name}\n${path}`
+        const mime = IMAGE_MIME[extOf(path)]
+        const image = n.type === 'file' && n.data.kind === 'image' && ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime ?? '')
+        const inline = n.type === 'drawing' || n.data.kind === 'text' || mime === 'image/svg+xml'
+        // Keep large selections bounded. Conversations and binary attachments stay references.
+        if (image || inline) {
+          try {
+            if (statSync(path).size <= (image ? imageBudget : textBudget)) {
+              const bytes = readFileSync(path)
+              if (image) {
+                imageBudget -= bytes.length
+                add(head)
+                content.push({ type: 'image', mimeType: mime!, data: bytes.toString('base64') })
+              } else {
+                textBudget -= bytes.length
+                add(`${head}\n${bytes.toString('utf8')}`)
+              }
+              continue
+            }
+          } catch {
+            add(`${head} (unavailable on disk)`)
+            continue
+          }
+        }
+        add(`${head}\nUse read_file or open the path for the contents.`)
+      }
+      return { content }
+    } catch (e) {
+      if (e instanceof PrimerError) return { ...text(e.message), isError: true }
+      throw e
+    }
+  },
+)
+
 server.registerTool(
   'get_board',
   {
     title: 'Get a board',
     description:
       "Read a board: its AGENTS.md (follow it), post-its (with ids, and who wrote them), text files, images and sketches (with paths), sources, past conversations and its folder. Pass the board, or the folder you're working in to get its board. With neither, returns the board for this session.",
-    inputSchema: {
-      board: boxArg.optional(),
-      folder: z.string().optional().describe('An absolute folder path, e.g. the current working directory.'),
-    },
+    inputSchema: boardArgs,
     annotations: { readOnlyHint: true },
   },
-  tool(({ board: box, folder }: { board?: string; folder?: string }) => {
+  tool((args: { board?: string; folder?: string }) => {
     const state = readState()
-    // No box named: the one this session was opened on (PELOTA_BOX), else the folder's.
-    const dir = folder || process.cwd()
-    const ref = box ? findBox(state, box) : !folder && process.env.PELOTA_BOX ? findBox(state, process.env.PELOTA_BOX) : boxForFolder(state, dir)
-    if (!ref) throw new PrimerError(`No board has ${dir} as its folder. Use link_folder or create_board, or pass a board (list_boards shows them).`)
+    const ref = requestedBoard(state, args)
     // Who's working in its folder now, and what they changed (from the session hooks)
     const others = workingHere(ref.box.data.folder)
     return boxMarkdown(state, ref) + (others ? `\n\n${others}` : '')
@@ -128,11 +207,12 @@ server.registerTool(
   {
     title: 'Add a post-it',
     description:
-      'Add a post-it to a board: a decision, something learned, or a next step. Signed with your name. On a board with headings, pass the heading it belongs under; without one it goes beside the other post-its.',
+      'Check for an existing point first. Use update_note if it changed. Add a post-it only for a new decision, fact or agreed next step. Identical text reuses the existing id. Signed with your name. On a board with headings, pass the heading it belongs under; without one it goes beside the other post-its.',
     inputSchema: { board: boxArg, text: noteText, heading: z.string().optional().describe("The heading to put it under (its text or id), on a board that has headings. get_board lists them."), agent: byArg },
   },
   tool(({ board: box, text: note, heading, agent }: { board: string; text: string; heading?: string; agent?: string }) => {
     const { result } = mutate((s) => addNote(s, box, note, agent || clientName(), heading))
+    if (result.existed) return `This post-it already exists on "${result.ref.box.data.title}" (id ${result.id}).`
     return `Added a post-it to "${result.ref.box.data.title}"${result.heading ? `, under "${result.heading}"` : ''} (id ${result.id}).`
   }),
 )
@@ -171,7 +251,7 @@ server.registerTool(
   'update_note',
   {
     title: 'Update a post-it',
-    description: 'Rewrite a post-it that changed (e.g. "Next: search page" → "Search page done; next: filters"). Ids come from get_board.',
+    description: 'Revise an existing point in place (e.g. "Use npm" → "Use pnpm"). Leave unchanged points alone. Ids come from get_board.',
     inputSchema: { id: z.string(), text: noteText, agent: byArg },
   },
   tool(({ id, text: note, agent }: { id: string; text: string; agent?: string }) => {
@@ -215,7 +295,7 @@ server.registerTool(
   'tidy_board',
   {
     title: 'Tidy a board',
-    description: `List a board's post-its with how long each has been unchanged, and how to clean them up: merge duplicates, archive what's finished (archive_note), remove what's no longer true, keep it to about ${TIDY_OVER}. It changes nothing itself; use update_note and remove_note.`,
+    description: `List a board's post-its with how long each has been unchanged, and how to clean them up: merge duplicates, archive what's finished (archive_note), remove what's no longer true, keep it to about ${TIDY_OVER}. This tool changes nothing itself.`,
     inputSchema: { board: boxArg },
     annotations: { readOnlyHint: true },
   },
@@ -228,7 +308,7 @@ server.registerTool(
       .map(({ id, d }) => {
         const days = daysUnchanged(d, now)
         const age = days === 0 ? 'today' : days === 1 ? '1 day' : `${days} days`
-        return `- ${d.text.trim().replace(/\n+/g, ' ')} [id ${id}, by ${d.by ?? 'the person'}, unchanged ${age}]`
+        return `- ${d.text.trim().replace(/\n+/g, ' ')} [id ${id}, by ${d.by ?? 'the person'}${d.pinned ? ", pinned" : ""}, unchanged ${age}]`
       })
       .join('\n')
     return [
@@ -237,7 +317,7 @@ server.registerTool(
       '## How to tidy',
       [
         `- Read the project first if you need to: a post-it is only stale if it's no longer true. Old but still true stays.`,
-        `- Merge post-its that say the same thing: update_note one of them with the combined point, remove_note the others.`,
+        `- Merge post-its that say the same thing only when they cover the same task. Keep the original id and archive redundant agent notes. Leave pins, human corrections and distinct sections intact.`,
         `- Archive post-its that are finished with archive_note: they leave the board and are kept in pelota/archive/. On a board with a section for finished work (a heading like Done), move them there instead. Remove (remove_note) only ones decided differently or no longer true.`,
         `- Rewrite vague ones into one short, concrete point.`,
         `- Leave the person's own post-its (by the person) unless they're clearly done; when unsure, ask.`,
@@ -342,7 +422,7 @@ server.registerTool(
       const state = readState()
       const drawing = state.boards.flatMap((b) => b.nodes).find((n) => n.id === id && n.type === 'drawing')
       if (drawing?.type === 'drawing') {
-        const svg = (await import('node:fs')).readFileSync(pathOf(state, drawing.id), 'utf8')
+        const svg = readFileSync(pathOf(state, drawing.id), 'utf8')
         return text(`A sketch the person drew (SVG):\n\n${svg}`)
       }
       const got = readBytes(state, id)

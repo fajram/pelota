@@ -1,7 +1,7 @@
 // The panel beside the canvas where agents dragged onto a board run: a tab per agent, each a real
 // terminal (TermView). Hiding it keeps them running; closing a tab ends that agent.
 import { ChevronRightIcon } from '@primer/octicons-react'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '../store'
 import { clampW, width0, WIDTH_KEY } from '../panel'
@@ -23,6 +23,13 @@ export function TerminalPanel() {
   useEffect(() => {
     void loadTerms().catch(() => {})
   }, [])
+
+  useLayoutEffect(() => {
+    const tab = terms.find((t) => t.id === active && !t.exited)
+    const { lastTerm, ask } = useStore.getState()
+    if (tab && lastTerm[tab.box] !== tab.id) useStore.setState({ lastTerm: { ...lastTerm, [tab.box]: tab.id } })
+    if (ask && (!open || tab?.id !== ask.id)) useStore.setState({ ask: null })
+  }, [active, terms, open])
 
   // The canvas makes room: the board, the top bar and the zoom move left of the panel.
   useEffect(() => {

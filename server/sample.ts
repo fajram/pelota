@@ -8,15 +8,15 @@
 // person's to choose, and that shows up in the code) and the short conversation that left it. What
 // to try is said by a banner above the board (PrimerNode, `data.sample`), not a post-it: it's for
 // the person, and agents shouldn't read it as the project's state.
-// Pressing it again shows the same board rather than making a second one.
+// Each canvas gets its own sample project.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { mutate, readState } from './db.ts'
 import { workspaceRoot } from './folders.ts'
 import { allBoxes, childrenOf } from '../src/model.ts'
 import { putFile } from './files.ts'
-import { addNote, createBox, findBox } from './ops.ts'
+import { addNote, createBox, findBoard, findBox } from './ops.ts'
 import { estimateSize } from './place.ts'
 
 const TITLE = 'Tip calculator'
@@ -73,76 +73,71 @@ function conversation(at: Date) {
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
-/** A folder for the sample that isn't something else: the sample's own, or a new one. */
-function folderFor(): string {
+/** Never reuse another canvas’s project. */
+function folderFor(used: Set<string>): string {
   for (let i = 1; ; i++) {
     const folder = join(workspaceRoot(), i === 1 ? TITLE : `${TITLE} ${i}`)
-    if (!existsSync(folder) || readdirSync(folder).length === 0 || existsSync(join(folder, 'pelota', '.board.json'))) return folder
+    if (!used.has(folder) && !existsSync(folder)) return folder
   }
 }
 
 /** Make the sample board on a canvas, centred on `at`, or find the one already made. */
 export function makeSample(o: { canvas?: string; x: number; y: number }): { box: string; existed: boolean } {
   const state = readState()
-  const made = allBoxes(state).find((b) => b.box.data.folder.startsWith(join(workspaceRoot(), TITLE)) && existsSync(join(b.box.data.folder, 'tip.js')))
+  const canvas = findBoard(state, o.canvas)
+  const boxes = allBoxes(state)
+  const made = boxes.find((b) => b.board.id === canvas.id && b.box.data.sample)
   if (made) return { box: made.box.id, existed: true }
 
-  const folder = folderFor()
-  const fresh = !existsSync(join(folder, 'pelota', '.board.json'))
-  if (fresh) {
-    mkdirSync(folder, { recursive: true })
-    for (const [name, text] of Object.entries(FILES)) writeFileSync(join(folder, name), text)
-    try {
-      // One commit, so what an agent changes shows up in git (and the Stop hook can see it)
-      const git = (...args: string[]) => execFileSync('git', args, { cwd: folder, stdio: 'ignore' })
-      git('init', '-q')
-      git('add', 'AGENTS.md', 'package.json', 'tip.js', 'tip.test.js')
-      git('-c', 'user.name=Pelota', '-c', 'user.email=sample@pelota.dev', 'commit', '-q', '-m', 'Tip and total, rounded to the cent')
-    } catch {
-      // no git: the sample works without it
-    }
+  const folder = folderFor(new Set(boxes.map((b) => b.box.data.folder)))
+  mkdirSync(folder, { recursive: true })
+  for (const [name, text] of Object.entries(FILES)) writeFileSync(join(folder, name), text)
+  try {
+    // One commit, so what an agent changes shows up in git (and the Stop hook can see it)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: folder, stdio: 'ignore' })
+    git('init', '-q')
+    git('add', 'AGENTS.md', 'package.json', 'tip.js', 'tip.test.js')
+    git('-c', 'user.name=Pelota', '-c', 'user.email=sample@pelota.dev', 'commit', '-q', '-m', 'Tip and total, rounded to the cent')
+  } catch {
+    // no git: the sample works without it
   }
 
   const { result } = mutate((s) => {
-    const ref = createBox(s, { title: TITLE, board: o.canvas, folder }).ref
-    if (fresh) {
-      // The person's post-its are unsigned, as theirs are; Claude Code's says what's next.
-      const mine = (text: string) => {
-        const made = addNote(s, ref.box.id, text, 'You')
-        const note = ref.board.nodes.find((n) => n.id === made.id)
-        if (note) note.data = { text }
-      }
-      mine('Keep it dependency-free')
-      addNote(s, ref.box.id, 'Rounding is in, 4 tests pass. Next: add a default tip of 15%', 'Claude Code')
-      // Saved as Pelota saves Claude Code's conversations, so the card is signed by it
-      const at = new Date(Date.now() - 60 * 60 * 1000)
-      const name = `Claude Code ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`
-      putFile(s, ref.box.id, { name, kind: 'conversation', by: 'Claude Code' }, conversation(at))
+    const ref = createBox(s, { title: basename(folder), board: canvas.id, folder }).ref
+    // The person's post-its are unsigned, as theirs are; Claude Code's says what's next.
+    const mine = (text: string) => {
+      const made = addNote(s, ref.box.id, text, 'You')
+      const note = ref.board.nodes.find((n) => n.id === made.id)
+      if (note) note.data = { text }
     }
+    mine('Keep it dependency-free')
+    addNote(s, ref.box.id, 'Rounding is in, 4 tests pass. Next: add a default tip of 15%', 'Claude Code')
+    // Saved as Pelota saves Claude Code's conversations, so the card is signed by it
+    const at = new Date(Date.now() - 60 * 60 * 1000)
+    const name = `Claude Code ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`
+    putFile(s, ref.box.id, { name, kind: 'conversation', by: 'Claude Code' }, conversation(at))
     return ref.box.id
   })
   // Then lay it out (its AGENTS.md card exists once the folder has been read back): the post-its
   // together in a row at the top, the file cards in a row below, and centre it where it was asked for.
   mutate((s) => {
     const { board, box } = findBox(s, result)
-    if (fresh) {
-      const kids = childrenOf(board, box.id)
-      const row = (nodes: typeof kids, y: number) => {
-        let x = PAD
-        let bottom = y
-        for (const n of nodes) {
-          const { w, h } = estimateSize(n)
-          n.position = { x, y }
-          x += w + GAP
-          bottom = Math.max(bottom, y + h)
-        }
-        return { right: x - GAP, bottom }
+    const kids = childrenOf(board, box.id)
+    const row = (nodes: typeof kids, y: number) => {
+      let x = PAD
+      let bottom = y
+      for (const n of nodes) {
+        const { w, h } = estimateSize(n)
+        n.position = { x, y }
+        x += w + GAP
+        bottom = Math.max(bottom, y + h)
       }
-      const notes = row(kids.filter((n) => n.type === 'idea'), TOP)
-      const cards = row(kids.filter((n) => n.type !== 'idea').sort((a, b) => Number(b.type === 'file' && !!b.data.guide) - Number(a.type === 'file' && !!a.data.guide)), notes.bottom + GAP)
-      box.width = Math.max(notes.right, cards.right) + PAD
-      box.height = cards.bottom + PAD
+      return { right: x - GAP, bottom }
     }
+    const notes = row(kids.filter((n) => n.type === 'idea'), TOP)
+    const cards = row(kids.filter((n) => n.type !== 'idea').sort((a, b) => Number(b.type === 'file' && !!b.data.guide) - Number(a.type === 'file' && !!a.data.guide)), notes.bottom + GAP)
+    box.width = Math.max(notes.right, cards.right) + PAD
+    box.height = cards.bottom + PAD
     box.position = { x: Math.round(o.x - (box.width ?? 420) / 2), y: Math.round(o.y - (box.height ?? 260) / 2) }
   })
   return { box: result, existed: false }

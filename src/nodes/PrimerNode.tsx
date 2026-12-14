@@ -160,11 +160,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
       )}
       {startTip && (
         <div className="sample-tip start-tip nodrag" role="note">
-          <p>
-            <b>Next:</b> drag Claude Code or Codex onto this board.
-            <br />
-            It reads your project, and keeps what you decide together here.
-          </p>
+          <p>Drag Claude Code or Codex here to bring your board to life.</p>
           <button
             className="sample-tip-close"
             aria-label="Close"

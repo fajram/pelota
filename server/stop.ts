@@ -102,7 +102,7 @@ function main() {
   // Short: the agent has the board in its context (or get_board), so no post-its are repeated here.
   const reason =
     `You ${files} and didn't update the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). ` +
-    'If it matters to the next agent, add, update or remove its post-its; if not, just finish.'
+    'If it matters to the next agent, check existing post-its first, update changed points in place and add only new points; if not, just finish.'
   process.stdout.write(JSON.stringify({ decision: 'block', reason }))
 }
 

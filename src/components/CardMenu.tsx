@@ -7,7 +7,7 @@ import { useOnCanvasMove } from './canvasMove'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from '../store'
-import { archiveCards } from '../sync'
+import { archiveCards, revealFile } from '../sync'
 import type { AppNode } from '../types'
 import { useFloatingTip } from './FloatingTip'
 
@@ -82,6 +82,11 @@ export function CardMenu({ id, selected, pinned, onEdit, editLabel = 'Edit', cop
             {copy !== undefined && (
               <button role="menuitem" onClick={() => pick(() => void navigator.clipboard.writeText(copy).then(() => useStore.getState().showToast('Copied the text')))}>
                 Copy text
+              </button>
+            )}
+            {!editOnly && these().length === 1 && (
+              <button role="menuitem" onClick={() => pick(() => void revealFile(id).catch((err: Error) => useStore.getState().showToast(err.message, { tone: 'error' })))}>
+                Show in Finder
               </button>
             )}
             <button role="menuitem" onClick={() => pick(() => useStore.getState().togglePin(editOnly ? [id] : these()))}>

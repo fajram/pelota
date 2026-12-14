@@ -16,16 +16,25 @@ export function HeadingNode({ id, data, selected }: NodeProps<HeadingNodeType>) 
   useLayoutEffect(() => {
     if (editing) return
     const el = label.current!
-    const resize = new ResizeObserver(() => {
+    const measure = () => {
       const height = el.offsetHeight
       const width = el.offsetWidth
       const { nodes, setNodes } = useStore.getState()
       const node = nodes.find((n) => n.id === id)
       if (!node?.parentId || (height === node.height && width === node.width) || !height) return
       setNodes(fitBoxes(nodes.map((n) => n === node ? { ...n, width, height, measured: { width, height } } : n), [node.parentId]))
+    }
+    // Resizing the board during observer delivery can trigger another layout in the same frame.
+    let frame = 0
+    const resize = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(measure)
     })
     resize.observe(el)
-    return () => resize.disconnect()
+    return () => {
+      resize.disconnect()
+      cancelAnimationFrame(frame)
+    }
   }, [editing, id])
 
   return (

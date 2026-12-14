@@ -878,16 +878,6 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     if (layout) kids.push(node)
     else unplaced.push(node)
   }
-  if (unplaced.length) {
-    const board: Board = { id: '', name: '', nodes: [box, ...kids] }
-    for (const n of unplaced) {
-      // The guide goes top left when that spot is free.
-      const placed = n.type === 'file' && n.data.guide && free(board, entry.id, { x: 24, y: 64, w: 200, h: 132 }) ? { ...n, position: { x: 24, y: 64 } } : place(board, entry.id, n)
-      board.nodes.push(placed)
-      kids.push(placed)
-    }
-    dirty = true
-  }
   // Headings: board.canvas wins for where they sit and what they say (a text node, "## Todo").
   for (const [id, h] of Object.entries(meta.headings)) {
     const c = byId.get(id)
@@ -910,6 +900,17 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     if (meta.headings[c.id] || c.text === undefined || !/^#{1,6}\s+\S/.test(c.text.trim())) continue
     const text = headingText(c.text)
     kids.push({ id: c.id, type: 'heading', parentId: entry.id, position: { x: c.x, y: c.y }, ...(c.w ? { width: c.w } : {}), height: Math.max(c.h ?? 0, headingHeight(text)), data: { text } })
+    dirty = true
+  }
+  // New files need the headings present for placement, just like agent writes.
+  if (unplaced.length) {
+    const board: Board = { id: '', name: '', nodes: [box, ...kids] }
+    for (const n of unplaced) {
+      // The guide goes top left when that spot is free.
+      const placed = n.type === 'file' && n.data.guide && free(board, entry.id, { x: 24, y: 64, w: 200, h: 132 }) ? { ...n, position: { x: 24, y: 64 } } : place(board, entry.id, n)
+      board.nodes.push(placed)
+      kids.push(placed)
+    }
     dirty = true
   }
   // Post-its oldest first, so the newest is drawn on top (in a pile, it's the one you read).

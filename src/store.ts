@@ -42,6 +42,8 @@ type Store = {
   /** Agents running in the panel beside the canvas, the one shown, and whether the panel is open. */
   terms: TermInfo[]
   activeTerm: string | null
+  lastTerm: Record<string, string>
+  ask: { id: string; text: string } | null
   panelOpen: boolean
   /** Where dropped agents open unless ⌥ is held (remembered). */
   agentsIn: AgentsIn
@@ -231,6 +233,8 @@ export const useStore = create<Store>()((set, get) => ({
   toast: null,
   terms: [],
   activeTerm: null,
+  lastTerm: {},
+  ask: null,
   panelOpen: false,
   agentsIn: loadAgentsIn(),
   setAgentsIn: (agentsIn) => {

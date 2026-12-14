@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useShallow } from 'zustand/react/shallow'
 import { isPinned, useStore } from '../store'
-import { isChanged } from '../seen'
+import { isChanged, lastCard, previousNote, rememberCard } from '../seen'
 import type { AppNode } from '../types'
 import { shortAgent } from '../util'
 import { useOnCanvasMove } from './canvasMove'
@@ -29,21 +29,33 @@ function metaOf(n: AppNode): string {
   return n.type === 'source' && n.data.kind === 'mcp' ? 'MCP server' : 'Link'
 }
 
+// Keep changes to the work ahead of automatically saved transcripts.
+function priority(n: AppNode) {
+  if (n.type === 'file' && n.data.kind === 'conversation') return 3
+  if (isPinned(n)) return 0
+  return n.type === 'idea' ? 1 : 2
+}
+
 /** The list, at `at` on the screen; `onClose` when it should go (a click elsewhere, Escape, the canvas moving, going to a card). */
 export function CardList({ box, kind, at, onClose }: { box: string; kind: 'changes' | 'pinned'; at: { x: number; y: number }; onClose: () => void }) {
   // The row under the pointer: its card is outlined on the board, so you see where it is before going
   const [pointed, setPointed] = useState<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const { getViewport, setCenter } = useReactFlow()
+  const [lastId] = useState(() => kind === 'changes' ? lastCard(box) : null)
+  const last = useStore((s) => lastId ? s.nodes.find((n) => n.id === lastId && n.parentId === box) : undefined)
   const cards = useStore(
     useShallow((s) => {
       const seen = s.seen[box]
-      return s.nodes.filter((n) => n.parentId === box && (kind === 'pinned' ? isPinned(n) : isChanged(seen, n)))
+      const rows = s.nodes.filter((n) => n.parentId === box && (kind === 'pinned' ? isPinned(n) : isChanged(seen, n)))
+      return kind === 'changes' ? rows.sort((a, b) => priority(a) - priority(b)) : rows
     }),
   )
   // Cards that are gone since the board was last seen: counted, with nowhere to go to
   const removed = useStore((s) => (kind === 'changes' && s.seen[box] ? Object.keys(s.seen[box]!).filter((id) => !s.nodes.some((n) => n.id === id && n.parentId === box)).length : 0))
   const seenBox = useStore((s) => s.seen[box])
+  const resume = last && !isChanged(seenBox, last) ? last : undefined
+  const separate = last && (resume || cards.length + removed > 1)
   useOnCanvasMove(onClose)
   useEffect(() => {
     const close = (e: Event) => !list.current?.contains(e.target as Node) && onClose()
@@ -62,6 +74,7 @@ export function CardList({ box, kind, at, onClose }: { box: string; kind: 'chang
     const { nodes, bringToFront } = useStore.getState()
     const board = nodes.find((n) => n.id === box)
     if (!board) return
+    rememberCard(box, card.id)
     useStore.setState({ nodes: nodes.map((n) => (n.selected !== (n.id === card.id) ? { ...n, selected: n.id === card.id } : n)) })
     bringToFront(card.id)
     const w = card.measured?.width ?? card.width ?? 160
@@ -78,70 +91,76 @@ export function CardList({ box, kind, at, onClose }: { box: string; kind: 'chang
   }
   const clear = (ids?: string[]) => useStore.getState().markSeen(box, ids)
 
-  return (
-    <>
-      {createPortal(
-          <div ref={list} className={`menu archive-list card-list is-${kind} nowheel`} onPointerLeave={() => setPointed(null)} role="dialog" aria-label={kind === 'changes' ? 'Changes' : 'Pinned'} style={{ left: at.x, top: at.y }}>
-            {pointed && cards.some((n) => n.id === pointed) && (
-              <style>{`.react-flow__node[data-id="${CSS.escape(pointed)}"] :is(.idea, .source, .file-card) { box-shadow: 0 0 0 1.5px var(--accent), var(--shadow) !important; border-color: transparent !important; opacity: 1 !important; } .react-flow__node[data-id="${CSS.escape(pointed)}"] .drawing path { stroke: var(--accent) !important; }`}</style>
-            )}
-            {cards.map((n) => (
-              <div
-                key={n.id}
-                className="archived-note is-link"
-                role="button"
-                tabIndex={0}
-                onClick={() => goTo(n)}
-                onPointerEnter={() => setPointed(n.id)}
-                onPointerLeave={() => setPointed((p) => (p === n.id ? null : p))}
-                onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && goTo(n)}
-              >
-                <p>{titleOf(n)}</p>
-                <span className="archived-meta">
-                  {metaOf(n)}
-                  {kind === 'changes' && ` · ${seenBox && n.id in seenBox ? 'changed' : 'new'}`}
-                </span>
-                {kind === 'changes' && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      clear([n.id])
-                    }}
-                  >
-                    Clear
-                  </button>
-                )}
-                {kind === 'pinned' && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setPointed(null)
-                      // One undo step (⌘Z), as from the card's own menu
-                      useStore.getState().togglePin([n.id])
-                    }}
-                  >
-                    Unpin
-                  </button>
-                )}
-              </div>
-            ))}
-            {!cards.length && !removed && <span className="archived-meta">{kind === 'changes' ? 'Nothing has changed since you last looked.' : 'Nothing pinned.\nPin a card from its ⋯ menu to keep it in view.'}</span>}
-            {kind === 'changes' && (cards.length > 0 || removed > 0) && (
-              <div className="card-list-foot">
-                <span className="archived-meta">{removed > 0 ? `${removed} removed` : ''}</span>
-                <button
-                  onClick={() => {
-                    onClose()
-                    clear()
-                  }}
-                >
-                  Clear all
-                </button>
-              </div>
-            )}
-          </div>,
-          document.body,
+  const row = (n: AppNode) => {
+    const before = kind === 'changes' && n !== resume && previousNote(seenBox, n)
+    return (
+      <div
+        key={n.id}
+        className={`archived-note is-link${n === resume ? ' resume-card' : ''}`}
+        role="button"
+        tabIndex={0}
+        onClick={() => goTo(n)}
+        onPointerEnter={() => setPointed(n.id)}
+        onPointerLeave={() => setPointed((p) => (p === n.id ? null : p))}
+        onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && goTo(n)}
+      >
+        <p>{titleOf(n)}</p>
+        {before && <p className="previous-note" title={before}>Was “{before}”</p>}
+        <span className="archived-meta">
+          {n === last && 'Last viewed · '}
+          {metaOf(n)}
+          {kind === 'changes' && n !== resume && ` · ${seenBox && n.id in seenBox ? 'changed' : 'new'}`}
+        </span>
+        {kind === 'changes' && n !== resume && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation()
+              clear([n.id])
+            }}
+          >
+            Clear
+          </button>
         )}
-    </>
+        {kind === 'pinned' && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation()
+              setPointed(null)
+              // One undo step (⌘Z), as from the card's own menu
+              useStore.getState().togglePin([n.id])
+            }}
+          >
+            Unpin
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  return createPortal(
+    <div ref={list} className={`card-list is-${kind} nowheel`} onPointerLeave={() => setPointed(null)} role="dialog" aria-label={kind === 'changes' ? 'Changes' : 'Pinned'} style={{ left: at.x, top: at.y }}>
+      {pointed && (pointed === last?.id || cards.some((n) => n.id === pointed)) && (
+        <style>{`.react-flow__node[data-id="${CSS.escape(pointed)}"] :is(.idea, .source, .file-card) { box-shadow: 0 0 0 1.5px var(--accent), var(--shadow) !important; border-color: transparent !important; opacity: 1 !important; } .react-flow__node[data-id="${CSS.escape(pointed)}"] .drawing path { stroke: var(--accent) !important; }`}</style>
+      )}
+      {separate && <div className="menu archive-list last-viewed-panel">{row(last)}</div>}
+      <div className="menu archive-list">
+        {cards.map((n) => separate && n === last ? null : row(n))}
+        {!cards.length && !removed && <span className="archived-meta">{kind === 'changes' ? 'Nothing has changed since you last looked.' : 'Nothing pinned.\nPin a card from its ⋯ menu to keep it in view.'}</span>}
+        {kind === 'changes' && (cards.length > 0 || removed > 0) && (
+          <div className="card-list-foot">
+            <span className="archived-meta">{removed > 0 ? `${removed} removed` : ''}</span>
+            <button
+              onClick={() => {
+                onClose()
+                clear()
+              }}
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body,
   )
 }

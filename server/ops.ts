@@ -14,6 +14,7 @@ import {
   type PrimerState,
   type StoredNode,
   headingHeight,
+  headingOf,
   isTokenRef,
 } from '../src/model.ts'
 
@@ -69,6 +70,12 @@ export function findNote(state: PrimerState, id: string) {
 export function addNote(state: PrimerState, boxRef: string, text: string, by: string, headingRef?: string) {
   const ref = findBox(state, boxRef)
   const heading = headingRef?.trim() ? findHeading(ref.board, ref.box.id, headingRef) : undefined
+  // Retries and simultaneous agents can reach the same conclusion. Preserve the
+  // original author's file, pin and placement. Separate sections may repeat a task.
+  const same = childrenOf(ref.board, ref.box.id).find((n) =>
+    n.type === 'idea' && n.data.text.trim() === text.trim() &&
+    (!heading || headingOf(headingsIn(ref.board, ref.box.id), n, n.width ?? NOTE)?.id === heading.id))
+  if (same) return { ref, id: same.id, heading: heading?.data.text, existed: true }
   const node = place(ref.board, ref.box.id, { id: randomUUID(), type: 'idea', position: { x: 0, y: 0 }, data: { text: text.trim(), ...stamp(by) } }, heading)
   ref.board.nodes.push(node)
   return { ref, id: node.id, heading: heading?.data.text }
@@ -76,6 +83,8 @@ export function addNote(state: PrimerState, boxRef: string, text: string, by: st
 
 export function updateNote(state: PrimerState, id: string, text: string, by: string) {
   const { node } = findNote(state, id)
+  // A retry must not take credit for another agent's or the person's words.
+  if (node.data.text.trim() === text.trim()) return
   // A pin is the person's: an agent's update keeps it
   node.data = { text: text.trim(), ...stamp(by), ...(node.data.pinned ? { pinned: true } : {}) }
 }
@@ -181,7 +190,7 @@ export function addSource(state: PrimerState, boxRef: string, source: NewSource)
 }
 
 /** Find a board by id or name (case-insensitive); defaults to the first. */
-function findBoard(state: PrimerState, board?: string): Board {
+export function findBoard(state: PrimerState, board?: string): Board {
   if (!board) return state.boards[0]!
   const q = board.trim().toLowerCase()
   const found = state.boards.find((b) => b.id === board || b.name.trim().toLowerCase() === q)

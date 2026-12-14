@@ -7,6 +7,28 @@ export type Seen = Record<string, Record<string, string>>
 
 const KEY = 'pelota-seen'
 
+// A local shortcut back to a card, independent of whether its changes were cleared.
+export function rememberCard(box: string, id: string) {
+  try {
+    localStorage.setItem(`pelota.lastCard.${box}`, id)
+  } catch {
+    // Storage is optional.
+  }
+}
+
+export function lastCard(box: string) {
+  try {
+    return localStorage.getItem(`pelota.lastCard.${box}`)
+  } catch {
+    return null
+  }
+}
+
+export function previousNote(box: Seen[string] | undefined, card: AppNode) {
+  const sig = box?.[card.id]
+  return card.type === 'idea' && typeof sig === 'string' && sig.startsWith('i:') && isChanged(box, card) ? sig.slice(2) : null
+}
+
 /** What a card says, for comparing; null for an empty post-it. */
 export function sigOf(n: AppNode): string | null {
   switch (n.type) {

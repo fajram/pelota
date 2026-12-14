@@ -8,7 +8,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFile
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { allBoxes, boxSources, type Source } from '../src/model.ts'
+import { allBoxes, boxSources, childrenOf, type BoxRef, type Source } from '../src/model.ts'
 import { agentProblem, claudeConnected, codexConnected, codexHookTrusted, connectAgent, refreshClaudePlugin } from './connect.ts'
 import { mutate, readState, setFolder } from './db.ts'
 import { existingTitle, workspaceRoot } from './folders.ts'
@@ -137,6 +137,11 @@ export async function showTerminal() {
   if (!(await run('open', ['-a', 'Terminal'])).ok) throw new PrimerError("Couldn't open Terminal.")
 }
 
+export async function revealFile(path: string) {
+  if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `select ${path}\n`)
+  if (!(await run('open', ['-R', path])).ok) throw new PrimerError(`Couldn't show ${path} in Finder.`)
+}
+
 /** Show a folder in Finder. */
 export async function revealFolder(folder: string) {
   if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `reveal ${folder}\n`)
@@ -156,6 +161,21 @@ function opened(boxId: string, name: string) {
   }
 }
 
+// Use the first dock launch as the invitation. A declined offer stays declined
+// even if the person later opens the other agent or archives every note.
+function offerSetup({ board, box }: BoxRef): boolean {
+  const d = box.data
+  if (d.workspace || d.sample || d.agents?.length || d.archived || d.conflict || d.newer) return false
+  if (childrenOf(board, box.id).some((n) => n.type !== 'file' || !n.data.guide)) return false
+  try {
+    return readdirSync(d.folder).some((name) => name !== 'pelota' && !name.startsWith('.'))
+  } catch {
+    return false
+  }
+}
+
+const invitation = 'Ask me if I want a few post-its on my Pelota board showing what this project does and where to start in the code. Wait for my answer.'
+
 export async function launch(agent: AgentId, boxId: string, where: Where = { terminal: true }): Promise<{ folder: string; linked: boolean; connected?: boolean } & Launched> {
   if (process.platform !== 'darwin' && !process.env.PELOTA_LAUNCH_LOG) {
     throw new PrimerError('Opening agents from the canvas works on macOS for now.')
@@ -168,6 +188,7 @@ export async function launch(agent: AgentId, boxId: string, where: Where = { ter
     if (folder.startsWith(workspaceRoot() + '/')) mkdirSync(folder, { recursive: true })
     else throw new PrimerError(`“${title}” can't find its folder, ${folder.replace(homedir(), '~')}. Click Folder missing on the board to choose where it went.`)
   }
+  const first = offerSetup(ref)
   const linked = false
   // The box's MCP servers come along (GitHub, …), so the agent can use them right away.
   const servers = boxSources(ref.board, boxId).filter((s): s is Mcp => s.kind === 'mcp')
@@ -184,7 +205,7 @@ export async function launch(agent: AgentId, boxId: string, where: Where = { ter
       await connectAgent('claude-code')
       connected = true
     }
-    const got = await start(where, { box: boxId, agent: 'Claude Code', title }, folder, `${pre}PELOTA_BOX=${quote(boxId)} claude${args}`)
+    const got = await start(where, { box: boxId, agent: 'Claude Code', title }, folder, `${pre}PELOTA_BOX=${quote(boxId)} claude${args}${first ? ' ' + quote(invitation) : ''}`)
     opened(boxId, 'Claude Code')
     return { folder, linked, connected, ...got }
   }
@@ -196,9 +217,9 @@ export async function launch(agent: AgentId, boxId: string, where: Where = { ter
   // trusted); how goes in developer_instructions, so the person's first line reads as theirs.
   // Pelota's MCP server also comes on the command line, in case the config can't be read.
   // When Codex runs Pelota's session hook, the board is already in its context: Codex starts
-  // quietly, like Claude Code, with no message typed for the person.
+  // quietly like Claude Code, except for the first project invitation.
   const quiet = codexHookTrusted()
-  const instructions = quiet
+  const instructions = quiet || first
     ? [
         `This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
         `The board is in your context from Pelota's session hook (if it isn't, call the pelota get_board tool with board "${boxId}" before answering). Follow its AGENTS.md.`,
@@ -218,7 +239,8 @@ export async function launch(agent: AgentId, boxId: string, where: Where = { ter
   // its bottom bar over its replies in the panel.
   if ('panel' in where) config.push('tui.show_tooltips=false', 'tui.animations=false', 'check_for_update_on_startup=false')
   const primer = config.map((c) => ` -c ${quote(c)}`).join('')
-  const prompt = quiet ? '' : ` ${quote(`Load the Pelota board “${title}”.`)}`
+  const message = first ? invitation : quiet ? '' : `Load the Pelota board “${title}”.`
+  const prompt = message ? ' ' + quote(message) : ''
   // After Codex exits, save the conversation into the box (Codex has no session hooks).
   const importer = `sh ${quote(RUN)} ${quote(IMPORTER)} ${quote(boxId)} "$started"`
   const got = await start(where, { box: boxId, agent: 'Codex', title }, folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args}${prompt}\n${importer}`)

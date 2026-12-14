@@ -15,6 +15,10 @@ one can pick up where the other stopped.
 npx pelota
 ```
 
+Free and [MIT licensed](LICENSE). Runs on your Mac without a Pelota account. [Privacy and storage](https://www.pelota.dev/privacy).
+
+To remove Pelota, run `npx pelota --uninstall`. Your boards stay in their folders.
+
 Pelota opens in your browser at http://localhost:4417. The first time, it asks
 whether to start when you log in (Enter means yes), so you can close Terminal.
 
@@ -25,6 +29,18 @@ whether to start when you log in (Enter means yes), so you can close Terminal.
    panel beside the canvas, in your project, with the board loaded (hold ⌥ for
    a Terminal window). The first time also connects the agent to Pelota.
 3. Drag the other one on when you want a second opinion.
+
+The first agent you open on a blank board for an existing project offers to
+map out the project in a few post-its. Say yes to see what the project does,
+where a feature lives in the code and how to try it. You can also start your
+own task and ask for the overview later.
+
+With an agent running in the panel, select a screenshot, sketch or post-it.
+⌘-click to include more cards from the same board. When **Ask Claude Code…** or
+**Ask Codex…** appears, start typing and press Enter to send. On a post-it
+that says “Default tip is 15%”, try “Actually, 20%” to edit the note or
+“Build this” to change the app. Escape returns to the canvas without submitting the draft.
+Click blank canvas space to use single-letter shortcuts again.
 
 ## Commands
 
@@ -59,8 +75,9 @@ Select a few cards on the canvas first, and both work on just those.
   leave it where it is, and agents can't archive or remove it.
 - **What changed**: cards that changed since you last looked get a blue corner,
   and a book with a blue dot appears beside the board's title. Press a card to
-  mark it seen, or the book for a list: a row takes you to its card, with **Clear**
-  and **Clear all**. The pin beside it lists the pinned cards, takes you to each, and can unpin them.
+  mark it seen. Open the book to return to your last viewed card or compare
+  an edited post-it with its previous wording. **Clear** and **Clear all**
+  dismiss changes. The pin beside it lists the pinned cards, takes you to each, and can unpin them.
 - **Two agents at once**: an agent running on a board shows a green dot on its
   header, and each is told which files the other changed.
 - **AGENTS.md** is the folder's own: double-click it to write what every agent
@@ -75,6 +92,8 @@ Select a few cards on the canvas first, and both work on just those.
   The token itself is never saved.
 
 ## Where things are saved
+
+Choose **⋯ → Show in Finder** on a post-it to see its Markdown file. Edit it in your editor and watch the card update.
 
 Every card is a file in your project's `pelota/` folder. Changes from agents, editors, Finder and git show up on the canvas
 right away. Deleting a card moves its file to the Trash, and Undo brings it

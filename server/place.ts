@@ -1,10 +1,12 @@
-// Where agent-added cards go inside a board: the first free slot in its grid.
-import { childrenOf, headingOf, HEADING_H, type Board, type StoredNode } from '../src/model.ts'
+// Where agent-added cards go inside a board: use the space between cards before growing the board.
+import { childrenOf, headingOf, HEADING_COLUMN, HEADING_H, type Board, type StoredNode } from '../src/model.ts'
 import { byKind, mixedKinds, stack, tidy } from '../src/tidy.ts'
 
 const PAD = 24
 const HEADER = 64
 const GAP = 16
+// Prefer a slightly wider board when growth is unavoidable. Never resize to force this ratio.
+const TARGET_ASPECT = 1.25
 
 /** Post-its are squares, like FigJam's. Keep in step with NOTE_SIZE in src/store.ts. */
 export const NOTE = 160
@@ -31,12 +33,26 @@ const HOME: Record<string, RegExp> = {
   drawing: /^(sketch(es)?|drawings?)$/i,
 }
 
+/** First gap at or below y. Obstacles must be sorted from top to bottom. */
+function firstGap(obstacles: Rect[], x: number, y: number, { w, h }: Pick<Rect, 'w' | 'h'>) {
+  for (const t of obstacles) {
+    if (t.y >= y + h + GAP) break
+    if (x < t.x + t.w + GAP && t.x < x + w + GAP) y = Math.max(y, t.y + t.h + GAP)
+  }
+  return y
+}
+
 /** Under a heading: at the bottom of the cards in its column. */
 export function below(board: Board, boxId: string, heading: StoredNode, node: StoredNode): { x: number; y: number } {
-  const heads = childrenOf(board, boxId).filter((n) => n.type === 'heading')
-  const under = childrenOf(board, boxId).filter((n) => n.id !== node.id && n.type !== 'heading' && headingOf(heads, n, estimateSize(n).w) === heading)
+  const cards = childrenOf(board, boxId).filter((n) => n.id !== node.id)
+  const heads = cards.filter((n) => n.type === 'heading')
+  const under = cards.filter((n) => n.type !== 'heading' && headingOf(heads, n, estimateSize(n).w) === heading)
   const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + estimateSize(heading).h - 8
-  return { x: heading.position.x, y: bottom + GAP }
+  // A wide document can reach into the next column. Leave its cards in place.
+  const x = heading.position.x
+  const obstacles = cards.filter((n) => n !== heading)
+    .map(rectOf).sort((a, b) => a.y - b.y)
+  return { x, y: firstGap(obstacles, x, bottom + GAP, estimateSize(node)) }
 }
 
 /**
@@ -45,15 +61,18 @@ export function below(board: Board, boxId: string, heading: StoredNode, node: St
  * 2. beside its own kind: below the newest card of that kind, or, when the board ends there, at
  *    the top of a new column next to them (the highest free spot beside any of them), so a group
  *    fills the board's height before anything grows;
- * 3. with none of its kind yet, or no room beside them, the first free slot in reading order,
- *    growing the board downward when it's full.
+ * 3. with none of its kind yet, or no room beside them, fill gaps in reading order, then grow
+ *    the shorter side when possible, keeping clear of neighbouring boards.
  */
 export function place(board: Board, boxId: string, node: StoredNode, heading?: StoredNode): StoredNode {
   const box = board.nodes.find((n) => n.id === boxId)!
   const size = estimateSize(node)
   const others = childrenOf(board, boxId).filter((n) => n.id !== node.id)
   const taken = others.map(rectOf)
-  const free = (x: number, y: number) =>
+  // A loose card under a heading would silently join that section in get_board.
+  const heads = others.filter((n) => n.type === 'heading')
+  const loose = (x: number, y: number) => !headingOf(heads, { position: { x, y } }, size.w)
+  const free = (x: number, y: number) => loose(x, y) &&
     !taken.some((t) => x < t.x + t.w + 12 && t.x < x + size.w + 12 && y < t.y + t.h + 12 && t.y < y + size.h + 12)
   const width = box.width ?? 420
   const height = box.height ?? 260
@@ -69,7 +88,7 @@ export function place(board: Board, boxId: string, node: StoredNode, heading?: S
   if (home) return put(below(board, boxId, home, node))
 
   // Its own kind, the newest last (post-its come oldest first; files in the order they were read)
-  const kin = others.filter((n) => kindOf(n) === kind).map(rectOf)
+  const kin = others.filter((n) => kindOf(n) === kind && !headingOf(heads, n, estimateSize(n).w)).map(rectOf)
   const newest = kin.at(-1)
   if (newest) {
     const under = { x: newest.x, y: newest.y + newest.h + GAP }
@@ -80,25 +99,47 @@ export function place(board: Board, boxId: string, node: StoredNode, heading?: S
         { x: k.x + k.w + GAP, y: k.y },
         { x: k.x, y: k.y + k.h + GAP },
         { x: k.x - size.w - GAP, y: k.y },
+        { x: k.x, y: k.y - size.h - GAP },
       ])
       .filter((p) => inside(p.x, p.y) && free(p.x, p.y))
       .sort((a, b) => a.y - b.y || a.x - b.x)
     if (spots[0]) return put(spots[0])
   }
 
-  const cell = NOTE + 16
-  const cols = Math.max(1, Math.floor((width - PAD) / cell))
-  let position = { x: PAD, y: HEADER }
-  search: for (let row = 0; row < 200; row++) {
-    for (let col = 0; col < cols; col++) {
-      const p = { x: PAD + col * cell, y: HEADER + row * 44 }
-      if (free(p.x, p.y)) {
-        position = p
-        break search
-      }
-    }
+  // Every gap starts at the left margin or just beyond a card. Sweep each
+  // candidate column from the top, jumping past obstacles instead of scanning
+  // fixed-size cells (a conversation is wider and shorter than a post-it).
+  const columns = new Set([PAD])
+  for (const t of taken) {
+    columns.add(Math.max(PAD, t.x))
+    columns.add(Math.max(PAD, t.x + t.w + GAP))
   }
-  return put(position)
+  for (const head of heads) columns.add(Math.max(PAD, head.position.x + Math.max(head.width ?? 0, HEADING_COLUMN) + GAP))
+  taken.sort((a, b) => a.y - b.y)
+  const neighbours = board.nodes.filter((n) => n.type === 'primer' && n.id !== boxId).map(rectOf)
+  const options = Array.from(columns, (x) => {
+    const y = firstGap(taken, x, HEADER, size)
+    const w = Math.max(width, x + size.w + PAD)
+    const h = Math.max(height, y + size.h + PAD)
+    const right = box.position.x + w
+    const bottom = box.position.y + h
+    const overlaps = neighbours.some((t) =>
+      t.x < right && t.y < bottom && t.x + t.w > box.position.x && t.y + t.h > box.position.y &&
+      (t.x >= box.position.x + width || t.y >= box.position.y + height))
+    // For equally compact placements, keep related cards together even across
+    // irregular gaps where their edges cannot line up exactly.
+    let distance = kin.length ? Infinity : 0
+    for (const k of kin) {
+      const dx = Math.max(0, k.x - x - size.w, x - k.x - k.w)
+      const dy = Math.max(0, k.y - y - size.h, y - k.y - k.h)
+      distance = Math.min(distance, dx + dy)
+    }
+    return { x, y, distance, overlaps, growth: w * h - width * height, span: Math.max(w, h * TARGET_ASPECT) }
+  }).filter((p) => loose(p.x, p.y))
+  options.sort((a, b) => Number(a.overlaps) - Number(b.overlaps) ||
+    a.span - b.span || a.growth - b.growth || a.distance - b.distance || a.y - b.y || a.x - b.x)
+  const { x, y } = options[0]!
+  return put({ x, y })
 }
 
 const MIN_W = 420

@@ -93,6 +93,8 @@ button { cursor: pointer; }
   font: inherit; font-size: 10.5px; font-weight: 500; /* like a post-it's signature */
   transition: color 120ms, border-color 120ms;
 }
+.ask-agent { white-space: nowrap; font-weight: 400; }
+body:has(.term-view:focus-within) .ask-agent { display: none; }
 .tidy-button:hover { color: var(--ink); border-color: var(--line-2); }
 .react-flow__attribution { background: transparent; opacity: 0.5; }
 
@@ -1076,6 +1078,10 @@ body.copying, body.copying * { cursor: copy !important; }
 .archived-note { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; padding: 8px; border-radius: 6px; }
 .archived-note p { grid-column: 1 / -1; margin: 0; font-size: 13px; line-height: 18px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .archived-meta { font-size: 11px; color: var(--ink-3); }
+.card-list .previous-note { font-size: 12px; color: var(--ink-3); -webkit-line-clamp: 2; }
+.card-list { position: fixed; z-index: 40; display: flex; flex-direction: column; gap: 8px; width: 300px; max-height: 360px; }
+.card-list > .menu.archive-list { position: static; width: 100%; min-height: 0; }
+.card-list > .last-viewed-panel { flex-shrink: 0; }
 /* Changes and pinned: a row takes you to its card */
 .archived-note.is-link { cursor: pointer; }
 .archived-note.is-link:focus-visible { outline: 0; }

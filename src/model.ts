@@ -197,6 +197,16 @@ export type FileAccess = {
   path: (node: Extract<StoredNode, { type: 'file' | 'drawing' }>) => string
 }
 
+// The first conversation can be saved before the person accepts the invitation.
+const overviewGuide = [
+  'Only after the person accepts a project overview or asks you to fill this board, read the README, project instructions and relevant source or tests.',
+  'Write up to five short, standalone post-its in plain language, one point each. Fewer are fine.',
+  'Start with who uses the project and what they can do. Trace one real workflow to a useful starting point in the code. For a UI, connect a visible interaction to its component or design tokens. For a library or service, follow a call to its implementation.',
+  'Include a verified way to preview or test that workflow if available. Prefer concrete file paths or commands over a list of technologies.',
+  'Include decisions only when documented and unfinished work only when explicitly planned. A missing feature is not a plan. Skip unsupported points, guesses and secrets.',
+  'Recheck get_board before writing. Preserve existing notes and corrections, skip duplicates and leave project files alone.',
+].join(' ')
+
 const INLINE_TEXT = 2000
 const byLine = (d: { by?: string; at?: string; edited?: string; pinned?: boolean }) =>
   `${d.pinned ? ', pinned' : ''}${d.by ? `, by ${d.by}${d.at ? ` ${d.at.slice(0, 10)}` : ''}` : ''}${isStale(d) ? `, unchanged ${daysUnchanged(d)} days` : ''}`
@@ -238,7 +248,9 @@ export function boxToMarkdown({ board, box }: BoxRef, files: FileAccess, opts: M
   out.push(
     `## Post-its\n\n${
       !notes.length && !headings.length
-        ? '(none yet)'
+        ? box.data.workspace || box.data.sample || box.data.archived || kids.some((n) => n.type !== 'file' || (!n.data.guide && n.data.kind !== 'conversation'))
+          ? '(none yet)'
+          : `(none yet)\n\n${overviewGuide}`
         : [
             ...(headings.length ? ['The board has headings; each holds the post-its below it in its column.'] : []),
             ...(loose.length ? [loose.map(noteLine).join('\n')] : []),

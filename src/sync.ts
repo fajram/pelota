@@ -3,7 +3,7 @@
 // - changes from agents, Finder and editors are pushed by the server (/api/events) and appear at
 //   once; polling is only the fallback while that stream is down.
 import { nextBoardName, storedFields, type PrimerState, type StoredNode } from './model'
-import { LAYER_BAND, tidyable, useStore, type TermInfo } from './store'
+import { LAYER_BAND, useStore, type TermInfo } from './store'
 import type { AppNode } from './types'
 
 const SAVE_DELAY_MS = 300
@@ -282,18 +282,36 @@ export async function startSync() {
   const last = localStorage.getItem(LAST_BOARD_KEY)
   wantedBoard = state.boards.some((b) => b.id === last) ? last! : state.boards[0]!.id
   applyBoard(state, wantedBoard)
-  // Tell the server which cards are selected (two or more on one board), so an agent asked to
-  // tidy or stack works on just those (server/selection.ts). Cleared when the canvas closes.
-  let sentSelection = ''
-  useStore.subscribe((s) => {
-    const sel = tidyable(s.nodes)
-    const cards = sel && sel[0]!.type !== 'primer' ? sel : null
-    const key = cards ? `${cards[0]!.parentId} ${cards.map((n) => n.id).join(' ')}` : ''
+  // One card is enough to point an agent at. Mixed boards have no single target.
+  // Serialize changes so a slow request can't overwrite a newer selection.
+  let sentSelection: string | undefined
+  let sending = Promise.resolve()
+  const publishSelection = () => {
+    const cards = useStore.getState().nodes.filter((n) => n.selected)
+    const parent = cards[0]?.parentId
+    const box = parent && cards.every((n) => n.parentId === parent) ? parent : null
+    const ids = box ? cards.map((n) => n.id).sort() : []
+    const key = JSON.stringify([box, ids])
     if (key === sentSelection) return
     sentSelection = key
-    void api('/selection', { box: cards?.[0]!.parentId ?? null, ids: cards?.map((n) => n.id) ?? [] }).catch(() => undefined)
+    sending = sending.then(async () => {
+      if (key !== sentSelection) return
+      try {
+        await api('/selection', { box, ids })
+      } catch {
+        if (key === sentSelection) sentSelection = undefined
+      }
+    })
+  }
+  publishSelection()
+  useStore.subscribe((s, prev) => {
+    if (s.nodes !== prev.nodes) publishSelection()
   })
-  addEventListener('pagehide', () => navigator.sendBeacon('/api/selection', new Blob([JSON.stringify({ box: null, ids: [] })], { type: 'application/json' })))
+  addEventListener('pagehide', () => {
+    sentSelection = undefined
+    navigator.sendBeacon('/api/selection', new Blob([JSON.stringify({ box: null, ids: [] })], { type: 'application/json' }))
+  })
+  addEventListener('pageshow', publishSelection)
   useStore.subscribe((s, prev) => {
     if (s.nodes === prev.nodes || applyingRemote || !s.loaded) return
     localEdits++
@@ -421,6 +439,8 @@ export type GitState = 'none' | 'tracked' | 'excluded' | 'ignored' | 'untracked'
 export const boardGit = (box: string) => api<{ state: GitState }>(`/git?box=${encodeURIComponent(box)}`).then((r) => r.state)
 /** Keep the board out of git on this Mac, or let it in again. Pelota never commits it. */
 export const keepOutOfGit = (box: string, keepOut: boolean) => api<{ state: GitState }>('/git', { box, keepOut }).then((r) => r.state)
+/** Show a card's file in Finder, selected. */
+export const revealFile = (id: string) => api('/reveal', { id })
 /** Open a file card in its own app. */
 export const openFile = (id: string) => api('/open', { id })
 

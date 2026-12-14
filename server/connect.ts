@@ -5,6 +5,7 @@
 // Codex: Pelota's MCP server in ~/.codex/config.toml, plus a short block in Codex's global
 // ~/.codex/AGENTS.md telling it to load the box at the start of a task and keep it current
 // (Codex has no session hooks, so this is how it gets the same behavior).
+import { selectionGuide } from './selection.ts'
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -69,7 +70,8 @@ const CODEX_GUIDE = `${BEGIN}
 
 When the \`pelota\` MCP tools are available:
 - At the start of a task, unless the board is already in your context, call \`get_board\` with \`folder\` set to the current working directory (or the board named in the request) and follow the board's AGENTS.md. Its post-its are the project's current state.
-- Keep the board current as you work: \`add_note\` for each decision or agreed next step (one short point each), \`update_note\` for one whose point changed, \`remove_note\` for ones that were wrong. When a post-it's step is finished, \`archive_note\` it (it's kept, off the board) and add a new one for what comes next: a post-it is one point, never a log of what was done. Do this before you finish a meaningful piece of work; leave the board alone after a question or a trivial change, and keep your own suggestions for next steps in your reply (with no next step agreed, write none: don't note that there isn't one).
+- ${selectionGuide}
+- Keep the board current as you work. Check existing post-its first. Skip unchanged points, use update_note for a revised decision and add_note only for a new decision or agreed next step. Respect pins, human corrections and headings. Move finished tasks to Done or Completed if present, otherwise use archive_note. Add a follow-up only if agreed. Do this before you finish a meaningful piece of work; leave the board alone after a question or a trivial change, and keep your own suggestions for next steps in your reply (with no next step agreed, write none: don't note that there isn't one).
 - If no board is linked to this folder and the work belongs to a project, offer to link one (\`link_folder\`).
 - When the person asks to tidy, save or organize the board, use the \`pelota-tidy\` skill; to stack it (or the cards selected on it), \`pelota-stack\`.
 ${END}`
@@ -90,7 +92,7 @@ function codexSkillText(command: string): string {
  * current, all inside pelota/. Ones that change other folders (link_folder, create_board,
  * update_agents_md) still ask.
  */
-const APPROVED = ['list_boards', 'get_board', 'search', 'read_file', 'tidy_board', 'add_note', 'update_note', 'remove_note', 'archive_note', 'add_heading', 'move_note', 'add_source', 'write_file', 'arrange_board', 'stack_board']
+const APPROVED = ['list_boards', 'get_board', 'get_selection', 'search', 'read_file', 'tidy_board', 'add_note', 'update_note', 'remove_note', 'archive_note', 'add_heading', 'move_note', 'add_source', 'write_file', 'arrange_board', 'stack_board']
 const tomlTools = `tools = { ${APPROVED.map((t) => `${t} = { approval_mode = "approve" }`).join(', ')} }`
 const tomlSection = `[mcp_servers.pelota]\ncommand = "sh"\nargs = [${JSON.stringify(RUN)}, ${JSON.stringify(MCP)}]\n${tomlTools}\n`
 // Both remove Primer's entries too (Pelota's old name), so connecting replaces them.

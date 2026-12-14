@@ -12,10 +12,17 @@ the person's view of that memory. There is no in-app chat; don't add one.
 **First run.** A fresh install has one empty canvas and no welcome screen or
 tips: one line in the middle (`.board-empty`) says to drop a project folder or
 double-click for a board, ending with **Try a sample board** (`server/sample.ts`, `/api/sample`: `~/Pelota/Tip calculator`,
-a tiny tested project in git with your post-it, Claude Code's next step (a default tip of 15%) and the conversation behind it, so a new person corrects a post-it and sees the agent build from their version; asked again, it shows the same board. A banner above the sample board, `.sample-tip`, says what to try: the one exception to no tips, shown only there (`data.sample`), closed with its × (`pelota.sampleTipClosed`) or once an agent is opened on the board), and dragging an agent onto a board connects it.
+a tiny tested project in git with your post-it, Claude Code's next step (a default tip of 15%) and the conversation behind it, so a new person corrects a post-it and sees the agent build from their version; each canvas gets its own numbered project folder, reused only on that canvas. A banner above the sample board, `.sample-tip`, says what to try: the one exception to no tips, shown only there (`data.sample`), closed with its × (`pelota.sampleTipClosed`) or once an agent is opened on the board), and dragging an agent onto a board connects it.
 A new board has the same kind of banner, `.start-tip`, with one line on what comes next (drag Claude Code or Codex onto it): only
 while the board has no post-its and no agent has worked on the canvas, never on the sample board or one still asking where it lives,
 and gone for good (`pelota.startTipDone`) with its × or the first agent that's opened, running or has signed a card.
+On the first dock launch on a blank board in a nonempty project folder,
+both agents get the same short prompt asking them to offer an overview and wait
+(`offerSetup` in `server/launch.ts`, `data.agents` records launches).
+The board context keeps overview guidance while only the guide and conversations are present.
+After acceptance, ask for up to five grounded notes about a real workflow, where to change
+and test it, documented decisions and explicit plans. Skip unsupported details.
+Sample boards and ~/Pelota workspaces skip the offer.
 A canvas's first board, however it's made, is centred in view (`useNodesInitialized`, then `fitView`). Keep it that way: minimal copy, the canvas explains itself. Except on a fresh install (one empty canvas), a grey **Feedback** link sits at the bottom left: a new GitHub issue with the version filled in (`__PELOTA_VERSION__`, from `package.json` in `vite.config.ts`).
 
 **Serving.** `npm run dev` mounts the API into Vite. `bin/pelota.mjs` (bundled
@@ -188,10 +195,14 @@ hashes, which are machine-specific and stay out of the repo).
 per board, what each card said when you last saw it (localStorage, by content,
 not time, so any agent, git or Finder counts) and puts a small blue triangle in the top-right corner of cards that
 differ, and a book with a blue dot beside the board's title. Your own canvas edits count as
-seen; pressing a marked card clears it. Beside a board's title are three icons (`BoardMore`, `.head-icon`, the nav's size), always there and lighter while they hold nothing (`is-empty`): a book for changes (with a blue dot, like a running agent's green one), a pin, a folder for the archive; the words and numbers are in their tooltips, and each opens its list. Changes (`CardList`): a row takes you to its card (selected; the canvas moves only when the card is off screen or too small to read), **Clear** marks one as seen, **Clear all** the board. A board seen
+seen; pressing a marked card clears it. Beside a board's title are three icons (`BoardMore`, `.head-icon`, the nav's size), always there and lighter while they hold nothing (`is-empty`): a book for changes (with a blue dot, like a running agent's green one), a pin, a folder for the archive; the words and numbers are in their tooltips, and each opens its list. Changes (`CardList`) remembers the last card per board locally (`pelota.lastCard.<id>`).
+Edited notes show their previous wording from the seen snapshot. Conversations come last.
+A row takes you to its card (selected; the canvas moves only when the card is off screen or too small to read), **Clear** marks one as seen, **Clear all** the board. A board seen
 for the first time starts clean.
 
-**There is no separate handoff log.** The board is the handoff: agents keep its
+**There is no separate handoff log.** Identical add_note calls reuse a post-it
+within a board (within the requested heading when specified). Retrying update_note
+with unchanged text preserves the original signature.  The board is the handoff: agents keep its
 post-its current (add decisions and next steps, update what changed).
 **The archive** (`server/archive.ts`): an archived card leaves the board and is kept as a file in
 `pelota/archive/`, a folder no card reads (so older Pelotas ignore it). A post-it lies in it directly
@@ -212,7 +223,7 @@ and sketches have no menu, keeping the picture clear). Its menus, the archived l
 are fixed to the screen, so they close when the canvas moves (`useOnCanvasMove`: React Flow's `useOnViewportChange` holds one listener for the whole canvas, so `App` listens once and passes it on; a `wheel` listener
 on the window never fires, React Flow keeps those events): Edit (a document or
 post-it; **Open** for an image, conversation or other file: what double-click does) and Copy text
-where they apply, Pin, Archive, Delete. With other cards of the board selected too, it acts on
+where they apply, Show in Finder (one regular card, /api/reveal), Pin, Archive, Delete. With other cards of the board selected too, it acts on
 all of them. Archive puts Undo on the toast.
 
 **Pin**: only the person pins, from that menu. A post-it's pin is in its own file (front matter
@@ -243,7 +254,11 @@ reattaches (`/api/terms`, `/api/term/stream`); closing a tab ends the agent, and
 stopping. The canvas, top bar and zoom move left by `--panel-w`. Holding ⌥ while dropping opens a
 Terminal window instead (the drag label says which, and changes with ⌥); the **⋯** after the agents (`DockMenu`)
 chooses where they open, side panel or Terminal (`pelota.agentsIn` in localStorage), and ⌥ then opens
-the other. The panel follows the app's light or dark mode; agents ask the terminal for its colours as they
+the other. Typing with cards selected (`src/ask.ts`, `TidyBar`) targets the last active live panel tab on
+their board. The clickable hint names that agent. Letters take precedence over canvas shortcuts
+while the hint is showing. Modifier shortcuts and editors keep their keys. `TermView` passes the
+initial text to xterm once ready. Escape before Enter returns to the canvas and preserves the draft.
+The panel follows the app's light or dark mode; agents ask the terminal for its colours as they
 start (OSC 10/11), before the panel has connected, so the server answers for it (`answerColours`), and
 sets `COLORFGBG`. It draws with WebGL (`@xterm/addon-webgl`), so block characters fill their cells as in Terminal
 (Claude Code's mascot), falling back to xterm.js's own renderer. Faint grey text backgrounds are dropped for
@@ -313,7 +328,7 @@ It's meant to be used by other people, so it's a product. Individuals first.
   boards read differently, saves and bumps the version, so Finder drops,
   editor saves and git pulls reach the canvas within a moment.
 - **MCP server:** `server/mcp.ts` (stdio, `@modelcontextprotocol/sdk`).
-  Tools: `list_boards`, `get_board` (by board or folder; lists post-its with ids
+  Tools: `list_boards`, `get_selection`, `get_board` (by board or folder; lists post-its with ids
   and authors), `add_note`, `update_note`, `remove_note`, `add_source`,
   `archive_note` (see The archive), `update_agents_md`, `link_folder`, `create_board`, `add_heading` and `move_note` (see Headings),
   `rename_board` (when the person asks, or to name an
@@ -325,6 +340,11 @@ It's meant to be used by other people, so it's a product. Individuals first.
   the person asks, and both work on just the cards selected on the canvas when two or more
   on that board are (the canvas sends its selection, `/api/selection` → `~/.pelota/selection.json`,
   `server/selection.ts`; cleared when the page closes). Its
+  read-only `get_selection` tool takes the same board or folder as `get_board`.
+  One card suffices for this tool. The canvas shares only ids and clears mixed-board selections.
+  Agents fetch current content on demand, including positions, post-its, small images, text and SVG.
+  For short corrections, check the selection first. Edit the selected post-it with `update_note` by default. Answer questions without edits and change project files only on clear request.
+  Larger files and conversations stay references for `read_file`. Its
   `instructions` tell agents to read first and keep the post-its current.
   **Tidying:** a post-it's `edited` is its file's mtime (read, never written).
   Unchanged for `STALE_DAYS` (7) it fades on the canvas, and `get_board` says
@@ -439,11 +459,12 @@ over: `server/migrate.ts` (`~/.primer` → `~/.pelota`, `~/Primer` → `~/Pelota
 - **Ideas and sources in a board are React Flow child nodes** (`parentId`),
   positioned relative to the board. Agent-added cards are placed by
   `place()` in `server/place.ts`: under the heading asked for (`add_note`'s `heading`) or one named for
-  the card's kind (a saved conversation under "Conversations", `HOME`); otherwise beside its own kind,
+  the card's kind (a saved conversation under "Conversations", `HOME`); otherwise outside all heading columns beside its own kind,
   below the newest one or, where the board ends, at the top of a new column next to them, so a group
-  fills the board's height before anything grows; with none of its kind or no room, the first free
-  slot in reading order, growing the board downward. Not built yet: a heading's cards wrapping into
-  a second column.
+  fills the board's height before anything grows. Otherwise scan gaps along card edges in reading
+  order, favoring nearby cards of the same kind for equally compact placements. When full, prefer growth that keeps the board close to 5:4 and avoids new overlaps with
+  neighbouring boards. Files discovered on disk see headings before placement. A heading's cards
+  still stay in one column.
 - **Stacking:** `bringToFront` (on pointer-down) gives each top-level item a
   band of 10,000 z-index layers, with its cards inside the band, so pressing a
   card lifts its whole board. `.board` has `isolation: isolate` so those layers

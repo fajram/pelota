@@ -5,7 +5,9 @@ import '@xterm/xterm/css/xterm.css'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { selectionAgent } from '../ask'
+import { useStore } from '../store'
 import { api } from '../sync'
 
 // JetBrains Mono (open source, shipped with the app, so everyone sees the same), at Terminal's size.
@@ -126,6 +128,21 @@ export default function TermView({ id, active, codex, onExit }: { id: string; ac
   const fitRef = useRef<(() => void) | null>(null)
   const termRef = useRef<Terminal | null>(null)
   const exitRef = useRef(onExit)
+  const ask = useStore((s) => s.ask?.id === id ? s.ask : null)
+  const fromCanvas = useRef(false)
+  const takeInput = useCallback(() => {
+    const term = termRef.current
+    const s = useStore.getState()
+    if (!term?.textarea || s.activeTerm !== id || !s.panelOpen) return
+    if (s.ask?.id === id) {
+      useStore.setState({ ask: null })
+      if (selectionAgent(s)?.id !== id) return
+      term.focus()
+      fromCanvas.current = !s.ask.text.includes('\r')
+      if (s.ask.text) term.input(s.ask.text)
+    } else term.focus()
+  }, [id])
+
   useEffect(() => {
     exitRef.current = onExit
   })
@@ -185,6 +202,16 @@ export default function TermView({ id, active, codex, onExit }: { id: string; ac
     void document.fonts.load(`11px ${FONT}`).finally(() => {
       if (disposed || !host.current) return
       term.open(host.current)
+      term.textarea?.addEventListener('blur', () => { fromCanvas.current = false })
+      term.attachCustomKeyEventHandler((e) => {
+        if (e.type !== 'keydown' || !fromCanvas.current) return true
+        if (e.key === 'Enter') fromCanvas.current = false
+        if (e.key !== 'Escape') return true
+        e.preventDefault()
+        e.stopPropagation()
+        document.querySelector<HTMLElement>('.board')?.focus({ preventScroll: true })
+        return false
+      })
       // Scrolling the history (Claude Code draws on the normal screen): a line per line's height of
       // movement, as in Terminal; xterm.js's own wheel handling moves a few lines per big swipe and
       // nothing for a trackpad's small ones. Agents that take the mouse or have their own screen
@@ -217,7 +244,7 @@ export default function TermView({ id, active, codex, onExit }: { id: string; ac
       }
       resize()
       observer.observe(host.current)
-      term.focus()
+      takeInput()
     })
     return () => {
       disposed = true
@@ -225,18 +252,21 @@ export default function TermView({ id, active, codex, onExit }: { id: string; ac
       darkScheme.removeEventListener('change', recolour)
       stream.close()
       input.dispose()
+      termRef.current = null
       term.dispose()
     }
-  }, [id, codex])
+  }, [id, codex, takeInput])
 
   // Shown again: fit to the panel and take the keyboard.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active) return
-    requestAnimationFrame(() => {
-      fitRef.current?.()
-      termRef.current?.focus()
-    })
-  }, [active])
+    fitRef.current?.()
+    takeInput()
+  }, [active, takeInput])
+
+  useLayoutEffect(() => {
+    if (active && ask) takeInput()
+  }, [active, ask, takeInput])
 
   return <div ref={host} className="term-view nodrag nowheel" hidden={!active} />
 }

@@ -151,7 +151,7 @@ try {
       check((await startTip.count()) === 0, 'a board still asking where it lives has no banner yet')
       await bannerBox.locator('button', { hasText: 'Keep in ~/Pelota' }).click()
       check(
-        (await until(() => startTip.count().then((c) => c === 1))) && (await startTip.textContent()).includes('drag Claude Code or Codex onto this board'),
+        (await until(() => startTip.count().then((c) => c === 1))) && (await startTip.locator('p').textContent()) === 'Drag Claude Code or Codex here to bring your board to life.',
         'a new board with no agent yet says what comes next: drag an agent onto it',
       )
       await startTip.locator('.sample-tip-close').click()
@@ -271,7 +271,24 @@ try {
   await pill().click()
   const changeRow = (text) => page.locator('.card-list.is-changes .archived-note', { hasText: text })
   check((await box('Mobile app').locator('.head-icon.has-new').count()) === 1 && (await until(() => page.locator('.card-list.is-changes .archived-note').count().then((c) => c === 2))) && (await changeRow('iOS first').locator('.archived-meta').textContent()).endsWith('changed') && (await changeRow('Dark mode icons').locator('.archived-meta').textContent()).endsWith('new'), 'the count opens a list of the cards that changed, saying which are new')
+  check((await changeRow('iOS first').locator('.previous-note').innerText()) === 'Was “Push notifications”' &&
+    (await changeRow('Dark mode icons').locator('.previous-note').count()) === 0 &&
+    (await changeRow('iOS first').innerText()).includes('Last viewed'), 'edited post-its show their last seen wording and the last viewed card appears once')
+  check(await page.locator('.card-list.is-changes > .menu').evaluateAll((panels) => panels.length === 2 &&
+    panels[0].textContent.includes('Last viewed') && panels[1].getBoundingClientRect().top > panels[0].getBoundingClientRect().bottom), 'Last viewed sits in its own box above the other changes')
+  // Force overflow so the hover outline cannot inadvertently shrink the top panel.
+  const changeList = page.locator('.card-list.is-changes')
+  const panelHeight = await changeList.evaluate((el) => {
+    el.style.maxHeight = '148px'
+    return el.querySelector('.menu').offsetHeight
+  })
   await changeRow('iOS first').hover()
+  check(await changeList.evaluate((el, height) => {
+    const [top, bottom] = el.querySelectorAll('.menu')
+    const steady = top.offsetHeight === height && top.scrollHeight <= top.clientHeight && bottom.scrollHeight > bottom.clientHeight
+    el.style.removeProperty('max-height')
+    return steady
+  }, panelHeight), 'hovering a long list keeps Last viewed steady and only the lower box scrolls')
   check((await until(() => noteNode('iOS first').locator('.idea').evaluate((el) => getComputedStyle(el).boxShadow.includes('1.5px')))) && (await changeRow('iOS first').evaluate((el) => getComputedStyle(el).backgroundColor)) === 'rgba(0, 0, 0, 0)' && (await noteNode('iOS first').evaluate((el) => !el.classList.contains('selected'))), 'pointing at a row outlines its card on the board, with no background on the row')
   await changeRow('Dark mode icons').locator('button', { hasText: 'Clear' }).click()
   check((await until(() => pill().textContent().then((t) => t.startsWith('1 change')))) && (await noteNode('Dark mode icons').locator('.changed-mark').count()) === 0 && (await changeRow('iOS first').count()) === 1, 'Clear on a row marks that card as seen and leaves the rest')
@@ -295,6 +312,12 @@ try {
   check(await until(() => page.locator('.card-list.is-changes .archived-meta', { hasText: 'Nothing has changed' }).count().then((c) => c === 1)), 'and an empty one opens a list that says so')
   await page.keyboard.press('Escape')
   check((await titleY()) === titleWithIcons, "and the title doesn't move when the icons come and go")
+  await page.reload()
+  await box('Mobile app').locator('.head-icon[data-kind="changes"]').click()
+  const resume = page.locator('.card-list .resume-card', { hasText: 'iOS first' })
+  check(await resume.isVisible() && (await resume.locator('button, .previous-note').count()) === 0, 'after clearing and reloading the last card is available without a stale change')
+  await resume.click()
+  check(await until(() => noteNode('iOS first').evaluate((el) => el.classList.contains('selected'))), 'the last viewed card can be selected again')
   await page.keyboard.press('Escape')
   check(await page.locator('.react-flow__pane').evaluate((el) =>
     getComputedStyle(el).cursor === 'default' && getComputedStyle(el, '::before').cursor === 'default'
@@ -588,14 +611,15 @@ try {
   for (const t of ['Tidy one', 'Tidy two', 'Tidy three']) await call('add_note', { board: 'Brand refresh', text: t })
   const tidyNote = (t) => page.locator('.react-flow__node', { has: page.locator('.idea', { hasText: t }) })
   await until(() => tidyNote('Tidy three').count().then((c) => c === 1))
+  // The third card can already be in a different column. Wait for the drag itself to save.
+  const diskTidy = () => Object.fromEntries(disk().boards.flatMap((b) => b.nodes).filter((n) => /^Tidy /.test(n.data?.text ?? '')).map((n) => [n.data.text, n.position]))
+  const originalThree = diskTidy()['Tidy three']
   const three = await tidyNote('Tidy three').boundingBox()
   await page.mouse.move(three.x + 20, three.y + 20)
   await page.mouse.down()
   await page.mouse.move(three.x + 60, three.y + 70, { steps: 10 }) // scattered: off the grid, still on its board
   await page.mouse.up()
-  // Positions on disk (relative to the board), so the canvas scrolling doesn't matter
-  const diskTidy = () => Object.fromEntries(disk().boards.flatMap((b) => b.nodes).filter((n) => /^Tidy /.test(n.data?.text ?? '')).map((n) => [n.data.text, n.position]))
-  check(await until(() => diskTidy()['Tidy three'].x !== diskTidy()['Tidy one'].x), 'the post-it was dragged off the grid')
+  check(await until(() => diskTidy()['Tidy three'].x !== originalThree.x), 'the post-it was dragged off the grid')
   await tidyNote('Tidy one').click()
   check((await page.locator('.tidy-button').count()) === 0, 'Tidy is not offered for a single card')
   await tidyNote('Tidy two').click({ modifiers: ['Meta'] })
@@ -621,6 +645,10 @@ try {
   check(await stackButton.isVisible(), 'Stack sits beside Tidy above the selected cards')
   const SELECTION = join(HOME, 'selection.json')
   check(await until(() => existsSync(SELECTION) && JSON.parse(readFileSync(SELECTION, 'utf8')).ids.length === 2), 'the canvas tells the server which cards are selected')
+  const selectedNotes = (await call('get_selection', { board: 'Brand refresh' })).text
+  check(selectedNotes.includes('use update_note on its id') && selectedNotes.includes('Answer questions without editing') && selectedNotes.includes('Change project files only when'), 'selection guidance distinguishes card edits, questions and implementation')
+  check(selectedNotes.includes('Tidy one') && selectedNotes.includes('Tidy three') && !selectedNotes.includes('Tidy two'), 'get_selection reads just the two selected notes')
+  check((await call('get_selection', { board: 'site' })).text.includes('No cards selected'), 'an agent on another board sees none of them')
   const twoAt = diskTidy()['Tidy two']
   const agentStacked = (await call('stack_board', { board: 'Brand refresh' })).text
   check(agentStacked.startsWith('Stacked the 2 cards selected on "Brand refresh": post-its (2)') && JSON.stringify(diskTidy()['Tidy two']) === JSON.stringify(twoAt), `an agent's stack_board stacks only the selected cards (${agentStacked})`)
@@ -652,7 +680,15 @@ try {
   }
   await page.evaluate(() => window.primerStore.setState((s) => ({ nodes: s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)) }))) // as clicking away does
   await tidyNote('Tidy one').click()
-  check(await until(() => !existsSync(SELECTION)), 'with one card selected, agents see no selection (they work on the whole board)')
+  check(await until(async () => {
+    const one = (await call('get_selection', { board: 'Brand refresh' })).text
+    return one.includes('Tidy one') && !one.includes('Tidy three')
+  }), 'the same agent can follow a change to one selected card')
+  const { selectionOn } = await import('../server/selection.ts')
+  const selectedBox = JSON.parse(readFileSync(SELECTION, 'utf8')).box
+  check(!selectionOn(selectedBox), 'one card does not limit Tidy or Stack')
+  await page.evaluate(() => window.primerStore.setState((s) => ({ nodes: s.nodes.map((n) => n.selected ? { ...n, selected: false } : n) })))
+  check(await until(() => !existsSync(SELECTION)), 'clearing the selection removes it for agents')
   // Tidy boards: select two boards (⌘-click), Tidy lines them up; Undo puts them back
   const madeTidy = (await call('create_board', { title: 'Tidy board', canvas: 'Client work' })).text
   if (!(await until(() => page.locator('.primer', { hasText: 'Tidy board' }).count().then((c) => c === 1), 8000))) {
@@ -705,7 +741,7 @@ try {
   const toml = readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8')
   const guide = readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8')
   check(toml.includes('[mcp_servers.pelota]') && toml.includes('run.sh') && toml.includes('[mcp_servers.other]') && toml.includes('model = "gpt-5"'), "Codex gets Pelota's MCP server, keeping its other settings")
-  check(toml.includes('add_note = { approval_mode = "approve" }') && toml.includes('get_board = { approval_mode = "approve" }') && !toml.includes('link_folder') && !toml.includes('update_agents_md'), "Codex may run Pelota's board tools without asking; ones that change other folders still ask")
+  check(toml.includes('add_note = { approval_mode = "approve" }') && toml.includes('get_selection = { approval_mode = "approve" }') && toml.includes('get_board = { approval_mode = "approve" }') && !toml.includes('link_folder') && !toml.includes('update_agents_md'), "Codex may run Pelota's board tools without asking; ones that change other folders still ask")
   check(guide.includes('Use British spelling.') && guide.includes('call `get_board`') && guide.includes('add_note'), "Codex's AGENTS.md tells it to load the box and keep it current, keeping the person's rules")
   const skill = readFileSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-tidy', 'SKILL.md'), 'utf8')
   check(skill.startsWith('---\nname: pelota-tidy\n') && skill.includes('arrange_board') && skill.includes('tidy_board') && !skill.includes('$ARGUMENTS') && guide.includes('pelota-tidy'), 'Codex gets the same tidy as Claude Code, as a skill ($pelota-tidy)')
@@ -1089,6 +1125,17 @@ try {
   // Dropped where the pasted image may sit (cards can overlap), so send the double-click to the card itself.
   await page.locator('.file-card.kind-other', { hasText: 'Brief.pdf' }).dispatchEvent('dblclick')
   check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`open ${join(REPO, 'pelota', 'files', 'Brief.pdf')}`)), 'double-clicking it opens it in its own app')
+  await page.locator('.file-card.kind-other', { hasText: 'Brief.pdf' }).locator('.card-more').evaluate((el) => el.click())
+  await page.getByRole('menuitem', { name: 'Show in Finder' }).click()
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`select ${join(REPO, 'pelota', 'files', 'Brief.pdf')}`)), 'Show in Finder selects the individual file')
+  {
+    // A post-it is a file too: its own Markdown file in pelota/notes/
+    const anyNote = page.locator('.idea:has(.card-more)').first()
+    await page.keyboard.press('Escape')
+    await anyNote.locator('.card-more').evaluate((el) => el.click())
+    await page.getByRole('menuitem', { name: 'Show in Finder' }).evaluate((el) => el.click()) // the post-it may sit off screen here
+    check(await until(() => /^select .*\/pelota\/notes\/[^/]+\.md$/m.test(readFileSync(LAUNCH_LOG, 'utf8'))), "and on a post-it, its Markdown file in pelota/notes/")
+  }
   const seen = await agent.callTool({ name: 'read_file', arguments: { id: imgNode.id } })
   check(seen.content[0].type === 'image' && seen.content[0].mimeType === 'image/png', 'read_file shows an agent the image itself')
   // The last thing clicked stays on top; boxes are solid
@@ -1116,7 +1163,10 @@ try {
   const imgBox = await page.locator('.file-card.kind-image').boundingBox()
   await page.mouse.move(imgBox.x + imgBox.width / 2, imgBox.y + imgBox.height / 2)
   await page.mouse.down()
-  await page.mouse.move(imgBox.x + imgBox.width / 2 + 140, imgBox.y + imgBox.height / 2 - 60, { steps: 6 })
+  // Keep the image on its board regardless of how wide the neighbouring boards grew.
+  const siteBounds = await box('Website relaunch').boundingBox()
+  const appBounds = await box('Mobile app').boundingBox()
+  await page.mouse.move(Math.min(imgBox.x + imgBox.width / 2 + 140, siteBounds.x + siteBounds.width - 40, appBounds.x - 80), imgBox.y + imgBox.height / 2 - 60, { steps: 6 })
   await page.mouse.up()
   await clickVisible(page.locator('.file-card', { hasText: 'Copy deck.md' }))
   await clickEmpty()
@@ -1261,6 +1311,12 @@ try {
     const layers = () => page.evaluate(() => Object.fromEntries(window.primerStore.getState().nodes.filter((n) => n.parentId === 'site').map((n) => [n.id, { z: n.zIndex ?? 0, sketch: n.type === 'drawing', card: n.type === 'idea' }])))
     const drawingId = await page.evaluate(() => window.primerStore.getState().nodes.find((n) => n.parentId === 'site' && n.type === 'drawing').id)
     await page.evaluate((id) => window.primerStore.getState().bringToFront(id), drawingId) // as pressing it does
+    await page.evaluate((ids) => window.primerStore.setState((s) => ({ nodes: s.nodes.map((n) => ({ ...n, selected: ids.includes(n.id) })) })), [drawingId, imgNode.id, diskNodes().find((n) => n.data.text?.startsWith('Keep the old URLs')).id])
+    check(await until(async () => {
+      const r = await agent.callTool({ name: 'get_selection', arguments: { board: 'site' } })
+      const text = r.content.map((c) => c.text).join(' ')
+      return text.includes('Keep the old URLs') && text.includes('<path d="M') && r.content.some((c) => c.type === 'image' && c.mimeType === 'image/png')
+    }), 'a selected post-it, sketch and screenshot reach an agent together')
     let L = await layers()
     const cardsZ = () => Object.values(L).filter((x) => !x.sketch).map((x) => x.z)
     check(L[drawingId].z < Math.min(...cardsZ()), 'a pencil sketch stays behind the cards on its board, even when pressed')
@@ -1281,6 +1337,7 @@ try {
   check(!!agentsFile('site'), "a box's AGENTS.md can't be deleted")
   // Deleting a card cleans up its file (to the trash, so Undo brings it back)
   const img = diskNodes().find((n) => n.type === 'file' && n.parentId === 'site' && n.data.kind === 'image')
+  if (!img) console.log('Image missing', imgBox, siteBounds, appBounds, diskNodes().filter(n => n.data.kind === 'image'), siteNow)
   await clickVisible(card(img.id))
   await page.keyboard.press('Backspace')
   check(await until(() => !existsSync(join(REPO, 'pelota', 'images', img.data.name)) && existsSync(join(TRASH, img.data.name))), 'deleting a card moves its file to the Trash')
@@ -1739,7 +1796,18 @@ try {
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'start')
-  await call('create_board', { title: 'Git app', folder: GIT })
+  const launchOnNewProject = async (made, agent) => {
+    const box = made.text.match(/id ([\w-]+)/)[1]
+    const before = readFileSync(LAUNCH_LOG, 'utf8').length
+    const ok = await page.evaluate(async (body) => (await fetch('/api/launch', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    })).ok, { agent, box })
+    check(ok, 'launch ' + agent + ' on a project board')
+    return readFileSync(LAUNCH_LOG, 'utf8').slice(before)
+  }
+  const gitBoard = await call('create_board', { title: 'Git app', folder: GIT })
+  check((await launchOnNewProject(gitBoard, 'codex')).includes('Wait for my answer.'), 'Codex asks before filling a new project board')
+  check(!(await launchOnNewProject(gitBoard, 'claude-code')).includes('Wait for my answer.'), 'switching agents does not repeat the invitation')
   spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: GIT, session_id: 'g1', transcript_path: join(HOME, 'stop-g1.jsonl') }), encoding: 'utf8' })
   check(existsSync(join(HOME, 'sessions', 'g1.json')), "the SessionStart hook records the session's starting point in its own file")
   const inGit = { cwd: GIT }
@@ -1850,7 +1918,14 @@ try {
   const PLAIN = join(HOME, 'code', 'plain-notes')
   mkdirSync(PLAIN, { recursive: true })
   writeFileSync(join(PLAIN, 'ideas.md'), 'one\n')
-  await call('create_board', { title: 'Plain notes', folder: PLAIN })
+  const plainBoard = await call('create_board', { title: 'Plain notes', folder: PLAIN })
+  check((await launchOnNewProject(plainBoard, 'claude-code')).includes('Wait for my answer.'), 'Claude Code offers a project overview on the first launch')
+  check((await call('get_board', { board: 'Plain notes' })).text.includes('Skip unsupported points'), 'an empty project offers guidance without adding guesses')
+  const firstConversation = join(PLAIN, 'pelota', 'conversations', 'Codex invitation.md')
+  mkdirSync(join(PLAIN, 'pelota', 'conversations'), { recursive: true })
+  writeFileSync(firstConversation, '# Codex\n\n**Codex:** Would you like an overview?\n')
+  const invited = (await call('get_board', { board: 'Plain notes' })).text
+  check(invited.includes('Codex invitation.md') && invited.includes('Only after the person accepts') && invited.includes('visible interaction') && invited.includes('preview or test'), 'saving the invitation keeps the opt-in workflow guidance available')
   const plainIn = { ...codexIn, cwd: PLAIN, session_id: 'c2' }
   spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ ...plainIn, hook_event_name: 'SessionStart', source: 'startup' }), encoding: 'utf8' })
   const plainStop = () => {
@@ -1865,7 +1940,15 @@ try {
   const startCtx = (input) => JSON.parse(spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ ...input, hook_event_name: 'SessionStart', source: 'startup' }), encoding: 'utf8' }).stdout).hookSpecificOutput.additionalContext
   const claudeIn = { cwd: PLAIN, session_id: 'p1', transcript_path: join(HOME, 'plain-p1.jsonl') }
   check(!startCtx(claudeIn).includes('Since your last session'), "an agent's first session on a board has no changes to report")
-  await call('add_note', { board: 'Plain notes', text: 'Colors live in tokens.css', agent: 'Codex' })
+  check([claudeIn, plainIn].every((input) => {
+    const context = startCtx(input)
+    return context.includes('one real workflow') && context.includes('only when explicitly planned') && context.includes('leave project files alone')
+  }), 'both agent hooks ground the overview in code and explicit plans')
+  const colors = await call('add_note', { board: 'Plain notes', text: 'Colors live in tokens.css', agent: 'Codex' })
+  const retry = await call('add_note', { board: 'Plain notes', text: ' Colors live in tokens.css ', agent: 'Claude Code' })
+  check(retry.text.includes('already exists') && retry.text.includes(colors.text.match(/id ([\w-]+)/)[1]), 'an identical note keeps its id across agents')
+  const afterRetry = (await call('get_board', { board: 'Plain notes' })).text
+  check(!afterRetry.includes('Skip unsupported points') && afterRetry.split('Colors live in tokens.css').length === 2, 'one post-it remains and the setup guidance is gone')
   await call('add_note', { board: 'Plain notes', text: 'Claude wrote this one', agent: 'Claude Code' })
   const sinceCtx = startCtx({ ...claudeIn, session_id: 'p2' })
   check(sinceCtx.includes('## Since your last session here') && sinceCtx.includes('New, by Codex: Colors live in tokens.css'), "the next session starts with what another agent added since")
@@ -2144,10 +2227,60 @@ try {
     check(await until(() => tip.count().then((c) => c === 0), 8000), 'and it goes once an agent is opened on the board')
     await page.locator('.term-tab-close').first().click().catch(() => {})
     await until(() => page.locator('.term-panel').count().then((c) => c === 0))
+    // Real xterm input, with fake panel sessions so no prompt goes to a real agent.
+    {
+      const sent = {}
+      await page.route('**/api/term/**', (route) => {
+        const req = route.request()
+        if (req.url().endsWith('/input')) {
+          const { id, data } = req.postDataJSON()
+          sent[id] = (sent[id] ?? '') + data
+        }
+        return req.method() === 'GET' ? route.fulfill({ status: 204 }) : route.fulfill({ json: {} })
+      })
+      const note = page.locator('.idea').first()
+      await note.click()
+      await page.evaluate(() => {
+        const store = window.primerStore
+        const box = store.getState().nodes.find((n) => n.selected).parentId
+        const tab = (id, agent, board = box) => ({ id, box: board, agent, title: board === box ? 'Selected' : 'Other', exited: false })
+        store.setState({ terms: [tab('cc', 'Claude Code'), tab('cx', 'Codex'), tab('other', 'Codex', 'elsewhere')], activeTerm: 'cc', panelOpen: false })
+      })
+      const hint = page.locator('.ask-agent')
+      check(await until(() => hint.innerText().then((s) => s === 'Ask Claude Code…')), 'a single selected card names the matching panel agent')
+      await page.keyboard.type('Build this')
+      check(await until(() => sent.cc === 'Build this'), 'typing reveals the hidden agent and preserves the first letter exactly once')
+      await page.keyboard.press('Escape')
+      check(await page.evaluate(() => document.activeElement.classList.contains('board')), 'Escape returns to the canvas before submitting')
+      await hint.click()
+      await page.keyboard.press('Enter')
+      check(await until(() => sent.cc === 'Build this\r'), 'the hint focuses without inserting text and only Enter submits')
+      await page.locator('.term-tab').nth(1).click()
+      await page.locator('.term-tab').last().click()
+      await note.click()
+      check(await until(() => hint.isVisible()) && (await hint.innerText()).includes('Codex'), 'switching boards remembers which tab was last active on this one')
+      await page.keyboard.type('next')
+      check(await until(() => sent.cx === 'next') && !sent.other, 'typing a shortcut letter reaches only the matching agent')
+      await page.keyboard.press('Escape')
+      await page.locator('.idea').nth(1).click({ modifiers: ['Meta'] })
+      check(await hint.isVisible() && await page.locator('.tidy-button[aria-label="Stack"]').isVisible(), 'the hint shares the selection toolbar with Tidy and Stack')
+      await note.click()
+      const beforeEdit = await note.locator('p').innerText()
+      await note.dblclick()
+      await page.keyboard.type('hello')
+      check(await page.locator('.idea textarea:focus').count() === 1 && sent.cx === 'next', 'the card editor keeps its keyboard input')
+      await page.locator('.idea textarea:focus').fill(beforeEdit)
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => window.primerStore.setState((s) => ({ terms: s.terms.map((t) => t.id === 'other' ? t : { ...t, exited: true }) })))
+      await note.click()
+      check(await hint.count() === 0, 'exited agents and other boards offer no typing hint')
+      await page.evaluate(() => window.primerStore.setState({ terms: [], activeTerm: null, panelOpen: false }))
+      await page.unroute('**/api/term/**')
+    }
     const tests = spawnSync('node', ['--test'], { cwd: SAMPLE, encoding: 'utf8' })
     const log = spawnSync('git', ['log', '--oneline'], { cwd: SAMPLE, encoding: 'utf8' })
     check(['AGENTS.md', 'tip.js', 'tip.test.js', 'package.json'].every((f) => existsSync(join(SAMPLE, f))) && tests.status === 0 && /pass 4/.test(tests.stdout) && log.stdout.trim().split('\n').length === 1, `its folder in ~/Pelota is a real project: its 4 tests pass and git has one commit${tests.status ? ` (${tests.stdout.slice(-300)})` : ''}`)
-    const again = await page.evaluate(async () => (await fetch('/api/sample', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ x: 0, y: 0 }) })).json())
+    const again = await page.evaluate(async () => (await fetch('/api/sample', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ canvas: window.primerStore.getState().boardId, x: 0, y: 0 }) })).json())
     check(again.existed && (await sampleBox.count()) === 1, 'asking again shows the same sample board instead of making another')
     // Agents: add_heading makes lanes, move_note puts a post-it at the bottom of one
     const sampleMeta = join(SAMPLE, 'pelota', '.board.json')
@@ -2200,6 +2333,61 @@ try {
       const homed = pconv()
       check(homed.x === 2000 && homed.y > 64, 'on a board with a Conversations heading, a new conversation goes under it')
     }
+    {
+      const { place } = await import('../server/place.ts')
+      const { headingOf } = await import('../src/model.ts')
+      const box = { id: 'b', type: 'primer', position: { x: 0, y: 0 }, width: 600, height: 600 }
+      const head = { id: 'done', parentId: 'b', type: 'heading', position: { x: 24, y: 64 }, width: 98, height: 32, data: { text: 'Done' } }
+      const held = { id: 'held', parentId: 'b', type: 'idea', position: { x: 24, y: 104 }, data: { pinned: true } }
+      const board = { nodes: [box, head, held] }
+      const note = { id: 'new', type: 'idea', position: { x: 0, y: 0 }, data: {} }
+      const loose = place(board, 'b', note)
+      check(!headingOf([head], loose, 160) && loose.position.x === 200 && box.width === 600, 'a loose post-it never joins Done just because its column has room')
+      const assigned = place(board, 'b', note, head)
+      check(assigned.position.x === 24 && assigned.position.y === 280, 'explicit placement still follows the pinned post-it in Done')
+      const docs = { ...head, id: 'docs', data: { text: 'Documents' } }
+      const pinned = { ...held, position: { x: 200, y: 104 } }
+      board.nodes = [box, docs, pinned]
+      const doc = place(board, 'b', { ...note, type: 'file', data: { kind: 'text' } })
+      check(doc.position.x === 24 && doc.position.y === 280 && pinned.position.y === 104, 'a wide document clears a pinned card in the adjacent column')
+      board.nodes = [box, { ...held, position: { x: 360, y: 360 } }]
+      box.width = 544
+      box.height = 544
+      const gap = place(board, 'b', note)
+      check(gap.position.x === 360 && gap.position.y === 184, 'the gap above a related card is available before starting a separate group')
+    }
+    // Replay the mix from the 20-session project, starting at the default board size.
+    {
+      const { place, estimateSize } = await import('../server/place.ts')
+      const makeBox = (id, x) => ({ id, type: 'primer', position: { x, y: 0 }, width: 420, height: 260, data: {} })
+      const board = { nodes: [makeBox('project', 0)] }
+      const add = (kind) => {
+        const card = kind === 'note' ? { type: 'idea', data: { text: 't' } }
+          : { type: 'file', data: { kind: kind === 'guide' ? 'text' : kind, guide: kind === 'guide' } }
+        const placed = place(board, 'project', { ...card, id: String(board.nodes.length), position: { x: 0, y: 0 } })
+        board.nodes.push(placed)
+        return placed
+      }
+      const box = board.nodes[0]
+      add('guide')
+      const pinned = add('note')
+      pinned.data.pinned = true
+      const original = { ...pinned.position }
+      add('note')
+      add('note')
+      for (let i = 0; i < 10; i++) {
+        add('conversation')
+        if (i < 3) add('note')
+      }
+      const cards = board.nodes.slice(1).map((n) => ({ ...n.position, ...estimateSize(n) }))
+      check(box.width > 420 && box.width < 1200 && box.height < 1000, 'six notes and ten conversations grow across the board without a long vertical strip')
+      check(cards.every((r, i) => r.x + r.w <= box.width && r.y + r.h <= box.height && cards.slice(i + 1).every((s) =>
+        r.x + r.w <= s.x || s.x + s.w <= r.x || r.y + r.h <= s.y || s.y + s.h <= r.y)), 'every incoming card fits without overlap')
+      check(pinned.position.x === original.x && pinned.position.y === original.y, 'incoming cards leave the pinned note in place')
+      board.nodes = [makeBox('project', 0), makeBox('neighbour', 500)]
+      for (let i = 0; i < 8; i++) add('conversation')
+      check(board.nodes[0].width <= 500, 'growth turns downward before crossing a board on the right')
+    }
     // ⌘Z undoes the person's last step and keeps what an agent did since
     const todoAt = () => Object.values(heads()).find((h) => h.text === 'Todo')
     const t0 = { ...todoAt() }
@@ -2218,6 +2406,19 @@ try {
     )
     await page.keyboard.press('Meta+Shift+z')
     check(await until(() => todoAt().y > t0.y && page.locator('.idea', { hasText: 'Added by an agent meanwhile' }).count().then((c) => c === 1)), 'redo replays the move and preserves the agent addition')
+    await page.locator('.board-switch').click()
+    await page.locator('.board-menu .board-new').click()
+    await page.waitForSelector('input.board-name:focus')
+    await page.keyboard.type('Another sample')
+    await page.keyboard.press('Enter')
+    await page.locator('.board-empty .sample-link').click()
+    const second = join(WORKSPACES, 'Tip calculator 2')
+    check(await until(() => page.locator('.primer-title', { hasText: 'Tip calculator 2' }).isVisible()) &&
+      existsSync(join(second, 'tip.js')) && existsSync(join(SAMPLE, 'tip.js')) &&
+      (await page.locator('.idea').count()) === 2, 'a new canvas gets its own fresh sample project')
+    await page.locator('.board-switch').click()
+    await page.locator('.board-menu button', { hasText: 'Try it' }).click()
+    await page.locator('.idea', { hasText: 'Added by an agent meanwhile' }).waitFor()
     // A board in ~/Pelota goes to the Trash whole when it's deleted
     await sampleBox.locator('.primer-title').click()
     await page.keyboard.press('Backspace')

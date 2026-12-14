@@ -24,7 +24,7 @@ import type { Connect, Plugin } from 'vite'
 import { z } from 'zod'
 import { agentStatuses, connectAgent, disconnectAgent, agentsFromPrimer, refreshClaudePlugin } from './connect.ts'
 import { dataFile, mutate, readState, readVersion } from './db.ts'
-import { chooseFolder, dockAgents, dropFolder, launch, openFile, revealFolder, showTerminal } from './launch.ts'
+import { chooseFolder, dockAgents, dropFolder, launch, openFile, revealFile, revealFolder, showTerminal } from './launch.ts'
 import { makeSample } from './sample.ts'
 import { startsAtLogin, takeAutoNotice } from './login.ts'
 import { prepareCopies, pathOf, putFile, readBytes, renameFile, writeText } from './files.ts'
@@ -205,9 +205,11 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         const { id, name } = z.object({ id: z.string(), name: z.string().min(1).max(200) }).parse(body)
         return send(res, 200, { node: mutate((s) => renameFile(s, id, name)).result })
       }
-      if (path === '/open') {
+      if (path === '/open' || path === '/reveal') {
         const { id } = z.object({ id: z.string() }).parse(body)
-        await openFile(pathOf(readState(), id))
+        const file = pathOf(readState(), id)
+        if (path === '/reveal') await revealFile(file)
+        else await openFile(file)
         return send(res, 200, {})
       }
       if (path === '/agents/connect') {

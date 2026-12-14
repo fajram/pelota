@@ -14,6 +14,7 @@ import { BoardBar } from './components/BoardBar'
 import { FileViewer } from './components/FileViewer'
 import { ZoomControl } from './components/ZoomControl'
 import { PencilLayer, type PencilHistory } from './components/PencilLayer'
+import { typeToAgent } from './ask'
 import { TidyBar } from './components/TidyBar'
 import { TerminalPanel } from './components/TerminalPanel'
 import { duplicate, origin, snapshotCards, startCopyDrag } from './duplicate'
@@ -25,7 +26,7 @@ import { HeadingNode } from './nodes/HeadingNode'
 import { IdeaNode } from './nodes/IdeaNode'
 import { PrimerNode } from './nodes/PrimerNode'
 import { SourceNode } from './nodes/SourceNode'
-import { isChanged } from './seen'
+import { isChanged, rememberCard } from './seen'
 import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, fitBoxes, useStore } from './store'
 import { canvasMoved } from './components/canvasMove'
 import { addFile, dropFolder, startSync, trySample } from './sync'
@@ -413,8 +414,17 @@ function Board() {
 
   // N: new idea, S: new source, H: new heading, B: new box (ignored while typing). New cards land inside the box under the pointer.
   useEffect(() => {
+    // The panel may still be loading after the first character. Catch the
+    // rest before React Flow interprets Space as pan or Backspace as delete.
+    const whileOpening = (e: KeyboardEvent) => {
+      if (useStore.getState().ask && typeToAgent(e)) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return
+      if (typeToAgent(e)) return e.preventDefault()
       // While drawing, undo and redo operate on strokes within this sketch.
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z') {
         e.preventDefault()
@@ -495,6 +505,7 @@ function Board() {
       addCardAt(center(), (e as CustomEvent<'idea' | 'source' | 'heading'>).detail)
     }
     const onFiles = (e: Event) => void addFilesAt((e as CustomEvent<File[]>).detail, center())
+    window.addEventListener('keydown', whileOpening, true)
     window.addEventListener('keydown', onKey)
     window.addEventListener('copy', onCopy)
     window.addEventListener('paste', onPaste)
@@ -502,6 +513,7 @@ function Board() {
     window.addEventListener('primer:new-card', onNewCard)
     window.addEventListener('primer:files', onFiles)
     return () => {
+      window.removeEventListener('keydown', whileOpening, true)
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('copy', onCopy)
       window.removeEventListener('paste', onPaste)
@@ -532,6 +544,7 @@ function Board() {
 
   return (
     <div
+      tabIndex={-1}
       className={`board${boxSelect ? ' is-box-select' : ''}`}
       onPointerMove={(e) => (pointer.current = { x: e.clientX, y: e.clientY })}
       // Whatever you press on (to click or drag) comes to the front.
@@ -550,6 +563,8 @@ function Board() {
             duplicate(cards, boxAt(b.x, b.y)?.id ?? null, { x: start.x + b.x - a.x, y: start.y + b.y - a.y })
           })
         }
+        if (card?.parentId && card.type !== 'heading' && e.button === 0 && !e.altKey && !e.metaKey && !e.shiftKey && !e.ctrlKey &&
+          !(e.target as HTMLElement).closest('button, input, textarea, [role="menu"]')) rememberCard(card.parentId, id)
         if (card?.parentId && isChanged(st.seen[card.parentId], card)) st.markSeen(card.parentId, [id])
       }}
       // Drag a link in from the browser → link card.
