@@ -67,17 +67,24 @@ Select a few cards on the canvas first, and both work on just those.
   Ones left alone for a week fade, and agents are asked to tidy them.
 - **Conversations** with Claude Code and Codex are saved to the board, so you or
   the next agent can read them back.
-- **The folder** on a board's header changes where the board lives, or shows it
-  in Finder.
+- **The folder** on a board's header changes where the board lives, shows it
+  in Finder, and has the switch that keeps the board out of git.
+- **MCP servers** on a board keep a token as its name, like `$GITHUB_TOKEN`.
+  The token itself is never saved.
 
 ## Where things are saved
 
-Every card is a file in your project's `pelota/` folder, so you can commit it
-with your code (saved conversations are left out of git, since they can hold
-secrets). Changes from agents, editors, Finder and git show up on the canvas
+Every card is a file in your project's `pelota/` folder. Changes from agents, editors, Finder and git show up on the canvas
 right away. Deleting a card moves its file to the Trash, and Undo brings it
 back. When two people change the same board, Pelota merges the layout after a
 git pull or merge. `~/.pelota` only remembers which folders are boards and where they sit.
+
+**Git.** A board new to a git project starts out of git, so `git add -A` can't
+share it by accident. To share it with your team, click the folder on the
+board's header, switch **Keep out of git** off, and commit `pelota/` with your
+code. The switch is private to your copy of the repository: it doesn't touch
+the project's `.gitignore`. Pelota never commits anything itself. Saved
+conversations stay out of git either way, since they can hold secrets.
 
 Pelota creates subfolders as you add cards. Markdown, diagrams and other text
 go in `documents/`, pictures in `images/`, and PDFs and other attachments in
