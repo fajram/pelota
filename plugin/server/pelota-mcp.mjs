@@ -21830,6 +21830,11 @@ var StdioServerTransport = class {
 
 // src/model.ts
 /** A token is stored by name only: `$GITHUB_TOKEN`, read from the environment. Anything else may be the secret itself and is never written or shown. */
+/**
+* How a conversation's session is remembered: its id, never its path. Codex's is a file under the
+* home folder, and the layout this lands in is committed with a shared board.
+*/
+const sessionKey = (s) => s.includes("/") ? s.slice(s.lastIndexOf("/") + 1).replace(/\.jsonl?$/, "") : s;
 const isTokenRef = (t) => typeof t === "string" && /^\$[A-Za-z_]\w*$/.test(t);
 /** A post-it unchanged this long is stale: the canvas fades it, and agents are asked to tidy. */
 const STALE_DAYS = 7;
@@ -22036,7 +22041,7 @@ var PrimerError = class extends Error {};
 
 // src/tidy.ts
 const TIDY_GAP = 16;
-/** New positions for `cards` (at least two), by id, `gap` apart. */
+/** New positions for `cards` (at least two), by id, `gap` apart. Cards that come with their kind are grouped by it. */
 function tidy(cards, gap = 16) {
 	const out = /* @__PURE__ */ new Map();
 	const left = Math.min(...cards.map((c) => c.x));
@@ -22046,7 +22051,8 @@ function tidy(cards, gap = 16) {
 	const minH = Math.min(...cards.map((c) => c.h));
 	const colW = Math.max(...cards.map((c) => c.w));
 	const cols = Math.round((right - left + gap) / (colW + gap));
-	const packed = masonryAsIs(cards, left, top, cols, void 0, gap);
+	const mixed = mixedKinds(cards);
+	const packed = mixed ? null : masonryAsIs(cards, left, top, cols, void 0, gap);
 	if (packed) return packed;
 	if (Math.max(...cards.map((c) => c.y)) - top < minH / 2) {
 		let x = left;
@@ -22070,13 +22076,78 @@ function tidy(cards, gap = 16) {
 		}
 		return out;
 	}
+	if (mixed) return byKind(cards, left, top, right - left, gap).at;
 	return pack(cards, left, top, cols, void 0, gap);
 }
+const isGuide = (n) => n.type === "file" && !!n.data.guide;
+/** Tidy's groups, in the order they're laid out: what's read first at the top, saved conversations last. */
+const KINDS = [
+	(n) => n.type === "idea",
+	(n) => n.type === "file" && !n.data.guide && (n.data.kind === "text" || n.data.kind === "other"),
+	(n) => n.type === "drawing" || n.type === "file" && n.data.kind === "image",
+	(n) => n.type === "source",
+	(n) => n.type === "file" && n.data.kind === "conversation"
+];
+/** A card's group: 'guide', its place in KINDS, or undefined for what Tidy doesn't group (boards, headings). */
+const kindOf$2 = (n) => {
+	if (!n.type || !n.data) return void 0;
+	if (isGuide(n)) return "guide";
+	const k = KINDS.findIndex((is) => is(n));
+	return k < 0 ? void 0 : k;
+};
+/** Whether every card has a kind Tidy groups by, and they aren't all one kind. */
+function mixedKinds(cards) {
+	const kinds = cards.map(kindOf$2);
+	return kinds.every((k) => k !== void 0) && new Set(kinds).size > 1;
+}
+/**
+* Like with like: a band of masonry columns per kind of card (KINDS), each in its own reading order
+* and as many columns as fit `span`, one band under the other, two gaps apart. AGENTS.md sits at the
+* top left with the first band beside it, when there's room for a column there. Cards in `avoid`
+* (pinned ones, which stay) are stepped over.
+*/
+function byKind(cards, left, top, span, gap = 16, avoid = []) {
+	const at = /* @__PURE__ */ new Map();
+	const guide = cards.find(isGuide);
+	const bands = KINDS.map((is) => cards.filter((c) => c !== guide && is(c))).filter((b) => b.length);
+	let y = top;
+	let right = left;
+	const lay = (band, x, width) => {
+		const colW = Math.max(...band.map((c) => c.w));
+		const placed = pack(band, x, y, Math.max(1, Math.floor((width + gap) / (colW + gap))), void 0, gap, avoid);
+		let bottom = y;
+		for (const c of band) {
+			const p = placed.get(c.id);
+			at.set(c.id, p);
+			bottom = Math.max(bottom, p.y + c.h);
+			right = Math.max(right, p.x + c.w);
+		}
+		return bottom;
+	};
+	if (guide) {
+		at.set(guide.id, {
+			x: left,
+			y: top
+		});
+		right = left + guide.w;
+		let bottom = top + guide.h;
+		const beside = span - guide.w - gap;
+		const first = bands[0];
+		if (first && beside >= Math.max(...first.map((c) => c.w))) bottom = Math.max(bottom, lay(bands.shift(), left + guide.w + gap, beside));
+		y = bottom + gap * 2;
+	}
+	for (const band of bands) y = lay(band, left, span) + gap * 2;
+	return {
+		at,
+		right,
+		bottom: cards.length ? y - gap * 2 : top
+	};
+}
 /** The cards' own positions if they already are a masonry of `cols` columns from (left, top), else null. */
-function masonryAsIs(cards, left, top, cols, first, gap = 16) {
+function masonryAsIs(cards, left, top, cols, first, gap = 16, avoid = []) {
 	const placed = [...cards].sort((a, b) => a.y - b.y || a.x - b.x);
 	if (first && placed[0].id !== first) return null;
-	const same = masonry(placed, left, top, cols, gap);
+	const same = masonry(placed, left, top, cols, gap, avoid);
 	return cards.every((c) => same.get(c.id).x === c.x && same.get(c.id).y === c.y) ? same : null;
 }
 /**
@@ -22084,13 +22155,13 @@ function masonryAsIs(cards, left, top, cols, first, gap = 16) {
 * then where they are, so tidying twice changes nothing. (Masonry places each card no higher than
 * the one before, leftmost first, so sorting by top then left gives back its order.)
 */
-function pack(cards, left, top, cols, first, gap = 16) {
-	const same = masonryAsIs(cards, left, top, cols, first, gap);
+function pack(cards, left, top, cols, first, gap = 16, avoid = []) {
+	const same = masonryAsIs(cards, left, top, cols, first, gap, avoid);
 	if (same) return same;
 	const order = readingOrder(cards);
 	const at = order.findIndex((c) => c.id === first);
 	if (at > 0) order.unshift(...order.splice(at, 1));
-	return masonry(order, left, top, cols, gap);
+	return masonry(order, left, top, cols, gap, avoid);
 }
 /** Top to bottom, then left to right: cards whose tops are within half the shortest card share a row. */
 function readingOrder(cards) {
@@ -22107,12 +22178,22 @@ function readingOrder(cards) {
 * Masonry: each card in turn goes to the shortest column (leftmost first), columns as wide as the
 * widest card, from (left, top). Used by Tidy and by agents' arrange_board.
 */
-function masonry(order, left, top, cols, gap = 16) {
+function masonry(order, left, top, cols, gap = 16, avoid = []) {
 	const out = /* @__PURE__ */ new Map();
 	const n = Math.max(1, Math.min(order.length, cols));
 	const colW = Math.max(...order.map((c) => c.w));
 	const heights = Array(n).fill(top);
 	for (const c of order) {
+		for (let moved = true; moved;) {
+			moved = false;
+			const col = heights.indexOf(Math.min(...heights));
+			const x = left + col * (colW + gap);
+			const hit = avoid.find((a) => x < a.x + a.w + gap && a.x < x + c.w + gap && heights[col] < a.y + a.h + gap && a.y < heights[col] + c.h + gap);
+			if (hit) {
+				heights[col] = hit.y + hit.h + gap;
+				moved = true;
+			}
+		}
 		const col = heights.indexOf(Math.min(...heights));
 		out.set(c.id, {
 			x: left + col * (colW + gap),
@@ -22338,24 +22419,33 @@ function place(board, boxId, node, heading) {
 const MIN_W = 420;
 const MIN_H = 260;
 /**
-* Tidy a whole board: the same masonry as Tidy on the canvas (src/tidy.ts), in reading order with
-* AGENTS.md first, as many columns as fit the board's width. The board grows to fit, and its height
-* fits them. With `only` (the cards the person selected on the canvas), just those, where they are,
-* exactly as Tidy does there. Returns how many cards moved.
+* Tidy a whole board: like with like, a band of masonry columns per kind of card (`byKind` in
+* src/tidy.ts: AGENTS.md at the top left, post-its first, saved conversations last), each in its
+* reading order, in the board's width. Headings stay as they are, with the cards under them: they
+* only move down, together, when the cards above need the room. The board grows to fit, and its
+* height fits them. With `only` (the cards the person selected on the canvas), just those, where
+* they are, exactly as Tidy does there. Returns how many cards moved.
 */
 function arrange(board, boxId, only) {
 	const box = board.nodes.find((n) => n.id === boxId);
-	const cards = childrenOf(board, boxId).filter((n) => n.type !== "heading" && !n.data.pinned && (!only || only.has(n.id)));
-	if (!cards.length) return 0;
-	const rects = cards.map((n) => ({
+	const all = childrenOf(board, boxId);
+	const heads = all.filter((n) => n.type === "heading");
+	const under = (n) => !!headingOf(heads, n, estimateSize(n).w);
+	const kinded = (n) => ({
 		id: n.id,
+		type: n.type,
+		data: n.data,
 		x: n.position.x,
 		y: n.position.y,
 		...estimateSize(n)
-	}));
+	});
+	let cards = all.filter((n) => n.type !== "heading" && !n.data.pinned && (!only || only.has(n.id)));
+	if (!cards.length) return 0;
 	if (only) {
 		if (cards.length < 2) return 0;
-		const at = tidy(rects, GAP$1);
+		const loose = cards.filter((n) => !under(n));
+		if (loose.length >= 2 && loose.length < cards.length && mixedKinds(loose.map(kinded))) cards = loose;
+		const at = tidy(cards.map(kinded), GAP$1);
 		let moved = 0;
 		for (const n of cards) {
 			const p = at.get(n.id);
@@ -22367,20 +22457,34 @@ function arrange(board, boxId, only) {
 		}
 		return moved;
 	}
-	const colW = Math.max(...rects.map((r) => r.w));
-	const inner = (box.width ?? 420) - 48;
-	const guide = cards.find((n) => n.type === "file" && n.data.guide)?.id;
-	const at = pack(rects, PAD, HEADER, Math.floor((inner + GAP$1) / (colW + GAP$1)), guide);
+	const held = all.filter((n) => n.type !== "heading" && under(n));
+	cards = cards.filter((n) => !under(n));
 	let moved = 0;
-	let right = 0;
-	let bottom = HEADER;
+	const pinned = all.filter((n) => n.type !== "heading" && n.data.pinned && !under(n)).map((n) => ({
+		x: n.position.x,
+		y: n.position.y,
+		...estimateSize(n)
+	}));
+	const r = byKind(cards.map(kinded), PAD, HEADER, (box.width ?? 420) - 48, GAP$1, pinned);
 	for (const n of cards) {
-		const p = at.get(n.id);
+		const p = r.at.get(n.id);
 		if (n.position.x !== p.x || n.position.y !== p.y) moved++;
 		n.position = p;
+	}
+	const down = heads.length && cards.length ? r.bottom + 32 - Math.min(...heads.map((h) => h.position.y)) : 0;
+	if (down > 0) {
+		for (const n of [...heads, ...held]) n.position = {
+			x: n.position.x,
+			y: n.position.y + down
+		};
+		moved += held.length;
+	}
+	let right = 0;
+	let bottom = HEADER;
+	for (const n of all) {
 		const { w, h } = estimateSize(n);
-		right = Math.max(right, p.x + w);
-		bottom = Math.max(bottom, p.y + h);
+		right = Math.max(right, n.position.x + w);
+		bottom = Math.max(bottom, n.position.y + h);
 	}
 	box.width = Math.max(box.width ?? 420, right + PAD);
 	box.height = Math.max(MIN_H, bottom + PAD);
@@ -23070,7 +23174,7 @@ function readCard(folder, rel, id, layout, st, guide) {
 		size: st.size,
 		at: layout?.at ?? new Date(st.mtimeMs).toISOString(),
 		...layout?.by ? { by: layout.by } : {},
-		...layout?.session ? { session: layout.session } : {},
+		...layout?.session ? { session: sessionKey(layout.session) } : {},
 		...guide ? { guide: true } : {}
 	};
 	const dims = kind === "image" && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : diagram ? DIAGRAM_SIZE : SIZES[kind];
@@ -23467,7 +23571,7 @@ function readBox(entry, cache, now) {
 			...h ? { h } : {},
 			...by ? { by } : {},
 			...at ? { at } : {},
-			...session ? { session } : {},
+			...session ? { session: sessionKey(session) } : {},
 			...pin ? { pin } : {}
 		};
 		dirty = true;
@@ -23744,7 +23848,7 @@ const layoutOf = (n) => {
 		...sized && n.height !== void 0 ? { h: Math.round(n.height) } : {},
 		...f?.by ? { by: f.by } : {},
 		...f?.by && f.at ? { at: f.at } : {},
-		...f?.session ? { session: f.session } : {},
+		...f?.session ? { session: sessionKey(f.session) } : {},
 		...n.type !== "idea" && n.data.pinned ? { pin: true } : {}
 	};
 };
@@ -25110,7 +25214,7 @@ server.registerTool("tidy_board", {
 }));
 server.registerTool("arrange_board", {
 	title: "Arrange a board",
-	description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in tidy columns (masonry, the same as Tidy on the canvas), keeping their reading order, with AGENTS.md first. When the person has two or more cards selected on the board in Pelota, only those are tidied, where they are. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
+	description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in tidy columns (masonry, the same as Tidy on the canvas), like with like: AGENTS.md at the top left, then the post-its, documents, images and sketches, links, and saved conversations last, each kind in its own reading order. Headings and the post-its under them stay as they are (they only move down together if the cards above need the room). When the person has two or more cards selected on the board in Pelota, only those are tidied, where they are. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
 	inputSchema: { board: boxArg },
 	annotations: { idempotentHint: true }
 }, tool(({ board }) => {

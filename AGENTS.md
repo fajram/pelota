@@ -75,7 +75,7 @@ no content (see Storage). It has:
    Pelota server watches `~/.codex/sessions` (`watchCodex` in `server/watch.ts`)
    and saves each session to the board whose folder it runs in, as it goes; a
    closed Terminal window can't stop that. On starting, it catches up on the last day's
-   sessions it missed (`recentSessionDirs`), leaving ones already saved alone. The Terminal script Pelota writes
+   sessions it missed (`recentSessionDirs`), leaving ones already saved alone. A conversation's layout entry keeps its session's id, never its path (`sessionKey` in `src/model.ts`: the layout is committed with a shared board, and Codex's path names the home folder); older entries with a path still match and are cleaned when the layout is next written. The Terminal script Pelota writes
    also runs `pelota-codex-import.mjs` after Codex exits, for when the server
    isn't running (same file: matched by session).
 
@@ -85,7 +85,7 @@ no content (see Storage). It has:
    cards below it in its column (`headingOf` in `src/model.ts`), and `get_board` lists post-its under
    their headings (with ids). Agents use `add_heading` (the first below the cards, the next ones to its
    right, as lanes; same text reuses it), `add_note` with a `heading` (a new post-it straight into its section) and
-   `move_note` (to the bottom of a heading's cards), all in `server/ops.ts`. Arrange and Stack leave headings where they are. Not built yet: Arrange by heading,
+   `move_note` (to the bottom of a heading's cards), all in `server/ops.ts`. Stack leaves headings where they are; Arrange keeps each heading's cards under it. Not built yet:
    straight pencil lines (see Headings.md on the board). Selected headings keep their ink and get a thin outline. Enter and
    Shift-Enter add lines, clicking away saves, and Escape cancels. Width follows the longest line. Dimensions are measured
    on the canvas and saved so agents can place notes below the whole heading. Multiline text also
@@ -171,7 +171,10 @@ press on a board's body falls through to the canvas) and two small buttons sit a
 **Stack** (⌃⌥S: a stack per kind of card where the selection is, post-its in a messy
 pile; `stack`, shared with `stack_board`). Tidy: Cards roughly in a row
 or a column are lined up and evenly spaced; anything else is packed into masonry columns where the
-selection is, in reading order. Select two or more boards instead and it tidies the boards the
+selection is, in reading order. **Different kinds of card are grouped, like with like** (`byKind`): a band of
+columns per kind, post-its first, then documents, images and sketches, links, and saved conversations last, with
+AGENTS.md at the top left and the first band beside it. Headings and the cards under them are left as they are then;
+`arrange_board` does the same for a whole board, moving a section down, whole, only when the cards above need the room. Select two or more boards instead and it tidies the boards the
 same way, 40px apart (`BOARD_GAP`; cards inside selected boards go with them). Undo is on the toast. A multiple selection shows only each card's
 own highlight, no box around them all.
 
@@ -184,8 +187,8 @@ hashes, which are machine-specific and stay out of the repo).
 **What changed since you last looked** (`src/seen.ts`): the canvas remembers,
 per board, what each card said when you last saw it (localStorage, by content,
 not time, so any agent, git or Finder counts) and puts a small blue triangle in the top-right corner of cards that
-differ, with "N changes" on the board's header. Your own canvas edits count as
-seen; pressing a marked card clears it, the count clears the board. A board seen
+differ, and a book with a blue dot beside the board's title. Your own canvas edits count as
+seen; pressing a marked card clears it. Beside a board's title are three icons (`BoardMore`, `.head-icon`, the nav's size), always there and lighter while they hold nothing (`is-empty`): a book for changes (with a blue dot, like a running agent's green one), a pin, a folder for the archive; the words and numbers are in their tooltips, and each opens its list. Changes (`CardList`): a row takes you to its card (selected; the canvas moves only when the card is off screen or too small to read), **Clear** marks one as seen, **Clear all** the board. A board seen
 for the first time starts clean.
 
 **There is no separate handoff log.** The board is the handoff: agents keep its
@@ -199,14 +202,14 @@ conversations stay out of git (`archive/conversations/` is added to `pelota/.git
 session whose conversation is archived isn't saved onto the board again (`archivedSession`). It's
 "archived", not "done": some people keep a Done section on the board, and agents move finished
 post-its there instead when a board has one. Agents archive post-its only (`archive_note`); the
-person archives any card but AGENTS.md. The board's header says **N archived** (`data.archived`,
+person archives any card but AGENTS.md. A folder icon beside the board's title says how many in its tooltip (`data.archived`,
 `ArchiveList`): the list, the latest first, each with **Restore**. `search` finds archived
 post-its and the text of archived documents and conversations, and `get_board` says how many there
 are. `remove_note` is for what was wrong. Split out any unfinished points first so they stay visible.
 
 **The ⋯ on a card** (`CardMenu`, shown on hover or when selected; AGENTS.md has Edit and Pin only, and images
 and sketches have no menu, keeping the picture clear). Its menus, the archived list and the folder menu
-are fixed to the screen, so they close when the canvas moves (`useOnViewportChange`; a `wheel` listener
+are fixed to the screen, so they close when the canvas moves (`useOnCanvasMove`: React Flow's `useOnViewportChange` holds one listener for the whole canvas, so `App` listens once and passes it on; a `wheel` listener
 on the window never fires, React Flow keeps those events): Edit (a document or
 post-it; **Open** for an image, conversation or other file: what double-click does) and Copy text
 where they apply, Pin, Archive, Delete. With other cards of the board selected too, it acts on
@@ -214,7 +217,7 @@ all of them. Archive puts Undo on the toast.
 
 **Pin**: only the person pins, from that menu. A post-it's pin is in its own file (front matter
 `pinned: true`); any other card's is in the board's layout (`pin` on its entry, `data.pinned`; the one
-thing `applyPatch` takes from the app for a file card). A pinned card shows a small pin and is left
+thing `applyPatch` takes from the app for a file card). A pin icon beside the board's title, between the book and the folder, has a list that takes you to each one (the same `CardList`, each row with **Unpin**, one undo step). A pinned card shows a small pin and is left
 where it is by Tidy, Stack, `arrange_board` and `stack_board`. A pinned post-it also never fades, is
 listed first for agents with what a pin means, keeps its pin through an agent's `update_note`, and
 can't be archived or removed by an agent (`PINNED`).
@@ -316,7 +319,7 @@ It's meant to be used by other people, so it's a product. Individuals first.
   `rename_board` (when the person asks, or to name an
   "Untitled" board), `search` (every word; also the full text of
   text files and conversations, with path, line and speaker), `tidy_board`,
-  `arrange_board` (masonry columns in reading order, AGENTS.md first, the same as Tidy: `masonry` in `src/tidy.ts`) and
+  `arrange_board` (masonry columns, like with like, AGENTS.md first, the same as Tidy: `byKind` in `src/tidy.ts`) and
   `stack_board` (a messy pile of post-its, a neat stack per other kind; a
   post-it lying on another is `is-piled` and doesn't fade). Both only when
   the person asks, and both work on just the cards selected on the canvas when two or more
@@ -419,8 +422,9 @@ scripts/smoke.mjs     end-to-end test     scripts/build-plugin.mjs   bundles plu
   watches the index in `~/.pelota`, which every writer bumps), and the canvas
   reloads the open canvas when nothing is pending, or right after its own save
   finishes. A refresh fetched before a local change (an Undo, a move)
-  is dropped, not applied over it (`localEdits`); the pending save refreshes again. Polling `/api/version` every 1.5 s is only the fallback while that
-  stream is down. The card being edited is never replaced
+  is dropped, not applied over it (`localEdits`); the pending save refreshes again. Polling `/api/version` every 1.5 s is the fallback while that
+  stream is down, and every 6 s while it's up; the server also re-reads the index's version every second while a canvas
+  listens (`versionCheck` in `server/watch.ts`), since macOS drops file notices when it's busy. The card being edited is never replaced
   under the cursor.
 
 **Renamed from Primer.** Pelota was called Primer; code names like the `primer` node type,

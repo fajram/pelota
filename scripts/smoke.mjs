@@ -250,6 +250,11 @@ try {
   // 5. What changed since you last looked: the agent's post-it is marked, yours isn't
   const noteNode = (text) => page.locator('.react-flow__node', { has: page.locator('.idea', { hasText: text }) })
   const pill = () => box('Mobile app').locator('.changes-count')
+  // Changes, pinned and archived each have an icon beside a board's title, which opens its list
+  const openCount = async (board, kind) => {
+    if (await page.locator('.card-list, .archive-list').count()) await page.keyboard.press('Escape')
+    await board.locator(`.head-icon.${kind}-count`).evaluate((el) => el.click())
+  }
   check(await until(() => noteNode('Push notifications').locator('.changed-mark').count().then((c) => c === 1)), "a post-it an agent added shows it's new")
   check((await noteNode('Offline mode').locator('.changed-mark').count()) === 0, 'one you wrote yourself has no mark')
   check(await until(() => pill().textContent().then((t) => t.startsWith('1 new'))), 'the board says how many cards changed since you last looked')
@@ -262,8 +267,35 @@ try {
   await call('update_note', { id: pushId, text: 'Push notifications (iOS first)' })
   await call('add_note', { board: 'Mobile app', text: 'Dark mode icons' })
   check(await until(() => pill().textContent().then((t) => t.startsWith('2 changes'))), 'an agent editing a post-it marks it again')
+  // The count opens a list of what changed: a row takes you to its card, Clear marks one as seen, Clear all the board
   await pill().click()
-  check(await until(() => page.locator('.primer', { hasText: 'Mobile app' }).first().locator('.changes-count').count().then((c) => c === 0)) && (await noteNode('iOS first').locator('.changed-mark').count()) + (await noteNode('Dark mode icons').locator('.changed-mark').count()) === 0, 'the count marks the whole board as seen')
+  const changeRow = (text) => page.locator('.card-list.is-changes .archived-note', { hasText: text })
+  check((await box('Mobile app').locator('.head-icon.has-new').count()) === 1 && (await until(() => page.locator('.card-list.is-changes .archived-note').count().then((c) => c === 2))) && (await changeRow('iOS first').locator('.archived-meta').textContent()).endsWith('changed') && (await changeRow('Dark mode icons').locator('.archived-meta').textContent()).endsWith('new'), 'the count opens a list of the cards that changed, saying which are new')
+  await changeRow('iOS first').hover()
+  check((await until(() => noteNode('iOS first').locator('.idea').evaluate((el) => getComputedStyle(el).boxShadow.includes('1.5px')))) && (await changeRow('iOS first').evaluate((el) => getComputedStyle(el).backgroundColor)) === 'rgba(0, 0, 0, 0)' && (await noteNode('iOS first').evaluate((el) => !el.classList.contains('selected'))), 'pointing at a row outlines its card on the board, with no background on the row')
+  await changeRow('Dark mode icons').locator('button', { hasText: 'Clear' }).click()
+  check((await until(() => pill().textContent().then((t) => t.startsWith('1 change')))) && (await noteNode('Dark mode icons').locator('.changed-mark').count()) === 0 && (await changeRow('iOS first').count()) === 1, 'Clear on a row marks that card as seen and leaves the rest')
+  await page.keyboard.press('Escape')
+  const viewWas = await page.evaluate(() => window.primerView.getViewport())
+  await page.evaluate(() => window.primerView.setViewport({ x: -6000, y: -6000, zoom: 0.3 }))
+  await page.waitForTimeout(300)
+  await openCount(box('Mobile app'), 'changes')
+  await changeRow('iOS first').evaluate((el) => el.click())
+  check((await until(() => noteNode('iOS first').evaluate((el) => el.classList.contains('selected')))) && (await page.locator('.card-list').count()) === 0 && (await until(async () => { const b = await noteNode('iOS first').boundingBox(); const v = page.viewportSize(); return !!b && b.x >= 0 && b.y >= 0 && b.x + b.width <= v.width && b.y + b.height <= v.height })) && (await noteNode('iOS first').locator('.changed-mark').count()) === 1, 'pressing a row takes you to its card, selected and in view, still marked')
+  check(await until(() => page.evaluate(() => window.primerView.getViewport().zoom === 1)), 'and zooms in when the canvas was too far out to read it')
+  await page.evaluate((v) => window.primerView.setViewport(v), viewWas)
+  await page.waitForTimeout(300)
+  const titleY = async () => Math.round((await box('Mobile app').locator('.primer-title').boundingBox()).y * 10)
+  const titleWithIcons = await titleY()
+  await openCount(box('Mobile app'), 'changes')
+  await page.locator('.card-list-foot button', { hasText: 'Clear all' }).click()
+  check(await until(() => page.locator('.primer', { hasText: 'Mobile app' }).first().locator('.changes-count').count().then((c) => c === 0)) && (await noteNode('iOS first').locator('.changed-mark').count()) + (await noteNode('Dark mode icons').locator('.changed-mark').count()) === 0, 'Clear all marks the whole board as seen')
+  check((await box('Mobile app').locator('.head-icon.is-empty').count()) === 3 && (await box('Mobile app').locator('.head-icon.has-new').count()) === 0, "a board's three header icons are always there, lighter and with no dot while they hold nothing")
+  await box('Mobile app').locator('.head-icon').first().click()
+  check(await until(() => page.locator('.card-list.is-changes .archived-meta', { hasText: 'Nothing has changed' }).count().then((c) => c === 1)), 'and an empty one opens a list that says so')
+  await page.keyboard.press('Escape')
+  check((await titleY()) === titleWithIcons, "and the title doesn't move when the icons come and go")
+  await page.keyboard.press('Escape')
   check(await page.locator('.react-flow__pane').evaluate((el) =>
     getComputedStyle(el).cursor === 'default' && getComputedStyle(el, '::before').cursor === 'default'
   ), 'the canvas and its selection overlay both show the normal arrow')
@@ -622,8 +654,15 @@ try {
   await tidyNote('Tidy one').click()
   check(await until(() => !existsSync(SELECTION)), 'with one card selected, agents see no selection (they work on the whole board)')
   // Tidy boards: select two boards (⌘-click), Tidy lines them up; Undo puts them back
-  await call('create_board', { title: 'Tidy board', canvas: 'Client work' })
-  await until(() => page.locator('.primer', { hasText: 'Tidy board' }).count().then((c) => c === 1))
+  const madeTidy = (await call('create_board', { title: 'Tidy board', canvas: 'Client work' })).text
+  if (!(await until(() => page.locator('.primer', { hasText: 'Tidy board' }).count().then((c) => c === 1), 8000))) {
+    // Seen now and then: say what each side knows, then reload so the rest of the run goes on
+    const onDisk = disk().boards.map((b) => `${b.name}: ${b.nodes.filter((n) => n.type === 'primer').length}`).join(', ')
+    const onCanvas = await page.evaluate(() => { const s = window.primerStore.getState(); return `canvas ${s.boardId}, ${s.nodes.filter((n) => n.type === 'primer').map((n) => n.data.title).join(' | ')}, offline ${s.offline}, sync ${JSON.stringify(window.primerSync())}` })
+    check(false, `a board an agent makes reaches the canvas (create_board said: ${madeTidy.slice(0, 120)}; on disk: ${onDisk}, version ${disk().version}; canvas: ${onCanvas})`)
+    await page.reload()
+    await page.waitForSelector('.primer')
+  }
   const boardsAt = () => JSON.stringify(disk().boards.find((b) => b.name === 'Client work').nodes.filter((n) => n.type === 'primer').map((n) => n.position))
   await page.keyboard.press('Escape')
   await page.locator('.primer', { hasText: 'Brand refresh' }).locator('.primer-title').first().click()
@@ -893,7 +932,7 @@ try {
   check(!!oldId && tidy.includes('## How to tidy') && tidy.includes('Merge post-its that say the same thing'), 'tidy_board lists each post-it with its age, and how to clean up')
   await call('remove_note', { id: oldId })
   check(await until(() => oldIdea.count().then((c) => c === 0)), 'an agent tidying removes it from the canvas')
-  // Arrange: the same masonry as Tidy on the canvas, in reading order, AGENTS.md first.
+  // Arrange: the same masonry as Tidy on the canvas, like with like, AGENTS.md first.
   for (const t of ['Arrange test one', 'Arrange test two', 'Arrange test three']) await call('add_note', { board: 'app', text: t })
   const appCards = () => disk().boards.flatMap((b) => b.nodes).filter((n) => n.parentId === 'app')
   check(await until(() => page.locator('.idea', { hasText: 'Arrange test three' }).count().then((c) => c === 1)), 'new post-its for arranging reach the canvas')
@@ -913,6 +952,42 @@ try {
     return !overlap && tops.size < r.length
   }), 'on the canvas the cards sit in columns, none overlapping')
   check((await call('arrange_board', { board: 'app' })).text.includes('already tidy'), 'arranging again changes nothing')
+  {
+    // Like with like: each kind of card in a band of its own, post-its first and saved conversations last
+    await call('write_file', { board: 'app', name: 'Grouping one.md', content: '# One' })
+    await call('write_file', { board: 'app', name: 'Grouping two.md', content: '# Two' })
+    const grouped = (await call('arrange_board', { board: 'app' })).text
+    const kinds = appCards().filter((n) => !n.data.guide && !n.data.pinned)
+    const ys = (is) => kinds.filter(is).map((n) => n.position.y)
+    const notesY = ys((n) => n.type === 'idea'), docY = ys((n) => n.type === 'file' && n.data.kind === 'text')
+    check(notesY.length > 1 && docY.length > 1 && Math.max(...notesY) + 160 <= Math.min(...docY) && new Set(docY).size === 1, `arranging groups the cards by kind: post-its together, then the documents in a band of their own (${notesY.length} post-its, ${docY.length} documents; ${grouped})`)
+    check((await call('arrange_board', { board: 'app' })).text.includes('already tidy'), 'and grouped, arranging again changes nothing')
+    {
+      // A pinned card stays where it is, and the others are laid out around it, never on it
+      const { byKind } = await import('../src/tidy.ts')
+      const note = (id, x, y) => ({ id, type: 'idea', data: {}, x, y, w: 160, h: 160 })
+      const pin = { x: 200, y: 64, w: 160, h: 160 }
+      const some = Array.from({ length: 8 }, (_, i) => note(`n${i}`, 30 * i, 500))
+      const laid = byKind(some, 24, 64, 700, 16, [pin]).at
+      const hits = (p) => p.x < pin.x + pin.w && pin.x < p.x + 160 && p.y < pin.y + pin.h && pin.y < p.y + 160
+      const again = byKind(some.map((n) => ({ ...n, ...laid.get(n.id) })), 24, 64, 700, 16, [pin]).at
+      check(![...laid.values()].some(hits) && [...laid].every(([id, p]) => again.get(id).x === p.x && again.get(id).y === p.y), 'tidying lays cards out around a pinned one, and doing it again changes nothing')
+    }
+    // Headings keep their cards: arranging moves only the loose ones, and a section moves down whole when it must
+    await call('create_board', { title: 'Sections kept' })
+    await call('add_note', { board: 'Sections kept', text: 'Loose one' })
+    await call('add_heading', { board: 'Sections kept', text: 'Todo' })
+    await call('add_note', { board: 'Sections kept', text: 'Held under Todo', heading: 'Todo' })
+    for (const t of ['Loose two', 'Loose three', 'Loose four', 'Loose five', 'Loose six']) await call('add_note', { board: 'Sections kept', text: t })
+    const sec = () => disk().boards.flatMap((b) => b.nodes).filter((n) => n.parentId === disk().boards.flatMap((b) => b.nodes).find((x) => x.type === 'primer' && x.data.title === 'Sections kept')?.id)
+    const off = () => { const h = sec().find((n) => n.type === 'heading'), c = sec().find((n) => n.data.text === 'Held under Todo'); return { dx: c.position.x - h.position.x, dy: c.position.y - h.position.y, hy: h.position.y } }
+    const was = off()
+    const out = (await call('arrange_board', { board: 'Sections kept' })).text
+    const now = off()
+    const looseYs = sec().filter((n) => n.type === 'idea' && n.data.text.startsWith('Loose')).map((n) => n.position.y)
+    check(now.dx === was.dx && now.dy === was.dy && looseYs.some((y) => y + 160 <= now.hy) && looseYs.every((y) => y + 160 <= now.hy || y > now.hy), `arranging leaves a heading's post-it under it, and the section sits below the loose cards (${out})`)
+    check((await call('arrange_board', { board: 'Sections kept' })).text.includes('already tidy') && off().hy === now.hy, 'and arranging that board again changes nothing')
+  }
   // Stack: one messy pile of post-its, a neat stack for each other kind.
   const piledText = (await call('stack_board', { board: 'app' })).text
   check(/^Stacked "Mobile app": AGENTS\.md \(1\), post-its \(\d+\)/.test(piledText), `stack_board makes a stack per kind of card (${piledText})`)
@@ -1300,6 +1375,15 @@ try {
   writeFileSync(live, [...liveLines, { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Make it bigger' }] } }].map((l) => JSON.stringify(l)).join('\n'))
   const codexBefore = convFiles().length
   check(await until(() => convText().includes('Make it bigger'), 8000) && convFiles().length === codexBefore, 'and updated as the session goes on, in the same file')
+  // The layout is committed with a shared board: it keeps a session's id, never its path (a home folder, a user name)
+  const appLayout = join(diskBox('app').data.folder, 'pelota', '.board.json')
+  const sessionsIn = () => Object.values(JSON.parse(readFileSync(appLayout, 'utf8')).cards).map((c) => c.session).filter(Boolean)
+  check(sessionsIn().includes('rollout-2') && sessionsIn().every((x) => !x.includes('/')) && !readFileSync(appLayout, 'utf8').includes(FAKE_HOME), "a conversation's layout entry keeps its session's id, not its path")
+  // One saved by an older Pelota, with the path: the session still updates the same file, and the path goes
+  writeFileSync(appLayout, readFileSync(appLayout, 'utf8').replace('"session": "rollout-2"', `"session": ${JSON.stringify(live)}`))
+  check(readFileSync(appLayout, 'utf8').includes(live), '(test setup: an old layout entry with the path)')
+  writeFileSync(live, [...liveLines, { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'And rounder' }] } }].map((l) => JSON.stringify(l)).join('\n'))
+  check(await until(() => convText().includes('And rounder'), 8000) && convFiles().length === codexBefore && (await until(() => sessionsIn().includes('rollout-2') && !readFileSync(appLayout, 'utf8').includes(FAKE_HOME), 8000)), 'an older entry with the path still matches its session, and the path is taken out')
   // A session written while Pelota wasn't watching (restarting, or not running) is caught up when it starts,
   // and a start that finds it already saved leaves the file alone
   const CATCH_HOME = join(HOME, 'catch-home')
@@ -1858,7 +1942,7 @@ try {
     const mergeBox = page.locator('.primer', { hasText: 'Merge me' })
     const ship = page.locator('.idea', { hasText: 'Ship the importer' })
     check(await until(() => mergeBox.locator('.archived-count').textContent().then((t) => t === '1 archived', () => false), 8000) && (await ship.count()) === 0, "the board's header counts what's archived")
-    await mergeBox.locator('.archived-count').evaluate((el) => el.click())
+    await openCount(mergeBox, 'archived')
     const doneNote = page.locator('.archive-list .archived-note', { hasText: 'Ship the importer' })
     await doneNote.waitFor()
     check((await doneNote.locator('button').textContent()) === 'Restore' && (await doneNote.locator('button').evaluate((b) => getComputedStyle(b).fontSize)) === (await doneNote.locator('.archived-meta').evaluate((m) => getComputedStyle(m).fontSize)), 'each archived card has Restore, the same size as the line beside it')
@@ -1878,6 +1962,25 @@ try {
     await menuItem('Pin')
     const shipFile = () => readdirSync(join(MERGE, 'pelota', 'notes')).filter((f) => f.startsWith('ship-the')).map((f) => readFileSync(join(MERGE, 'pelota', 'notes', f), 'utf8')).join('')
     check((await until(() => /^pinned: true$/m.test(shipFile()), 8000)) && (await ship.locator('.card-pin').count()) === 1, "Pin in a post-it's ⋯ menu pins it: a pin in its corner, and pinned in its file")
+    {
+      // The header counts the pinned cards; its list takes you to one
+      const pins = mergeBox.locator('.pinned-count')
+      check((await until(() => pins.textContent().then((t) => t === '1 pinned', () => false))), "the board's header says how many cards are pinned")
+      await openCount(mergeBox, 'pinned')
+      const row = page.locator('.card-list.is-pinned .archived-note', { hasText: 'Ship the importer' })
+      await row.waitFor()
+      const hasUnpin = (await row.locator('button').textContent()) === 'Unpin'
+      await row.evaluate((el) => el.click())
+      check(hasUnpin && (await until(() => page.locator('.react-flow__node.selected', { hasText: 'Ship the importer' }).count().then((c) => c === 1))) && (await page.locator('.card-list').count()) === 0, 'its list shows the pinned cards, and pressing one selects it on the canvas')
+      // Unpin, at the row's bottom right, unpins the card and leaves the list open; ⌘Z pins it again
+      await openCount(mergeBox, 'pinned')
+      await row.locator('button', { hasText: 'Unpin' }).evaluate((el) => el.click())
+      check((await until(() => !/^pinned: true$/m.test(shipFile()), 8000)) && (await ship.locator('.card-pin').count()) === 0 && (await page.locator('.card-list.is-pinned').count()) === 1 && (await page.locator('.card-list.is-pinned .archived-meta', { hasText: 'Nothing pinned' }).count()) === 1 && (await mergeBox.locator('.head-icon[data-kind="pinned"].is-empty').count()) === 1, "Unpin in the list unpins the card: the list stays, says nothing's pinned, and the pin icon goes faint")
+      await page.keyboard.press('Escape')
+      await clickEmpty()
+      await page.keyboard.press('Meta+z')
+      check((await until(() => /^pinned: true$/m.test(shipFile()), 8000)) && (await until(() => pins.textContent().then((t) => t === '1 pinned', () => false))), '⌘Z pins it again')
+    }
     const pinnedBoard = (await call('get_board', { board: 'Merge me' })).text
     const pinId = pinnedBoard.match(/Ship the importer[^\n]*\[id ([\w-]+), pinned/)?.[1]
     check(!!pinId && /The person pinned the post-its marked "pinned"/.test(pinnedBoard), 'agents see which post-its are pinned and what that means')
@@ -1925,7 +2028,7 @@ try {
     check(/archived file "Spec\.md"[^\n]*pelota\/archive\/documents\/Spec\.md:3/.test((await call('search', { query: 'walnuts' })).text), "search finds the text of an archived document, with its path")
     await page.keyboard.press('Escape')
     // The archived list is fixed to the screen: it closes when the canvas moves under it
-    await mergeBox.locator('.archived-count').evaluate((el) => el.click())
+    await openCount(mergeBox, 'archived')
     await page.locator('.archive-list').waitFor()
     await page.mouse.move(700, 500)
     await page.mouse.wheel(0, 120)
@@ -1933,7 +2036,7 @@ try {
     await page.mouse.wheel(0, -120)
     await page.waitForTimeout(300)
     check(listClosed, 'the archived list closes when the canvas is scrolled, so it never follows the view')
-    await mergeBox.locator('.archived-count').evaluate((el) => el.click())
+    await openCount(mergeBox, 'archived')
     const specRow = page.locator('.archive-list .archived-note', { hasText: 'Spec.md' })
     await specRow.waitFor()
     await specRow.locator('button').evaluate((el) => el.click())
@@ -1966,7 +2069,8 @@ try {
   check(await until(() => offMsg.isVisible(), 8000), "when saving fails, the canvas says Pelota isn't running")
   const [ofr, tbr] = await Promise.all([offMsg.boundingBox(), page.locator('.topbar').boundingBox()])
   check(ofr && Math.abs(ofr.x + ofr.width / 2 - (tbr.x + tbr.width / 2)) < 2 && ofr.y > tbr.y + tbr.height && ofr.y < tbr.y + tbr.height + 24 && (await page.locator('.board-bar .offline').count()) === 0, 'centered right below the top bar, not inside it')
-  check((await page.locator('.dock.is-offline').count()) === 1 && (await page.locator('.dock').evaluate((d) => getComputedStyle(d).pointerEvents)) === 'none', 'and the agents stay in the dock, grayed out')
+  // Only saving is cut off here, so the live stream reconnecting can clear the message for a moment: read both together, and wait
+  check(await until(() => page.evaluate(() => { const d = document.querySelector('.dock.is-offline'); return !!document.querySelector('.offline') && !!d && getComputedStyle(d).pointerEvents === 'none' }), 8000), 'and the agents stay in the dock, grayed out')
   await page.unroute('**/api/patch')
   check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`)
 
@@ -2400,8 +2504,11 @@ try {
 } finally {
   await b.close()
   await agent.close()
+  // Wait for the server to go before deleting its folder: it may still be writing there
+  const gone = new Promise((done) => vite.once('exit', done))
   vite.kill()
-  rmSync(HOME, { recursive: true, force: true })
+  await Promise.race([gone, new Promise((done) => setTimeout(done, 5000))])
+  rmSync(HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }
 console.log(failed ? `${failed} failed` : 'All passed')
 process.exit(failed ? 1 : 0)

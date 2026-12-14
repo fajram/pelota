@@ -1,17 +1,16 @@
 import { XIcon } from '@primer/octicons-react'
-import { NodeResizer, useReactFlow, type NodeProps, useOnViewportChange } from '@xyflow/react'
+import { NodeResizer, useReactFlow, type NodeProps } from '@xyflow/react'
+import { useOnCanvasMove } from '../components/canvasMove'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, useStore } from '../store'
 import type { PrimerNode as PrimerNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
-import { ArchiveList } from '../components/ArchiveList'
+import { BoardMore } from '../components/BoardMore'
 import { changedLine, useRunning } from '../running'
 import { boardGit, chooseFolder, keepOutOfGit, revealFolder, type GitState } from '../sync'
 import { closeSampleTip, endStartTip, folderName, keepInHome, keptInHome, sampleTipClosed, startTipDone } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
-import { useShallow } from 'zustand/react/shallow'
-import { changesIn } from '../seen'
 import { useFloatingTip } from '../components/FloatingTip'
 
 /**
@@ -42,16 +41,11 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   const agentsTip = useFloatingTip(
     [...running.map((r) => `${r.agent} is working here${changedLine(r) ? `: ${changedLine(r)}` : ''}`), ...(signers ? [`Worked on by ${signers.split('\n').join(', ')}`] : [])].join('\n'),
   )
-  const { added, changed, removed } = useStore(useShallow((s) => changesIn(s.seen, s.nodes, id)))
-  const changes = added + changed + removed
   // What the folder badge opens: a problem's explanation, or the path and that there's more behind it
   const badgeTip = useFloatingTip(
     data.missing ? `${data.folder} isn't there anymore` : data.conflict ? `pelota/.board.json or board.canvas in ${data.folder} can't be read, usually a git merge conflict. Fix it in your editor and the board's layout comes back. Nothing is written over it.` : data.newer ? `This board was saved by a newer Pelota. Update (npx pelota@latest) and its layout is saved again; until then, moving cards here isn't kept.` : `${data.folder}\nClick for folder and git options`,
   )
   const pathTip = useFloatingTip(data.folder ?? '', true) // above the path, clear of the menu's items
-  const changesTip = useFloatingTip(
-    `Since you last looked: ${[added && `${added} new`, changed && `${changed} changed`, removed && `${removed} removed`].filter(Boolean).join(', ')}. Click to mark as seen.`,
-  )
   // The smallest the box can be: its content must always fit (a string, so it's stable).
   // A board still in Pelota's own folder (~/Pelota) asks where its project lives, until it has cards
   // or the person chose to keep it there.
@@ -115,7 +109,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
     }
   }, [folderMenu])
   // The canvas moves under the folder menu: close it (React Flow keeps wheel events to itself)
-  useOnViewportChange({ onStart: () => setFolderMenu(null) })
+  useOnCanvasMove(() => setFolderMenu(null))
   const toggleMenu = () => {
     const r = badgeRef.current?.getBoundingClientRect()
     setFolderMenu((m) => (m || !r ? null : { x: r.left, y: r.bottom + 6 }))
@@ -211,20 +205,8 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
                 {data.title || <span className="placeholder">Untitled</span>}
               </span>
             )}
-            {changes > 0 && (
-              <button
-                className="changes-count nodrag"
-                onClick={() => {
-                  changesTip.hide()
-                  useStore.getState().markSeen(id)
-                }}
-                {...changesTip.props}
-              >
-                {changes === added ? `${changes} new` : `${changes} ${changes === 1 ? 'change' : 'changes'}`}
-              </button>
-            )}
-            {changes > 0 && changesTip.tip}
-            {!!data.archived && <ArchiveList box={id} count={data.archived} />}
+            {/* An icon each for what changed (with a blue dot), what's pinned and what's archived: there when it has something */}
+            <BoardMore box={id} archived={data.archived ?? 0} />
           </span>
           {agents.length > 0 && (
             <span className="box-agents" {...agentsTip.props}>

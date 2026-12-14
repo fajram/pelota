@@ -6,6 +6,11 @@ import { homedir } from "node:os";
 
 // src/model.ts
 /** A token is stored by name only: `$GITHUB_TOKEN`, read from the environment. Anything else may be the secret itself and is never written or shown. */
+/**
+* How a conversation's session is remembered: its id, never its path. Codex's is a file under the
+* home folder, and the layout this lands in is committed with a shared board.
+*/
+const sessionKey = (s) => s.includes("/") ? s.slice(s.lastIndexOf("/") + 1).replace(/\.jsonl?$/, "") : s;
 const isTokenRef = (t) => typeof t === "string" && /^\$[A-Za-z_]\w*$/.test(t);
 /** A post-it unchanged this long is stale: the canvas fades it, and agents are asked to tidy. */
 const STALE_DAYS = 7;
@@ -860,7 +865,7 @@ function readCard(folder, rel, id, layout, st, guide) {
 		size: st.size,
 		at: layout?.at ?? new Date(st.mtimeMs).toISOString(),
 		...layout?.by ? { by: layout.by } : {},
-		...layout?.session ? { session: layout.session } : {},
+		...layout?.session ? { session: sessionKey(layout.session) } : {},
 		...guide ? { guide: true } : {}
 	};
 	const dims = kind === "image" && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : diagram ? DIAGRAM_SIZE : SIZES[kind];
@@ -1255,7 +1260,7 @@ function readBox(entry, cache, now) {
 			...h ? { h } : {},
 			...by ? { by } : {},
 			...at ? { at } : {},
-			...session ? { session } : {},
+			...session ? { session: sessionKey(session) } : {},
 			...pin ? { pin } : {}
 		};
 		dirty = true;
@@ -1532,7 +1537,7 @@ const layoutOf = (n) => {
 		...sized && n.height !== void 0 ? { h: Math.round(n.height) } : {},
 		...f?.by ? { by: f.by } : {},
 		...f?.by && f.at ? { at: f.at } : {},
-		...f?.session ? { session: f.session } : {},
+		...f?.session ? { session: sessionKey(f.session) } : {},
 		...n.type !== "idea" && n.data.pinned ? { pin: true } : {}
 	};
 };

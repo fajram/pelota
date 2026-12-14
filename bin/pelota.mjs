@@ -5832,6 +5832,11 @@ function keepOutByDefault(folder) {
 
 // src/model.ts
 /** A token is stored by name only: `$GITHUB_TOKEN`, read from the environment. Anything else may be the secret itself and is never written or shown. */
+/**
+* How a conversation's session is remembered: its id, never its path. Codex's is a file under the
+* home folder, and the layout this lands in is committed with a shared board.
+*/
+const sessionKey = (s) => s.includes("/") ? s.slice(s.lastIndexOf("/") + 1).replace(/\.jsonl?$/, "") : s;
 const isTokenRef = (t) => typeof t === "string" && /^\$[A-Za-z_]\w*$/.test(t);
 /** How wide a heading's column is at least, whatever its text (a post-it's width). */
 const HEADING_COLUMN = 160;
@@ -6355,7 +6360,7 @@ const archivedCount = (folder) => {
 	return f.notes.length + f.cards.length;
 };
 /** A saved conversation of this session lies in the archive: it isn't saved onto the board again. */
-const archivedSession = (folder, session) => Object.values(rawMeta(folder)?.archived ?? {}).some((m) => m.session === session);
+const archivedSession = (folder, session) => Object.values(rawMeta(folder)?.archived ?? {}).some((m) => !!m.session && sessionKey(m.session) === sessionKey(session));
 /** Move a post-it's file to pelota/archive/, noting when and where it sat. Returns its file name there. */
 function archiveNote(folder, rel, at, now = /* @__PURE__ */ new Date()) {
 	const from = join(folder, rel);
@@ -6734,7 +6739,7 @@ function readCard(folder, rel, id, layout, st, guide) {
 		size: st.size,
 		at: layout?.at ?? new Date(st.mtimeMs).toISOString(),
 		...layout?.by ? { by: layout.by } : {},
-		...layout?.session ? { session: layout.session } : {},
+		...layout?.session ? { session: sessionKey(layout.session) } : {},
 		...guide ? { guide: true } : {}
 	};
 	const dims = kind === "image" && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : diagram ? DIAGRAM_SIZE : SIZES[kind];
@@ -7131,7 +7136,7 @@ function readBox(entry, cache, now) {
 			...h ? { h } : {},
 			...by ? { by } : {},
 			...at ? { at } : {},
-			...session ? { session } : {},
+			...session ? { session: sessionKey(session) } : {},
 			...pin ? { pin } : {}
 		};
 		dirty = true;
@@ -7424,7 +7429,7 @@ const layoutOf = (n) => {
 		...sized && n.height !== void 0 ? { h: Math.round(n.height) } : {},
 		...f?.by ? { by: f.by } : {},
 		...f?.by && f.at ? { at: f.at } : {},
-		...f?.session ? { session: f.session } : {},
+		...f?.session ? { session: sessionKey(f.session) } : {},
 		...n.type !== "idea" && n.data.pinned ? { pin: true } : {}
 	};
 };
@@ -9563,7 +9568,8 @@ const fileName = (agent, at) => {
 	return `${agent} ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`;
 };
 /** Save (or update, for a resumed session) a conversation file in a box. */
-function saveConversation(boxId, agent, session, started, turns) {
+function saveConversation(boxId, agent, from, started, turns) {
+	const session = sessionKey(from);
 	if (!turns.some((t) => t.who === "You")) return null;
 	const md = toMarkdown(agent, started, turns);
 	if (archivedSession(findBox(readState(), boxId).box.data.folder, session)) return null;
@@ -9942,6 +9948,9 @@ const listeners = /* @__PURE__ */ new Set();
 let indexWatcher = null;
 let lastVersion = 0;
 let versionTimer = null;
+/** macOS drops file notices when it's busy, and says nothing: while a canvas listens, look anyway. */
+let versionCheck = null;
+const VERSION_CHECK_MS = 1e3;
 function versionChanged() {
 	if (versionTimer) return;
 	versionTimer = setTimeout(() => {
@@ -9958,11 +9967,21 @@ function onVersion(fn) {
 	if (!indexWatcher) {
 		lastVersion = readVersion();
 		mkdirSync(pelotaHome(), { recursive: true });
-		indexWatcher = watch(pelotaHome(), (_e, name) => String(name ?? "").startsWith("pelota.json") && versionChanged());
+		indexWatcher = watch(pelotaHome(), (_e, name) => (name == null || String(name).startsWith("pelota.json")) && versionChanged());
 		indexWatcher.on("error", () => indexWatcher = null);
 	}
 	listeners.add(fn);
-	return () => listeners.delete(fn);
+	if (!versionCheck) {
+		versionCheck = setInterval(versionChanged, VERSION_CHECK_MS);
+		versionCheck.unref();
+	}
+	return () => {
+		listeners.delete(fn);
+		if (!listeners.size && versionCheck) {
+			clearInterval(versionCheck);
+			versionCheck = null;
+		}
+	};
 }
 
 // server/api.ts

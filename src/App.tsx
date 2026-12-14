@@ -4,6 +4,7 @@ import {
   ReactFlowProvider,
   useNodesInitialized,
   useReactFlow,
+  useOnViewportChange,
   type NodeTypes,
   type OnNodeDrag,
 } from '@xyflow/react'
@@ -26,6 +27,7 @@ import { PrimerNode } from './nodes/PrimerNode'
 import { SourceNode } from './nodes/SourceNode'
 import { isChanged } from './seen'
 import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, fitBoxes, useStore } from './store'
+import { canvasMoved } from './components/canvasMove'
 import { addFile, dropFolder, startSync, trySample } from './sync'
 import type { AppNode, PrimerNode as PrimerNodeType } from './types'
 
@@ -100,6 +102,12 @@ function Board() {
   const fresh = useStore((s) => s.boards.length <= 1) && nodes.length === 0
   const onNodesChange = useStore((s) => s.onNodesChange)
   const { screenToFlowPosition, getInternalNode, fitView, getViewport, setViewport } = useReactFlow<AppNode>()
+  // The one listener for the canvas moving: the menus fixed to the screen hear it through useOnCanvasMove
+  useOnViewportChange({ onStart: canvasMoved })
+  useEffect(() => {
+    // For the end-to-end tests, like primerStore: where the canvas is looking
+    if (import.meta.env.DEV) (window as unknown as { primerView: unknown }).primerView = { getViewport, setViewport }
+  }, [getViewport, setViewport])
   const pencilHistory = useRef<PencilHistory>(null)
   const clipboard = useRef<{ token: string; cards: ReturnType<typeof snapshotCards> } | null>(null)
   const pointer = useRef({ x: window.innerWidth / 2, y: window.innerHeight / 2 })

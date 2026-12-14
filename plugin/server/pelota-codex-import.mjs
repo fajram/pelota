@@ -4,6 +4,46 @@ import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 
+// src/model.ts
+/** A token is stored by name only: `$GITHUB_TOKEN`, read from the environment. Anything else may be the secret itself and is never written or shown. */
+/**
+* How a conversation's session is remembered: its id, never its path. Codex's is a file under the
+* home folder, and the layout this lands in is committed with a shared board.
+*/
+const sessionKey = (s) => s.includes("/") ? s.slice(s.lastIndexOf("/") + 1).replace(/\.jsonl?$/, "") : s;
+const isTokenRef = (t) => typeof t === "string" && /^\$[A-Za-z_]\w*$/.test(t);
+/** How wide a heading's column is at least, whatever its text (a post-it's width). */
+const HEADING_COLUMN = 160;
+/** A heading's height on the canvas. */
+const HEADING_H = 32;
+/** One 26px line per explicit break plus the heading's vertical padding. */
+const headingHeight = (text) => 32 + (text.split("\n").length - 1) * 26;
+/**
+* The heading a card is under: of the headings above it whose column it overlaps, the nearest.
+* A heading's column runs from its left edge across its width (at least HEADING_COLUMN), and down
+* to the next heading. Cards above every heading, or beside them, are under none.
+*/
+function headingOf(headings, card, cardW) {
+	let best;
+	for (const h of headings) {
+		const left = h.position.x;
+		const right = left + Math.max(h.width ?? 0, 160);
+		if (h.position.y > card.position.y || card.position.x + cardW <= left || card.position.x >= right) continue;
+		if (!best || h.position.y > best.position.y) best = h;
+	}
+	return best;
+}
+/** The file every box has: standing instructions agents read first. */
+const AGENTS_MD = "AGENTS.md";
+const boxesOf = (b) => b.nodes.filter((n) => n.type === "primer");
+function allBoxes(state) {
+	return state.boards.flatMap((board) => boxesOf(board).map((box) => ({
+		board,
+		box
+	})));
+}
+const childrenOf = (board, boxId) => board.nodes.filter((n) => n.parentId === boxId);
+
 // server/git.ts
 const git = (folder, args) => execFileSync("git", [
 	"--no-optional-locks",
@@ -98,41 +138,6 @@ function keepOutByDefault(folder) {
 		if (gitState(folder) === "untracked") keepOutOfGit(folder, true);
 	} catch {}
 }
-
-// src/model.ts
-/** A token is stored by name only: `$GITHUB_TOKEN`, read from the environment. Anything else may be the secret itself and is never written or shown. */
-const isTokenRef = (t) => typeof t === "string" && /^\$[A-Za-z_]\w*$/.test(t);
-/** How wide a heading's column is at least, whatever its text (a post-it's width). */
-const HEADING_COLUMN = 160;
-/** A heading's height on the canvas. */
-const HEADING_H = 32;
-/** One 26px line per explicit break plus the heading's vertical padding. */
-const headingHeight = (text) => 32 + (text.split("\n").length - 1) * 26;
-/**
-* The heading a card is under: of the headings above it whose column it overlaps, the nearest.
-* A heading's column runs from its left edge across its width (at least HEADING_COLUMN), and down
-* to the next heading. Cards above every heading, or beside them, are under none.
-*/
-function headingOf(headings, card, cardW) {
-	let best;
-	for (const h of headings) {
-		const left = h.position.x;
-		const right = left + Math.max(h.width ?? 0, 160);
-		if (h.position.y > card.position.y || card.position.x + cardW <= left || card.position.x >= right) continue;
-		if (!best || h.position.y > best.position.y) best = h;
-	}
-	return best;
-}
-/** The file every box has: standing instructions agents read first. */
-const AGENTS_MD = "AGENTS.md";
-const boxesOf = (b) => b.nodes.filter((n) => n.type === "primer");
-function allBoxes(state) {
-	return state.boards.flatMap((board) => boxesOf(board).map((box) => ({
-		board,
-		box
-	})));
-}
-const childrenOf = (board, boxId) => board.nodes.filter((n) => n.parentId === boxId);
 
 // server/errors.ts
 /** An error worth showing the person or the agent as it is (not a crash). */
@@ -543,7 +548,7 @@ const archivedCount = (folder) => {
 	return f.notes.length + f.cards.length;
 };
 /** A saved conversation of this session lies in the archive: it isn't saved onto the board again. */
-const archivedSession = (folder, session) => Object.values(rawMeta(folder)?.archived ?? {}).some((m) => m.session === session);
+const archivedSession = (folder, session) => Object.values(rawMeta(folder)?.archived ?? {}).some((m) => !!m.session && sessionKey(m.session) === sessionKey(session));
 /**
 * Move any other card's file to pelota/archive/<its subfolder>/, keeping its layout entry (id,
 * place, size, who signed it) in .board.json's `archived`. Returns its path inside the archive.
@@ -818,7 +823,7 @@ function readCard(folder, rel, id, layout, st, guide) {
 		size: st.size,
 		at: layout?.at ?? new Date(st.mtimeMs).toISOString(),
 		...layout?.by ? { by: layout.by } : {},
-		...layout?.session ? { session: layout.session } : {},
+		...layout?.session ? { session: sessionKey(layout.session) } : {},
 		...guide ? { guide: true } : {}
 	};
 	const dims = kind === "image" && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : diagram ? DIAGRAM_SIZE : SIZES[kind];
@@ -1213,7 +1218,7 @@ function readBox(entry, cache, now) {
 			...h ? { h } : {},
 			...by ? { by } : {},
 			...at ? { at } : {},
-			...session ? { session } : {},
+			...session ? { session: sessionKey(session) } : {},
 			...pin ? { pin } : {}
 		};
 		dirty = true;
@@ -1490,7 +1495,7 @@ const layoutOf = (n) => {
 		...sized && n.height !== void 0 ? { h: Math.round(n.height) } : {},
 		...f?.by ? { by: f.by } : {},
 		...f?.by && f.at ? { at: f.at } : {},
-		...f?.session ? { session: f.session } : {},
+		...f?.session ? { session: sessionKey(f.session) } : {},
 		...n.type !== "idea" && n.data.pinned ? { pin: true } : {}
 	};
 };
@@ -2244,7 +2249,8 @@ const fileName = (agent, at) => {
 	return `${agent} ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`;
 };
 /** Save (or update, for a resumed session) a conversation file in a box. */
-function saveConversation(boxId, agent, session, started, turns) {
+function saveConversation(boxId, agent, from, started, turns) {
+	const session = sessionKey(from);
 	if (!turns.some((t) => t.who === "You")) return null;
 	const md = toMarkdown(agent, started, turns);
 	if (archivedSession(findBox(readState(), boxId).box.data.folder, session)) return null;

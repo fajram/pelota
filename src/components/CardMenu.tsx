@@ -2,7 +2,8 @@
 // apply, Pin, Archive, Delete. With other cards of the board selected too, it acts on all of them.
 // And the small pin a pinned card shows in its corner.
 import { PinIcon } from '@primer/octicons-react'
-import { useOnViewportChange, useReactFlow } from '@xyflow/react'
+import { useReactFlow } from '@xyflow/react'
+import { useOnCanvasMove } from './canvasMove'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from '../store'
@@ -21,7 +22,7 @@ export function CardMenu({ id, selected, pinned, onEdit, editLabel = 'Edit', cop
   const list = useRef<HTMLDivElement>(null)
   const { deleteElements } = useReactFlow()
   // The canvas moves under it: close (React Flow keeps wheel events to itself, so this is its own signal)
-  useOnViewportChange({ onStart: () => setMenu(null) })
+  useOnCanvasMove(() => setMenu(null))
   useEffect(() => {
     if (!menu) return
     const close = (e: Event) => {

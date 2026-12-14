@@ -52,13 +52,15 @@ Select a few cards on the canvas first, and both work on just those.
 - **The ⋯ on a card** edits or opens it, copies its text, and pins, archives or
   deletes it.
 - **Archive** takes a card off the board and keeps its file in
-  `pelota/archive/`. The board's header says how many are archived, and **Restore**
-  puts any back where it was. Agents archive finished post-its, and can still search
+  `pelota/archive/`. The folder icon beside the board's title lists them, and
+  **Restore** puts any back where it was. Agents archive finished post-its, and can still search
   the archive.
 - **Pin** what should stay in view. A pinned card never fades, Tidy and Stack
   leave it where it is, and agents can't archive or remove it.
 - **What changed**: cards that changed since you last looked get a blue corner,
-  and the board says how many. Press a card, or the count, to mark it seen.
+  and a book with a blue dot appears beside the board's title. Press a card to
+  mark it seen, or the book for a list: a row takes you to its card, with **Clear**
+  and **Clear all**. The pin beside it lists the pinned cards, takes you to each, and can unpin them.
 - **Two agents at once**: an agent running on a board shows a green dot on its
   header, and each is told which files the other changed.
 - **AGENTS.md** is the folder's own: double-click it to write what every agent

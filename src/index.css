@@ -1063,11 +1063,28 @@ body.copying, body.copying * { cursor: copy !important; }
 .menu.card-menu { position: fixed; bottom: auto; min-width: 150px; z-index: 40; display: grid; }
 .archived-count { flex: none; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 500; color: var(--ink-3); cursor: pointer; }
 .archived-count:hover, .archived-count[aria-expanded='true'] { color: var(--ink); }
+/* The icons beside a board's title, the nav's size: changes (a book with a blue dot, like a running agent's green one), pinned, archived (a folder) */
+.head-icons { display: flex; flex: none; align-items: center; gap: 4px; align-self: center; height: 0; } /* no height of their own: coming in, they can't move the title, and they centre on its line */
+.head-icon { position: relative; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--ink-3); cursor: pointer; transition: color 120ms; }
+/* The pin's drawing sits low in its square: lifted a pixel so the three look level */
+.head-icon[data-kind='pinned'] svg { transform: translateY(-1px); }
+.head-icon.is-empty { color: color-mix(in srgb, var(--ink-3) 45%, transparent); } /* nothing in it yet: lighter */
+.head-icon:hover, .head-icon[aria-expanded='true'] { color: var(--ink); }
+.head-icon.has-new::after { content: ''; position: absolute; right: 0; top: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--card); }
+.count-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .menu.archive-list { position: fixed; bottom: auto; z-index: 40; width: 300px; max-height: 360px; overflow-y: auto; display: grid; gap: 2px; padding: 6px; }
 .archived-note { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; padding: 8px; border-radius: 6px; }
 .archived-note p { grid-column: 1 / -1; margin: 0; font-size: 13px; line-height: 18px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .archived-meta { font-size: 11px; color: var(--ink-3); }
-.menu.archive-list > .archived-meta { padding: 8px; }
+/* Changes and pinned: a row takes you to its card */
+.archived-note.is-link { cursor: pointer; }
+.archived-note.is-link:focus-visible { outline: 0; }
+.archived-note.is-link .archived-meta { transition: color 120ms; }
+.archived-note.is-link:hover .archived-meta, .archived-note.is-link:focus-visible .archived-meta { color: var(--ink); }
+.card-list-foot { position: sticky; bottom: -6px; display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 10px; margin-bottom: -6px; background: var(--card); border-radius: 0 0 10px 10px; }
+.menu .card-list-foot button { width: auto; padding: 0; font-size: 11px; color: var(--ink-3); background: none; }
+.menu .card-list-foot button:hover { color: var(--ink); background: none; }
+.menu.archive-list > .archived-meta { padding: 8px; white-space: pre-line; line-height: 16px; }
 .menu .archived-note button { width: auto; padding: 0; font-size: 11px; color: var(--ink-3); background: none; }
 .menu .archived-note button:hover { color: var(--ink); background: none; }
 
