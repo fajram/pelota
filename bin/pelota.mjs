@@ -5833,10 +5833,27 @@ function keepOutByDefault(folder) {
 // src/model.ts
 /** A token is stored by name only: `$GITHUB_TOKEN`, read from the environment. Anything else may be the secret itself and is never written or shown. */
 const isTokenRef = (t) => typeof t === "string" && /^\$[A-Za-z_]\w*$/.test(t);
+/** How wide a heading's column is at least, whatever its text (a post-it's width). */
+const HEADING_COLUMN = 160;
 /** A heading's height on the canvas. */
 const HEADING_H = 32;
 /** One 26px line per explicit break plus the heading's vertical padding. */
 const headingHeight = (text) => 32 + (text.split("\n").length - 1) * 26;
+/**
+* The heading a card is under: of the headings above it whose column it overlaps, the nearest.
+* A heading's column runs from its left edge across its width (at least HEADING_COLUMN), and down
+* to the next heading. Cards above every heading, or beside them, are under none.
+*/
+function headingOf(headings, card, cardW) {
+	let best;
+	for (const h of headings) {
+		const left = h.position.x;
+		const right = left + Math.max(h.width ?? 0, 160);
+		if (h.position.y > card.position.y || card.position.x + cardW <= left || card.position.x >= right) continue;
+		if (!best || h.position.y > best.position.y) best = h;
+	}
+	return best;
+}
 /** The file every box has: standing instructions agents read first. */
 const AGENTS_MD = "AGENTS.md";
 const boxesOf = (b) => b.nodes.filter((n) => n.type === "primer");
@@ -5861,6 +5878,7 @@ var PrimerError = class extends Error {};
 // server/place.ts
 const PAD$1 = 24;
 const HEADER = 64;
+const GAP$1 = 16;
 /** Post-its are squares, like FigJam's. Keep in step with NOTE_SIZE in src/store.ts. */
 const NOTE = 160;
 const estimateSize = (n) => {
@@ -5885,17 +5903,86 @@ const estimateSize = (n) => {
 		h: n.height ?? 260
 	};
 };
-/** First free slot in the box's grid; grows the box if it's full. */
-function place(board, boxId, node) {
+const rectOf = (n) => ({
+	...n.position,
+	...estimateSize(n)
+});
+/** What a card is, for keeping like with like: a post-it, a conversation, a document, an image, a link… */
+const kindOf$1 = (n) => n.type === "file" ? n.data.guide ? "guide" : n.data.kind : n.type;
+/** A heading that names a kind of card ("Conversations", "Documents") is where new ones of that kind go. */
+const HOME = {
+	conversation: /^(conversations?|chats?|sessions?)$/i,
+	text: /^(documents?|docs|files|notes? ?&? ?docs)$/i,
+	image: /^(images?|pictures?|screenshots?)$/i,
+	source: /^(links?|sources?|references?)$/i,
+	drawing: /^(sketch(es)?|drawings?)$/i
+};
+/** Under a heading: at the bottom of the cards in its column. */
+function below(board, boxId, heading, node) {
+	const heads = childrenOf(board, boxId).filter((n) => n.type === "heading");
+	const under = childrenOf(board, boxId).filter((n) => n.id !== node.id && n.type !== "heading" && headingOf(heads, n, estimateSize(n).w) === heading);
+	const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + estimateSize(heading).h - 8;
+	return {
+		x: heading.position.x,
+		y: bottom + GAP$1
+	};
+}
+/**
+* Where a card an agent adds goes, so a board fills in a way that makes sense:
+* 1. under the heading asked for (`heading`), or one named for its kind ("Conversations");
+* 2. beside its own kind: below the newest card of that kind, or, when the board ends there, at
+*    the top of a new column next to them (the highest free spot beside any of them), so a group
+*    fills the board's height before anything grows;
+* 3. with none of its kind yet, or no room beside them, the first free slot in reading order,
+*    growing the board downward when it's full.
+*/
+function place(board, boxId, node, heading) {
 	const box = board.nodes.find((n) => n.id === boxId);
 	const size = estimateSize(node);
-	const cell = 176;
-	const cols = Math.max(1, Math.floor(((box.width ?? 420) - PAD$1) / cell));
-	const taken = childrenOf(board, boxId).map((c) => ({
-		...c.position,
-		...estimateSize(c)
-	}));
+	const others = childrenOf(board, boxId).filter((n) => n.id !== node.id);
+	const taken = others.map(rectOf);
 	const free = (x, y) => !taken.some((t) => x < t.x + t.w + 12 && t.x < x + size.w + 12 && y < t.y + t.h + 12 && t.y < y + size.h + 12);
+	const width = box.width ?? 420;
+	const height = box.height ?? 260;
+	const inside = (x, y) => x >= PAD$1 && y >= HEADER && x + size.w + PAD$1 <= width && y + size.h + PAD$1 <= height;
+	const put = (position) => {
+		box.width = Math.max(width, position.x + size.w + PAD$1);
+		box.height = Math.max(height, position.y + size.h + PAD$1);
+		return {
+			...node,
+			parentId: boxId,
+			position
+		};
+	};
+	const kind = kindOf$1(node);
+	const home = heading ?? (HOME[kind] && others.find((n) => n.type === "heading" && HOME[kind].test(String(n.data.text ?? "").trim())));
+	if (home) return put(below(board, boxId, home, node));
+	const kin = others.filter((n) => kindOf$1(n) === kind).map(rectOf);
+	const newest = kin.at(-1);
+	if (newest) {
+		const under = {
+			x: newest.x,
+			y: newest.y + newest.h + GAP$1
+		};
+		if (free(under.x, under.y) && inside(under.x, under.y)) return put(under);
+		const spots = kin.flatMap((k) => [
+			{
+				x: k.x + k.w + GAP$1,
+				y: k.y
+			},
+			{
+				x: k.x,
+				y: k.y + k.h + GAP$1
+			},
+			{
+				x: k.x - size.w - GAP$1,
+				y: k.y
+			}
+		]).filter((p) => inside(p.x, p.y) && free(p.x, p.y)).sort((a, b) => a.y - b.y || a.x - b.x);
+		if (spots[0]) return put(spots[0]);
+	}
+	const cell = 176;
+	const cols = Math.max(1, Math.floor((width - PAD$1) / cell));
 	let position = {
 		x: PAD$1,
 		y: HEADER
@@ -5910,13 +5997,7 @@ function place(board, boxId, node) {
 			break search;
 		}
 	}
-	box.width = Math.max(box.width ?? 420, position.x + size.w + PAD$1);
-	box.height = Math.max(box.height ?? 260, position.y + size.h + PAD$1);
-	return {
-		...node,
-		parentId: boxId,
-		position
-	};
+	return put(position);
 }
 
 // server/home.ts
@@ -7853,8 +7934,10 @@ const stamp = (by) => ({
 	by: by.trim() || "Agent",
 	at: (/* @__PURE__ */ new Date()).toISOString()
 });
-function addNote(state, boxRef, text, by) {
+/** A post-it by an agent: under `headingRef` (a heading's text or id) when given, otherwise beside the other post-its. */
+function addNote(state, boxRef, text, by, headingRef) {
 	const ref = findBox(state, boxRef);
+	const heading = headingRef?.trim() ? findHeading(ref.board, ref.box.id, headingRef) : void 0;
 	const node = place(ref.board, ref.box.id, {
 		id: randomUUID(),
 		type: "idea",
@@ -7866,12 +7949,25 @@ function addNote(state, boxRef, text, by) {
 			text: text.trim(),
 			...stamp(by)
 		}
-	});
+	}, heading);
 	ref.board.nodes.push(node);
 	return {
 		ref,
-		id: node.id
+		id: node.id,
+		heading: heading?.data.text
 	};
+}
+const headingsIn = (board, boxId) => childrenOf(board, boxId).filter((n) => n.type === "heading");
+/** One of a board's headings, by id or text. */
+function findHeading(board, boxId, headingRef) {
+	const heads = headingsIn(board, boxId);
+	const want = headingRef.trim().toLowerCase();
+	const heading = heads.find((h) => h.id === headingRef) ?? heads.find((h) => h.data.text.trim().toLowerCase() === want);
+	if (!heading) {
+		const names = heads.map((h) => `"${h.data.text}"`).join(", ");
+		throw new PrimerError(names ? `No heading "${headingRef}" on this board. Its headings: ${names}.` : "This board has no headings yet. Add one with add_heading (only if the person wants sections).");
+	}
+	return heading;
 }
 /** Files from before post-its replaced the handoff log: turn recent entries into signed post-its. */
 function migrateLogs(state) {

@@ -22214,6 +22214,7 @@ function stack(cards, left, top, right, gap = 16) {
 // server/place.ts
 const PAD = 24;
 const HEADER = 64;
+const GAP$1 = 16;
 /** Post-its are squares, like FigJam's. Keep in step with NOTE_SIZE in src/store.ts. */
 const NOTE = 160;
 const estimateSize = (n) => {
@@ -22238,17 +22239,86 @@ const estimateSize = (n) => {
 		h: n.height ?? 260
 	};
 };
-/** First free slot in the box's grid; grows the box if it's full. */
-function place(board, boxId, node) {
+const rectOf = (n) => ({
+	...n.position,
+	...estimateSize(n)
+});
+/** What a card is, for keeping like with like: a post-it, a conversation, a document, an image, a link… */
+const kindOf$1 = (n) => n.type === "file" ? n.data.guide ? "guide" : n.data.kind : n.type;
+/** A heading that names a kind of card ("Conversations", "Documents") is where new ones of that kind go. */
+const HOME = {
+	conversation: /^(conversations?|chats?|sessions?)$/i,
+	text: /^(documents?|docs|files|notes? ?&? ?docs)$/i,
+	image: /^(images?|pictures?|screenshots?)$/i,
+	source: /^(links?|sources?|references?)$/i,
+	drawing: /^(sketch(es)?|drawings?)$/i
+};
+/** Under a heading: at the bottom of the cards in its column. */
+function below(board, boxId, heading, node) {
+	const heads = childrenOf(board, boxId).filter((n) => n.type === "heading");
+	const under = childrenOf(board, boxId).filter((n) => n.id !== node.id && n.type !== "heading" && headingOf(heads, n, estimateSize(n).w) === heading);
+	const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + estimateSize(heading).h - 8;
+	return {
+		x: heading.position.x,
+		y: bottom + GAP$1
+	};
+}
+/**
+* Where a card an agent adds goes, so a board fills in a way that makes sense:
+* 1. under the heading asked for (`heading`), or one named for its kind ("Conversations");
+* 2. beside its own kind: below the newest card of that kind, or, when the board ends there, at
+*    the top of a new column next to them (the highest free spot beside any of them), so a group
+*    fills the board's height before anything grows;
+* 3. with none of its kind yet, or no room beside them, the first free slot in reading order,
+*    growing the board downward when it's full.
+*/
+function place(board, boxId, node, heading) {
 	const box = board.nodes.find((n) => n.id === boxId);
 	const size = estimateSize(node);
-	const cell = 176;
-	const cols = Math.max(1, Math.floor(((box.width ?? 420) - PAD) / cell));
-	const taken = childrenOf(board, boxId).map((c) => ({
-		...c.position,
-		...estimateSize(c)
-	}));
+	const others = childrenOf(board, boxId).filter((n) => n.id !== node.id);
+	const taken = others.map(rectOf);
 	const free = (x, y) => !taken.some((t) => x < t.x + t.w + 12 && t.x < x + size.w + 12 && y < t.y + t.h + 12 && t.y < y + size.h + 12);
+	const width = box.width ?? 420;
+	const height = box.height ?? 260;
+	const inside = (x, y) => x >= PAD && y >= HEADER && x + size.w + PAD <= width && y + size.h + PAD <= height;
+	const put = (position) => {
+		box.width = Math.max(width, position.x + size.w + PAD);
+		box.height = Math.max(height, position.y + size.h + PAD);
+		return {
+			...node,
+			parentId: boxId,
+			position
+		};
+	};
+	const kind = kindOf$1(node);
+	const home = heading ?? (HOME[kind] && others.find((n) => n.type === "heading" && HOME[kind].test(String(n.data.text ?? "").trim())));
+	if (home) return put(below(board, boxId, home, node));
+	const kin = others.filter((n) => kindOf$1(n) === kind).map(rectOf);
+	const newest = kin.at(-1);
+	if (newest) {
+		const under = {
+			x: newest.x,
+			y: newest.y + newest.h + GAP$1
+		};
+		if (free(under.x, under.y) && inside(under.x, under.y)) return put(under);
+		const spots = kin.flatMap((k) => [
+			{
+				x: k.x + k.w + GAP$1,
+				y: k.y
+			},
+			{
+				x: k.x,
+				y: k.y + k.h + GAP$1
+			},
+			{
+				x: k.x - size.w - GAP$1,
+				y: k.y
+			}
+		]).filter((p) => inside(p.x, p.y) && free(p.x, p.y)).sort((a, b) => a.y - b.y || a.x - b.x);
+		if (spots[0]) return put(spots[0]);
+	}
+	const cell = 176;
+	const cols = Math.max(1, Math.floor((width - PAD) / cell));
 	let position = {
 		x: PAD,
 		y: HEADER
@@ -22263,15 +22333,8 @@ function place(board, boxId, node) {
 			break search;
 		}
 	}
-	box.width = Math.max(box.width ?? 420, position.x + size.w + PAD);
-	box.height = Math.max(box.height ?? 260, position.y + size.h + PAD);
-	return {
-		...node,
-		parentId: boxId,
-		position
-	};
+	return put(position);
 }
-const GAP$1 = 16;
 const MIN_W = 420;
 const MIN_H = 260;
 /**
@@ -24202,8 +24265,10 @@ function findNote(state, id) {
 	}
 	throw new PrimerError(`No post-it with id "${id}". Call get_board to see the board's post-its and their ids.`);
 }
-function addNote(state, boxRef, text, by) {
+/** A post-it by an agent: under `headingRef` (a heading's text or id) when given, otherwise beside the other post-its. */
+function addNote(state, boxRef, text, by, headingRef) {
 	const ref = findBox(state, boxRef);
+	const heading = headingRef?.trim() ? findHeading(ref.board, ref.box.id, headingRef) : void 0;
 	const node = place(ref.board, ref.box.id, {
 		id: randomUUID(),
 		type: "idea",
@@ -24215,11 +24280,12 @@ function addNote(state, boxRef, text, by) {
 			text: text.trim(),
 			...stamp(by)
 		}
-	});
+	}, heading);
 	ref.board.nodes.push(node);
 	return {
 		ref,
-		id: node.id
+		id: node.id,
+		heading: heading?.data.text
 	};
 }
 function updateNote(state, id, text, by) {
@@ -24287,23 +24353,23 @@ function addHeading(state, boxRef, text) {
 		existed: false
 	};
 }
-/** Move a post-it under a heading (by id or text), at the bottom of that heading's cards. */
-function moveNote(state, id, headingRef) {
-	const { board, node } = findNote(state, id);
-	const box = board.nodes.find((n) => n.id === node.parentId);
-	const heads = headingsIn(board, box.id);
+/** One of a board's headings, by id or text. */
+function findHeading(board, boxId, headingRef) {
+	const heads = headingsIn(board, boxId);
 	const want = headingRef.trim().toLowerCase();
 	const heading = heads.find((h) => h.id === headingRef) ?? heads.find((h) => h.data.text.trim().toLowerCase() === want);
 	if (!heading) {
 		const names = heads.map((h) => `"${h.data.text}"`).join(", ");
 		throw new PrimerError(names ? `No heading "${headingRef}" on this board. Its headings: ${names}.` : "This board has no headings yet. Add one with add_heading (only if the person wants sections).");
 	}
-	const under = childrenOf(board, box.id).filter((n) => n.id !== node.id && n.type !== "heading" && headingOf(heads, n, estimateSize(n).w) === heading);
-	const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + estimateSize(heading).h - 8;
-	node.position = {
-		x: heading.position.x,
-		y: bottom + 16
-	};
+	return heading;
+}
+/** Move a post-it under a heading (by id or text), at the bottom of that heading's cards. */
+function moveNote(state, id, headingRef) {
+	const { board, node } = findNote(state, id);
+	const box = board.nodes.find((n) => n.id === node.parentId);
+	const heading = findHeading(board, box.id, headingRef);
+	node.position = below(board, box.id, heading, node);
 	growTo(box, node.position.x + 160, node.position.y + 160);
 	return {
 		heading: heading.data.text,
@@ -24883,7 +24949,7 @@ const server = new McpServer({
 	"Do this before you finish a meaningful piece of work. Leave the board as it is after a question or a trivial change (a typo, a rename). Write down a next step only when the person asked for it or agreed to it: keep your own suggestions in your reply, and never record that nothing is planned. Change post-its others wrote only when they are clearly out of date.",
 	`Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${12} post-its, or ones unchanged for ${7} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
 	"Look at the board's images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail.",
-	"Some boards have headings (sections like Todo, In progress, Done); get_board lists post-its under them. Keep post-its under the right one: move_note when work starts or finishes, and after add_note when a new post-it belongs in a section. Add headings (add_heading) only when the person asks for sections.",
+	"Some boards have headings (sections like Todo, In progress, Done); get_board lists post-its under them. Keep post-its under the right one: pass add_note the heading a new post-it belongs under, and move_note one when its work starts or finishes. Add headings (add_heading) only when the person asks for sections.",
 	"To show a structure (architecture, a flow, states), write a Mermaid diagram into a board file (write_file, a .mmd file or a ```mermaid block in Markdown): its card draws it."
 ].join("\n") });
 /** The client's name, used to sign the post-its it writes. */
@@ -24944,15 +25010,16 @@ const noteText = string().min(1).max(600).describe("One short point: a decision,
 const byArg = string().max(60).optional().describe("Who is writing, e.g. \"Claude Code\". Defaults to this client.");
 server.registerTool("add_note", {
 	title: "Add a post-it",
-	description: "Add a post-it to a board: a decision, something learned, or a next step. Signed with your name.",
+	description: "Add a post-it to a board: a decision, something learned, or a next step. Signed with your name. On a board with headings, pass the heading it belongs under; without one it goes beside the other post-its.",
 	inputSchema: {
 		board: boxArg,
 		text: noteText,
+		heading: string().optional().describe("The heading to put it under (its text or id), on a board that has headings. get_board lists them."),
 		agent: byArg
 	}
-}, tool(({ board: box, text: note, agent }) => {
-	const { result } = mutate((s) => addNote(s, box, note, agent || clientName()));
-	return `Added a post-it to "${result.ref.box.data.title}" (id ${result.id}).`;
+}, tool(({ board: box, text: note, heading, agent }) => {
+	const { result } = mutate((s) => addNote(s, box, note, agent || clientName(), heading));
+	return `Added a post-it to "${result.ref.box.data.title}"${result.heading ? `, under "${result.heading}"` : ""} (id ${result.id}).`;
 }));
 server.registerTool("add_heading", {
 	title: "Add a heading",

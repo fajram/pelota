@@ -2008,6 +2008,39 @@ try {
     check(await until(() => page.locator('.heading h3', { hasText: 'Done' }).count().then((c) => c === 1)), 'headings an agent adds show on the canvas')
     const wrong = await call('move_note', { id: noteId, heading: 'Shipped' })
     check(wrong.error && wrong.text.includes('"Todo"') && wrong.text.includes('"Done"'), "a heading that isn't there says which ones are")
+    // add_note takes the heading, so a new post-it lands in its section in one step
+    const laned = await call('add_note', { board: 'Tip calculator', text: 'Lane test: straight under Todo', heading: 'todo' })
+    const lanedId = /\(id ([\w-]+)\)/.exec(laned.text)?.[1]
+    const lanedNote = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === lanedId)
+    check(!laned.error && laned.text.includes('under "Todo"') && lanedNote?.position.x === ht.x && lanedNote.position.y > ht.y, 'add_note with a heading puts the post-it under it, in one step')
+    const todoSection = (await call('get_board', { board: 'Tip calculator' })).text.split('### Todo')[1]?.split('\n### ')[0] ?? ''
+    const lanedWrong = await call('add_note', { board: 'Tip calculator', text: 'Lane test: nowhere', heading: 'Shipped' })
+    check(todoSection.includes(lanedId) && lanedWrong.error && !(await call('get_board', { board: 'Tip calculator' })).text.includes('Lane test: nowhere'), "and get_board lists it there; a heading that isn't there adds nothing")
+    await call('remove_note', { id: lanedId })
+    // Where agent-added cards go (server/place.ts): beside their own kind, filling the board's height before it grows
+    {
+      const { place } = await import('../server/place.ts')
+      const pb = { id: 'pb', type: 'primer', position: { x: 0, y: 0 }, width: 760, height: 620, data: {} }
+      const pboard = { id: 'pc', name: 'c', nodes: [pb] }
+      const put = (n, h) => {
+        const placed = place(pboard, 'pb', { id: `p${pboard.nodes.length}`, position: { x: 0, y: 0 }, ...n }, h)
+        pboard.nodes.push(placed)
+        return placed.position
+      }
+      const pnote = () => put({ type: 'idea', data: { text: 't' } })
+      const pconv = () => put({ type: 'file', width: 200, height: 132, data: { kind: 'conversation', name: 'c.md' } })
+      put({ type: 'file', width: 200, height: 132, data: { kind: 'text', guide: true, name: 'AGENTS.md' } })
+      const ns = [1, 2, 3, 4].map(pnote)
+      check(
+        ns[1].x === ns[0].x && ns[1].y === ns[0].y + 176 && ns[2].x === ns[0].x && ns[2].y === ns[1].y + 176 && ns[3].y === ns[0].y && ns[3].x === ns[0].x + 176 && pb.height === 620,
+        "an agent's post-its go one under another, then start a new column beside them at the top, without growing the board",
+      )
+      const cs = [pconv(), pnote(), pconv()]
+      check(Math.abs(cs[2].x - cs[0].x) <= 216 && Math.abs(cs[2].y - cs[0].y) <= 148 && cs[1].x === ns[3].x && cs[1].y === ns[3].y + 176, 'a new card goes beside its own kind: a conversation by the conversations, a post-it by the post-its')
+      pboard.nodes.push({ id: 'ph', type: 'heading', parentId: 'pb', position: { x: 2000, y: 64 }, width: 160, height: 32, data: { text: 'Conversations' } })
+      const homed = pconv()
+      check(homed.x === 2000 && homed.y > 64, 'on a board with a Conversations heading, a new conversation goes under it')
+    }
     // ⌘Z undoes the person's last step and keeps what an agent did since
     const todoAt = () => Object.values(heads()).find((h) => h.text === 'Todo')
     const t0 = { ...todoAt() }

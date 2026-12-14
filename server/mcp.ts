@@ -42,7 +42,7 @@ const server = new McpServer(
       'Do this before you finish a meaningful piece of work. Leave the board as it is after a question or a trivial change (a typo, a rename). Write down a next step only when the person asked for it or agreed to it: keep your own suggestions in your reply, and never record that nothing is planned. Change post-its others wrote only when they are clearly out of date.',
       `Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${TIDY_OVER} post-its, or ones unchanged for ${STALE_DAYS} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
       'Look at the board\'s images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail.',
-      'Some boards have headings (sections like Todo, In progress, Done); get_board lists post-its under them. Keep post-its under the right one: move_note when work starts or finishes, and after add_note when a new post-it belongs in a section. Add headings (add_heading) only when the person asks for sections.',
+      'Some boards have headings (sections like Todo, In progress, Done); get_board lists post-its under them. Keep post-its under the right one: pass add_note the heading a new post-it belongs under, and move_note one when its work starts or finishes. Add headings (add_heading) only when the person asks for sections.',
       'To show a structure (architecture, a flow, states), write a Mermaid diagram into a board file (write_file, a .mmd file or a ```mermaid block in Markdown): its card draws it.',
     ].join('\n'),
   },
@@ -127,12 +127,13 @@ server.registerTool(
   'add_note',
   {
     title: 'Add a post-it',
-    description: 'Add a post-it to a board: a decision, something learned, or a next step. Signed with your name.',
-    inputSchema: { board: boxArg, text: noteText, agent: byArg },
+    description:
+      'Add a post-it to a board: a decision, something learned, or a next step. Signed with your name. On a board with headings, pass the heading it belongs under; without one it goes beside the other post-its.',
+    inputSchema: { board: boxArg, text: noteText, heading: z.string().optional().describe("The heading to put it under (its text or id), on a board that has headings. get_board lists them."), agent: byArg },
   },
-  tool(({ board: box, text: note, agent }: { board: string; text: string; agent?: string }) => {
-    const { result } = mutate((s) => addNote(s, box, note, agent || clientName()))
-    return `Added a post-it to "${result.ref.box.data.title}" (id ${result.id}).`
+  tool(({ board: box, text: note, heading, agent }: { board: string; text: string; heading?: string; agent?: string }) => {
+    const { result } = mutate((s) => addNote(s, box, note, agent || clientName(), heading))
+    return `Added a post-it to "${result.ref.box.data.title}"${result.heading ? `, under "${result.heading}"` : ''} (id ${result.id}).`
   }),
 )
 

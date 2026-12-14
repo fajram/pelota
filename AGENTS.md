@@ -81,8 +81,8 @@ no content (see Storage). It has:
    `text` node (`## Todo`) in `board.canvas`, whose text and place win when read. A heading holds the
    cards below it in its column (`headingOf` in `src/model.ts`), and `get_board` lists post-its under
    their headings (with ids). Agents use `add_heading` (the first below the cards, the next ones to its
-   right, as lanes; same text reuses it) and `move_note` (to the bottom of a heading's cards), both in
-   `server/ops.ts`. Arrange and Stack leave headings where they are. Not built yet: Arrange by heading,
+   right, as lanes; same text reuses it), `add_note` with a `heading` (a new post-it straight into its section) and
+   `move_note` (to the bottom of a heading's cards), all in `server/ops.ts`. Arrange and Stack leave headings where they are. Not built yet: Arrange by heading,
    straight pencil lines (see Headings.md on the board). Selected headings keep their ink and get a thin outline. Enter and
    Shift-Enter add lines, clicking away saves, and Escape cancels. Width follows the longest line. Dimensions are measured
    on the canvas and saved so agents can place notes below the whole heading. Multiline text also
@@ -431,7 +431,12 @@ over: `server/migrate.ts` (`~/.primer` → `~/.pelota`, `~/Primer` → `~/Pelota
 
 - **Ideas and sources in a board are React Flow child nodes** (`parentId`),
   positioned relative to the board. Agent-added cards are placed by
-  `place()` in `server/ops.ts` (first free grid slot; grows the board).
+  `place()` in `server/place.ts`: under the heading asked for (`add_note`'s `heading`) or one named for
+  the card's kind (a saved conversation under "Conversations", `HOME`); otherwise beside its own kind,
+  below the newest one or, where the board ends, at the top of a new column next to them, so a group
+  fills the board's height before anything grows; with none of its kind or no room, the first free
+  slot in reading order, growing the board downward. Not built yet: a heading's cards wrapping into
+  a second column.
 - **Stacking:** `bringToFront` (on pointer-down) gives each top-level item a
   band of 10,000 z-index layers, with its cards inside the band, so pressing a
   card lifts its whole board. `.board` has `isolation: isolate` so those layers

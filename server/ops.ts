@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { archivedCards, pathOfCard } from './folders.ts'
-import { estimateSize, NOTE, place } from './place.ts'
+import { below, estimateSize, NOTE, place } from './place.ts'
 import { resolve, sep } from 'node:path'
 import {
   allBoxes,
@@ -13,7 +13,6 @@ import {
   type NewSource,
   type PrimerState,
   type StoredNode,
-  headingOf,
   headingHeight,
   isTokenRef,
 } from '../src/model.ts'
@@ -66,11 +65,13 @@ export function findNote(state: PrimerState, id: string) {
   throw new PrimerError(`No post-it with id "${id}". Call get_board to see the board's post-its and their ids.`)
 }
 
-export function addNote(state: PrimerState, boxRef: string, text: string, by: string) {
+/** A post-it by an agent: under `headingRef` (a heading's text or id) when given, otherwise beside the other post-its. */
+export function addNote(state: PrimerState, boxRef: string, text: string, by: string, headingRef?: string) {
   const ref = findBox(state, boxRef)
-  const node = place(ref.board, ref.box.id, { id: randomUUID(), type: 'idea', position: { x: 0, y: 0 }, data: { text: text.trim(), ...stamp(by) } })
+  const heading = headingRef?.trim() ? findHeading(ref.board, ref.box.id, headingRef) : undefined
+  const node = place(ref.board, ref.box.id, { id: randomUUID(), type: 'idea', position: { x: 0, y: 0 }, data: { text: text.trim(), ...stamp(by) } }, heading)
   ref.board.nodes.push(node)
-  return { ref, id: node.id }
+  return { ref, id: node.id, heading: heading?.data.text }
 }
 
 export function updateNote(state: PrimerState, id: string, text: string, by: string) {
@@ -118,20 +119,24 @@ export function addHeading(state: PrimerState, boxRef: string, text: string) {
   return { ref, id: node.id, existed: false }
 }
 
-/** Move a post-it under a heading (by id or text), at the bottom of that heading's cards. */
-export function moveNote(state: PrimerState, id: string, headingRef: string) {
-  const { board, node } = findNote(state, id)
-  const box = board.nodes.find((n) => n.id === node.parentId)!
-  const heads = headingsIn(board, box.id)
+/** One of a board's headings, by id or text. */
+function findHeading(board: Board, boxId: string, headingRef: string) {
+  const heads = headingsIn(board, boxId)
   const want = headingRef.trim().toLowerCase()
   const heading = heads.find((h) => h.id === headingRef) ?? heads.find((h) => h.data.text.trim().toLowerCase() === want)
   if (!heading) {
     const names = heads.map((h) => `"${h.data.text}"`).join(', ')
     throw new PrimerError(names ? `No heading "${headingRef}" on this board. Its headings: ${names}.` : 'This board has no headings yet. Add one with add_heading (only if the person wants sections).')
   }
-  const under = childrenOf(board, box.id).filter((n) => n.id !== node.id && n.type !== 'heading' && headingOf(heads, n, estimateSize(n).w) === heading)
-  const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + estimateSize(heading).h - 8
-  node.position = { x: heading.position.x, y: bottom + 16 }
+  return heading
+}
+
+/** Move a post-it under a heading (by id or text), at the bottom of that heading's cards. */
+export function moveNote(state: PrimerState, id: string, headingRef: string) {
+  const { board, node } = findNote(state, id)
+  const box = board.nodes.find((n) => n.id === node.parentId)!
+  const heading = findHeading(board, box.id, headingRef)
+  node.position = below(board, box.id, heading, node)
   growTo(box, node.position.x + NOTE, node.position.y + NOTE)
   return { heading: heading.data.text, box }
 }
