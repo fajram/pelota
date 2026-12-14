@@ -10,6 +10,8 @@ const SAVE_DELAY_MS = 300
 const MAX_SAVE_WAIT_MS = 1000
 let pendingSince = 0
 const POLL_MS = 1500
+/** While the event stream is connected, every this many polls still runs (about 6 s). */
+const LIVE_POLL_EVERY = 4
 /** The newest version the server announced; applied as soon as nothing is pending. */
 let announced = 0
 const LAST_BOARD_KEY = 'primer-last-board'
@@ -52,6 +54,14 @@ function seeOwnEdits(nodes: AppNode[], prev: AppNode[]) {
 let localEdits = 0
 
 const json = (n: StoredNode) => JSON.stringify(storedFields(n))
+/** Two stored post-its that differ at most in `edited`, their file's time. */
+const sameButEdited = (a: string, b: string) => {
+  const bare = (s: string) => {
+    const n = JSON.parse(s) as { data: { edited?: string } }
+    return JSON.stringify({ ...n, data: { ...n.data, edited: undefined } })
+  }
+  return bare(a) === bare(b)
+}
 
 /** Said whenever the canvas can't reach Pelota's server (it stopped, or the Mac restarted). */
 export const NOT_RUNNING = "Pelota isn't running. Start it again with npx pelota, and your changes will save."
@@ -136,7 +146,8 @@ function applyBoard(state: PrimerState & { file?: string; root?: string }, board
       if (saved === json(n)) continue
       // A freshly written note acquires its file's mtime on refresh. Treating that
       // as an agent addition puts it into every undo step, even before the paste.
-      if (n.type === 'idea' && saved && json({ ...n, data: { ...n.data, edited: undefined } }) === saved) continue
+      // The same for one the person changed here (a pin): only its file's time differs from what was saved.
+      if (n.type === 'idea' && saved && sameButEdited(json(n), saved)) continue
       changed.set(n.id, now.get(n.id) ?? null)
     }
     for (const id of synced.keys()) if (!now.has(id)) changed.set(id, null)
@@ -236,8 +247,11 @@ export function flush(): Promise<void> {
 /** Pick up agents' changes when the person isn't mid-edit. */
 async function poll() {
   try {
+    const wasLive = live
     const { version: v } = await api<{ version: number }>('/version')
-    if (useStore.getState().offline) useStore.setState({ offline: false })
+    // With the stream up, its own reconnecting says the server is back; this look is only for versions
+    if (!wasLive && useStore.getState().offline) useStore.setState({ offline: false })
+    announced = Math.max(announced, v) // a save that's pending picks it up when it finishes
     if (v > version && !saveTimer && !inflight) await refresh()
   } catch {
     useStore.setState({ offline: true })
@@ -292,8 +306,10 @@ export async function startSync() {
     saveTimer = setTimeout(() => void flush(), SAVE_DELAY_MS)
   })
   listen()
+  // With the stream up, still look now and then: a version it never announced would otherwise wait for a reload
+  let ticks = 0
   setInterval(() => {
-    if (!live) void poll()
+    if (!live || ++ticks % LIVE_POLL_EVERY === 0) void poll()
   }, POLL_MS)
   window.addEventListener('beforeunload', () => void flush())
 }
@@ -485,3 +501,6 @@ export async function renameFile(id: string, name: string) {
   await reload()
   seeFile(id)
 }
+
+// For the end-to-end tests, like primerStore: what the canvas knows of the server's versions
+if (import.meta.env.DEV) (window as unknown as { primerSync: () => object }).primerSync = () => ({ version, announced, saving: !!saveTimer, inflight: !!inflight, localEdits, refreshSeq, refreshAfterSave, live })

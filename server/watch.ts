@@ -247,6 +247,9 @@ const listeners = new Set<(version: number) => void>()
 let indexWatcher: FSWatcher | null = null
 let lastVersion = 0
 let versionTimer: ReturnType<typeof setTimeout> | null = null
+/** macOS drops file notices when it's busy, and says nothing: while a canvas listens, look anyway. */
+let versionCheck: ReturnType<typeof setInterval> | null = null
+const VERSION_CHECK_MS = 1000
 
 function versionChanged() {
   if (versionTimer) return
@@ -265,9 +268,20 @@ export function onVersion(fn: (version: number) => void): () => void {
   if (!indexWatcher) {
     lastVersion = readVersion()
     mkdirSync(pelotaHome(), { recursive: true })
-    indexWatcher = watch(pelotaHome(), (_e, name) => String(name ?? '').startsWith('pelota.json') && versionChanged())
+    // A notice without a name may be the index too
+    indexWatcher = watch(pelotaHome(), (_e, name) => (name == null || String(name).startsWith('pelota.json')) && versionChanged())
     indexWatcher.on('error', () => (indexWatcher = null))
   }
   listeners.add(fn)
-  return () => listeners.delete(fn)
+  if (!versionCheck) {
+    versionCheck = setInterval(versionChanged, VERSION_CHECK_MS)
+    versionCheck.unref()
+  }
+  return () => {
+    listeners.delete(fn)
+    if (!listeners.size && versionCheck) {
+      clearInterval(versionCheck)
+      versionCheck = null
+    }
+  }
 }
