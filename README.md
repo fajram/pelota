@@ -1,55 +1,53 @@
 # ⚽️ Pelota
 
-Shared memory for Claude Code and Codex, on your Mac.
+**A local canvas where Claude Code and Codex pick up where you left off.**
 
-Each project gets a board: its AGENTS.md, post-its, files, sketches, links and
-past conversations, all saved as plain files in the project's folder. Both
-agents read the board when they start and keep its post-its current, so either
-one can pick up where the other stopped.
-
-[pelota.dev](https://www.pelota.dev) · [Changelog](https://www.pelota.dev/changelog)
-
-## Get started
+Sketch a screen. Drop in a screenshot. Select both and type “Build this.”
+When you come back tomorrow, the decisions, files and conversations are still
+there, right beside your code. Open either agent and it reads the same board.
 
 ```sh
 npx pelota
 ```
 
-Free and [MIT licensed](LICENSE). Runs on your Mac without a Pelota account. [Privacy and storage](https://www.pelota.dev/privacy).
+Free and [open source](LICENSE). Runs on macOS with Node.js 22+ and Claude Code or Codex. No Pelota account.
 
-To remove Pelota, run `npx pelota --uninstall`. Your boards stay in their folders.
+[![A checkout board shared by Claude Code and Codex, with the same post-its visible as Markdown files in Finder](https://www.pelota.dev/img/og.png)](https://www.pelota.dev/)
 
-Pelota opens in your browser at http://localhost:4417. The first time, it asks
-whether to start when you log in (Enter means yes), so you can close Terminal.
+[Watch the demo](https://www.pelota.dev/) · [Docs](https://www.pelota.dev/docs) · [Privacy and storage](https://www.pelota.dev/privacy) · [Changelog](https://www.pelota.dev/changelog)
 
-1. Drop a project folder on the canvas to make it a board, or double-click the
-   canvas for a new one. Or press **Try a sample board** for a small project
-   with a next step waiting.
-2. Drag Claude Code or Codex from the toolbar onto the board. It opens in a
-   panel beside the canvas, in your project, with the board loaded (hold ⌥ for
-   a Terminal window). The first time also connects the agent to Pelota.
-3. Drag the other one on when you want a second opinion.
+## Try a handoff
 
-The first agent you open on a blank board for an existing project offers to
-map out the project in a few post-its. Say yes to see what the project does,
-where a feature lives in the code and how to try it. You can also start your
-own task and ask for the overview later.
+1. Click **Try a sample board** on the empty canvas. You get a working tip calculator with tests and a post-it from Claude Code proposing a 15% default.
+2. Edit the post-it to say **20%**. Drag Codex or Claude Code onto the board.
+3. Select the post-it. When **Ask Codex…** or **Ask Claude Code…** appears, type **“Build this and run the tests.”** Press Enter.
 
-With an agent running in the panel, select a screenshot, sketch or post-it.
-⌘-click to include more cards from the same board. When **Ask Claude Code…** or
-**Ask Codex…** appears, start typing and press Enter to send. On a post-it
-that says “Default tip is 15%”, try “Actually, 20%” to edit the note or
-“Build this” to change the app. Escape returns to the canvas without submitting the draft.
-Click blank canvas space to use single-letter shortcuts again.
+You never typed “20%” in the prompt. The agent picked it up from the post-it you edited.
+
+## Bring your own project
+
+Drop a project folder onto the canvas and drag an agent onto the board. It opens
+in your project, in a panel beside the canvas. Hold ⌥ while dropping to use Terminal.
+The first time, Pelota connects the agent and offers to map out the project
+in a few post-its. You can see where a feature lives and how to try it, or
+skip the overview and go straight to work.
+
+With an agent in the panel, ⌘-click to select multiple cards on the same board.
+Try “What changed here?” or “Make this post-it shorter.” Escape returns to
+the canvas without sending your draft. Click blank canvas space to use
+single-letter shortcuts again.
+
+Pelota opens at [localhost:4417](http://localhost:4417). On first launch, it
+asks whether to start when you log in. Press Enter for yes.
 
 ## Commands
 
 | Claude Code     | Codex           | What it does                                                                            |
 | --------------- | --------------- | --------------------------------------------------------------------------------------- |
-| `/pelota:tidy`  | `$pelota-tidy`  | Saves what changed as post-its, archives what's done, and lines the cards up in a grid. |
+| `/pelota:tidy`  | `$pelota-tidy`  | Saves what changed as post-its, archives what's done, and groups cards by kind. |
 | `/pelota:stack` | `$pelota-stack` | Piles the post-its up, and stacks the other cards by kind.                              |
 
-Select a few cards on the canvas first, and both work on just those.
+Select two or more cards on one board to limit the layout changes to those cards.
 
 ## On the canvas
 
@@ -95,10 +93,23 @@ Select a few cards on the canvas first, and both work on just those.
 
 Choose **⋯ → Show in Finder** on a post-it to see its Markdown file. Edit it in your editor and watch the card update.
 
-Every card is a file in your project's `pelota/` folder. Changes from agents, editors, Finder and git show up on the canvas
+Your board lives alongside your code. Uninstall Pelota and you keep the files.
+
+```text
+checkout-web/
+├── AGENTS.md
+└── pelota/
+    ├── notes/
+    │   └── receipts-next.md
+    ├── sketches/
+    ├── conversations/
+    └── board.canvas
+```
+
+Changes from agents, editors, Finder and git show up on the canvas
 right away. Deleting a card moves its file to the Trash, and Undo brings it
 back. When two people change the same board, Pelota merges the layout after a
-git pull or merge. `~/.pelota` only remembers which folders are boards and where they sit.
+git pull or merge. Pelota keeps its local index and settings in `~/.pelota`.
 
 **Git.** A board new to a git project starts out of git, so `git add -A` can't
 share it by accident. To share it with your team, click the folder on the
