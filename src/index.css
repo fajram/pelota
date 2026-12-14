@@ -1068,7 +1068,7 @@ body.copying, body.copying * { cursor: copy !important; }
 .archived-note p { grid-column: 1 / -1; margin: 0; font-size: 13px; line-height: 18px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .archived-meta { font-size: 11px; color: var(--ink-3); }
 .menu.archive-list > .archived-meta { padding: 8px; }
-.menu .archived-note button { width: auto; padding: 0; font-size: 12px; color: var(--ink-3); background: none; }
+.menu .archived-note button { width: auto; padding: 0; font-size: 11px; color: var(--ink-3); background: none; }
 .menu .archived-note button:hover { color: var(--ink); background: none; }
 
 /* ⌘ held: a drag that starts on a board's body draws a selection box (the press reaches the canvas);

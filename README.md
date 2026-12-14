@@ -52,8 +52,8 @@ Select a few cards on the canvas first, and both work on just those.
 - **The ⋯ on a card** edits or opens it, copies its text, and pins, archives or
   deletes it.
 - **Archive** takes a card off the board and keeps its file in
-  `pelota/archive/`. The board's header says how many are archived, and brings
-  any back where it was. Agents archive finished post-its, and can still search
+  `pelota/archive/`. The board's header says how many are archived, and **Restore**
+  puts any back where it was. Agents archive finished post-its, and can still search
   the archive.
 - **Pin** what should stay in view. A pinned card never fades, Tidy and Stack
   leave it where it is, and agents can't archive or remove it.

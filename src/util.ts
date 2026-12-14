@@ -49,6 +49,11 @@ const SAMPLE_TIP_KEY = 'pelota.sampleTipClosed'
 export const sampleTipClosed = () => localStorage.getItem(SAMPLE_TIP_KEY) === '1'
 export const closeSampleTip = () => localStorage.setItem(SAMPLE_TIP_KEY, '1')
 
+const START_TIP_KEY = 'pelota.startTipDone'
+/** The banner on a new board (drag an agent onto it) is over: closed, or an agent has been opened once. */
+export const startTipDone = () => localStorage.getItem(START_TIP_KEY) === '1'
+export const endStartTip = () => localStorage.setItem(START_TIP_KEY, '1')
+
 const KEPT_KEY = 'primer-kept-in-home'
 export const keptInHome = (): string[] => {
   try {

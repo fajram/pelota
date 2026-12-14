@@ -8,7 +8,7 @@ import { useFocusWhenVisible } from '../useFocusWhenVisible'
 import { ArchiveList } from '../components/ArchiveList'
 import { changedLine, useRunning } from '../running'
 import { boardGit, chooseFolder, keepOutOfGit, revealFolder, type GitState } from '../sync'
-import { closeSampleTip, folderName, keepInHome, keptInHome, sampleTipClosed } from '../util'
+import { closeSampleTip, endStartTip, folderName, keepInHome, keptInHome, sampleTipClosed, startTipDone } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
 import { useShallow } from 'zustand/react/shallow'
 import { changesIn } from '../seen'
@@ -62,6 +62,18 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   // The sample board says what to try, until an agent has been opened on it or the person closes that.
   const [tipClosed, setTipClosed] = useState(sampleTipClosed)
   const sampleTip = !!data.sample && !data.agents?.length && !tipClosed
+  // A new board says what comes next, once: drag an agent onto it. Shown while the board has no
+  // post-its and no agent has worked anywhere on this canvas; closed for good by its ×, or by the
+  // first agent (opened, running, or having signed a card).
+  const [startDone, setStartDone] = useState(startTipDone)
+  const agentsSeen = useStore((s) => s.nodes.some((n) => (n.type === 'primer' && !!n.data.agents?.length) || ((n.type === 'idea' || n.type === 'file') && !!n.data.by)))
+  const anyRunning = useRunning().length > 0
+  const hasNotes = useStore((s) => s.nodes.some((n) => n.parentId === id && n.type === 'idea'))
+  useEffect(() => {
+    // Remembered, so it stays away on a canvas where no agent has worked
+    if (agentsSeen || anyRunning) endStartTip()
+  }, [agentsSeen, anyRunning])
+  const startTip = !startDone && !agentsSeen && !anyRunning && !data.sample && !data.missing && !!data.folder && !askWhere && !hasNotes
   const fit = useStore((s) => {
     let w = 240
     let h = 140
@@ -146,6 +158,25 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
             onClick={() => {
               closeSampleTip()
               setTipClosed(true)
+            }}
+          >
+            <XIcon size={16} />
+          </button>
+        </div>
+      )}
+      {startTip && (
+        <div className="sample-tip start-tip nodrag" role="note">
+          <p>
+            <b>Next:</b> drag Claude Code or Codex onto this board.
+            <br />
+            It reads your project, and keeps what you decide together here.
+          </p>
+          <button
+            className="sample-tip-close"
+            aria-label="Close"
+            onClick={() => {
+              endStartTip()
+              setStartDone(true)
             }}
           >
             <XIcon size={16} />

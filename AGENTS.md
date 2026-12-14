@@ -13,6 +13,9 @@ the person's view of that memory. There is no in-app chat; don't add one.
 tips: one line in the middle (`.board-empty`) says to drop a project folder or
 double-click for a board, ending with **Try a sample board** (`server/sample.ts`, `/api/sample`: `~/Pelota/Tip calculator`,
 a tiny tested project in git with your post-it, Claude Code's next step (a default tip of 15%) and the conversation behind it, so a new person corrects a post-it and sees the agent build from their version; asked again, it shows the same board. A banner above the sample board, `.sample-tip`, says what to try: the one exception to no tips, shown only there (`data.sample`), closed with its × (`pelota.sampleTipClosed`) or once an agent is opened on the board), and dragging an agent onto a board connects it.
+A new board has the same kind of banner, `.start-tip`, with one line on what comes next (drag Claude Code or Codex onto it): only
+while the board has no post-its and no agent has worked on the canvas, never on the sample board or one still asking where it lives,
+and gone for good (`pelota.startTipDone`) with its × or the first agent that's opened, running or has signed a card.
 A canvas's first board, however it's made, is centred in view (`useNodesInitialized`, then `fitView`). Keep it that way: minimal copy, the canvas explains itself. Except on a fresh install (one empty canvas), a grey **Feedback** link sits at the bottom left: a new GitHub issue with the version filled in (`__PELOTA_VERSION__`, from `package.json` in `vite.config.ts`).
 
 **Serving.** `npm run dev` mounts the API into Vite. `bin/pelota.mjs` (bundled
@@ -191,13 +194,13 @@ post-its current (add decisions and next steps, update what changed).
 `pelota/archive/`, a folder no card reads (so older Pelotas ignore it). A post-it lies in it directly
 (front matter `archived`, and `x`/`y` for where it sat); any other card goes to a subfolder named like
 the one it came from (`archive/documents/…`), with when and its whole layout entry in `.board.json`'s
-`archived`, so **Bring back** returns the same card (id, place, size, signature, pin). Archived
+`archived`, so **Restore** returns the same card (id, place, size, signature, pin). Archived
 conversations stay out of git (`archive/conversations/` is added to `pelota/.gitignore`), and a
 session whose conversation is archived isn't saved onto the board again (`archivedSession`). It's
 "archived", not "done": some people keep a Done section on the board, and agents move finished
 post-its there instead when a board has one. Agents archive post-its only (`archive_note`); the
 person archives any card but AGENTS.md. The board's header says **N archived** (`data.archived`,
-`ArchiveList`): the list, the latest first, each with **Bring back**. `search` finds archived
+`ArchiveList`): the list, the latest first, each with **Restore**. `search` finds archived
 post-its and the text of archived documents and conversations, and `get_board` says how many there
 are. `remove_note` is for what was wrong. Split out any unfinished points first so they stay visible.
 

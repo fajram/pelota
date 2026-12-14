@@ -127,6 +127,60 @@ try {
   const sq = await page.locator('.idea', { hasText: 'Keep the old URLs' }).boundingBox()
   check(Math.round(sq.width) === Math.round(sq.height), 'post-its are square')
 
+    // A new board says what comes next, once: drag an agent onto it. Checked first, before the suite
+    // opens any agent: one running anywhere ends the banner for good.
+    {
+      const canvasesBefore = disk().boards.length
+      const ctx2 = await b.newContext({ viewport: { width: 1440, height: 900 } }) // its own localStorage: nothing closed yet
+      const p2 = await ctx2.newPage()
+      await p2.goto(URL)
+      await p2.waitForSelector('.react-flow__node')
+      await p2.locator('.board-switch').click()
+      await p2.locator('.board-menu .board-new').click()
+      await p2.waitForSelector('.board-empty')
+      const startTip = p2.locator('.start-tip')
+      // The first canvas has agents' post-its, which already ended the banner for this browser: start over on the empty one
+      check((await p2.evaluate(() => localStorage.getItem('pelota.startTipDone'))) === '1', "a canvas an agent has worked on ends the new-board banner for good")
+      await p2.evaluate(() => localStorage.removeItem('pelota.startTipDone'))
+      await p2.locator('.react-flow__pane').dblclick({ position: { x: 500, y: 400 } })
+      await p2.waitForTimeout(600)
+      await p2.keyboard.type('Banner board')
+      await p2.keyboard.press('Enter')
+      const bannerBox = p2.locator('.primer', { hasText: 'Banner board' })
+      await bannerBox.locator('button', { hasText: 'Keep in ~/Pelota' }).waitFor()
+      check((await startTip.count()) === 0, 'a board still asking where it lives has no banner yet')
+      await bannerBox.locator('button', { hasText: 'Keep in ~/Pelota' }).click()
+      check(
+        (await until(() => startTip.count().then((c) => c === 1))) && (await startTip.textContent()).includes('drag Claude Code or Codex onto this board'),
+        'a new board with no agent yet says what comes next: drag an agent onto it',
+      )
+      await startTip.locator('.sample-tip-close').click()
+      check((await startTip.count()) === 0 && (await p2.evaluate(() => localStorage.getItem('pelota.startTipDone'))) === '1', 'its × closes it for good')
+      await p2.evaluate(() => localStorage.removeItem('pelota.startTipDone'))
+      await p2.reload()
+      await p2.waitForSelector('.react-flow__pane')
+      if (!(await until(() => bannerBox.count().then((c) => c === 1), 3000))) {
+        await p2.locator('.board-switch').click()
+        await p2.locator('.board-row').last().locator('button[role="menuitemradio"]').click()
+      }
+      await startTip.waitFor()
+      await call('add_note', { board: 'Banner board', text: 'An agent was here' })
+      check(
+        (await until(() => startTip.count().then((c) => c === 0))) && (await until(() => p2.evaluate(() => localStorage.getItem('pelota.startTipDone') === '1'))),
+        'and it goes once an agent has worked on the canvas, remembered from then on',
+      )
+      // Leave things as they were: back to the first canvas, and the one made here deleted
+      await p2.locator('.board-switch').click()
+      await p2.locator('.board-row').first().locator('button[role="menuitemradio"]').click()
+      await p2.locator('.board-switch').click()
+      const madeRow = p2.locator('.board-row:not(.is-current)').last()
+      await madeRow.hover()
+      p2.once('dialog', (d) => d.accept())
+      await madeRow.locator('.board-delete').click()
+      await until(() => disk().boards.length === canvasesBefore)
+      await ctx2.close()
+    }
+
   // 1. The person adds an idea → saved to disk
   const sb = await box('Website relaunch').boundingBox()
   await page.mouse.dblclick(sb.x + 300, sb.y + sb.height - 40)
@@ -1807,6 +1861,7 @@ try {
     await mergeBox.locator('.archived-count').evaluate((el) => el.click())
     const doneNote = page.locator('.archive-list .archived-note', { hasText: 'Ship the importer' })
     await doneNote.waitFor()
+    check((await doneNote.locator('button').textContent()) === 'Restore' && (await doneNote.locator('button').evaluate((b) => getComputedStyle(b).fontSize)) === (await doneNote.locator('.archived-meta').evaluate((m) => getComputedStyle(m).fontSize)), 'each archived card has Restore, the same size as the line beside it')
     await doneNote.locator('button').evaluate((el) => el.click())
     check((await until(() => ship.count().then((c) => c === 1), 8000)) && (await until(() => mergeBox.locator('.archived-count').count().then((c) => c === 0))) && readdirSync(doneDir).length === 0, 'its list brings an archived post-it back onto the board')
     await page.keyboard.press('Escape')
@@ -1882,7 +1937,7 @@ try {
     const specRow = page.locator('.archive-list .archived-note', { hasText: 'Spec.md' })
     await specRow.waitFor()
     await specRow.locator('button').evaluate((el) => el.click())
-    check((await until(() => spec.count().then((c) => c === 1), 8000)) && layoutNow().cards['pelota/documents/Spec.md']?.id === specId && layoutNow().cards['pelota/documents/Spec.md']?.pin === true && !layoutNow().archived, 'Bring back returns the same card: its id, its pin, its file where it was')
+    check((await until(() => spec.count().then((c) => c === 1), 8000)) && layoutNow().cards['pelota/documents/Spec.md']?.id === specId && layoutNow().cards['pelota/documents/Spec.md']?.pin === true && !layoutNow().archived, 'Restore returns the same card: its id, its pin, its file where it was')
     await page.keyboard.press('Escape')
   }
 

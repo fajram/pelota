@@ -1,5 +1,5 @@
 // "12 archived" on a board's header: its archived cards (pelota/archive/), the latest first, each
-// with Bring back. They're archived on the canvas (Archive in a card's ⋯ menu) or by agents (archive_note).
+// with Restore. They're archived on the canvas (Archive in a card's ⋯ menu) or by agents (archive_note).
 import { useOnViewportChange } from '@xyflow/react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -68,7 +68,7 @@ export function ArchiveList({ box, count }: { box: string; count: number }) {
                 <span className="archived-meta">
                   {n.kind === 'note' ? shortAgent(n.by ?? 'You') : KIND[n.kind] ?? 'File'} · archived {ago(n.archived)}
                 </span>
-                <button onClick={() => bringBack(box, n.file).catch(fail)}>Bring back</button>
+                <button onClick={() => bringBack(box, n.file).catch(fail)}>Restore</button>
               </div>
             ))}
             {notes && !notes.length && <span className="archived-meta">Nothing here anymore.</span>}
