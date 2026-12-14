@@ -1,6 +1,6 @@
 // Where agent-added cards go inside a board: the first free slot in its grid.
 import { childrenOf, headingOf, HEADING_H, type Board, type StoredNode } from '../src/model.ts'
-import { pack, stack, tidy } from '../src/tidy.ts'
+import { byKind, mixedKinds, stack, tidy } from '../src/tidy.ts'
 
 const PAD = 24
 const HEADER = 64
@@ -105,21 +105,28 @@ const MIN_W = 420
 const MIN_H = 260
 
 /**
- * Tidy a whole board: the same masonry as Tidy on the canvas (src/tidy.ts), in reading order with
- * AGENTS.md first, as many columns as fit the board's width. The board grows to fit, and its height
- * fits them. With `only` (the cards the person selected on the canvas), just those, where they are,
- * exactly as Tidy does there. Returns how many cards moved.
+ * Tidy a whole board: like with like, a band of masonry columns per kind of card (`byKind` in
+ * src/tidy.ts: AGENTS.md at the top left, post-its first, saved conversations last), each in its
+ * reading order, in the board's width. Headings stay as they are, with the cards under them: they
+ * only move down, together, when the cards above need the room. The board grows to fit, and its
+ * height fits them. With `only` (the cards the person selected on the canvas), just those, where
+ * they are, exactly as Tidy does there. Returns how many cards moved.
  */
 export function arrange(board: Board, boxId: string, only?: Set<string>): number {
   const box = board.nodes.find((n) => n.id === boxId)!
-  // Headings stay where they are (arranging by heading comes later)
-  // and so do pinned cards: the person put them there
-  const cards = childrenOf(board, boxId).filter((n) => n.type !== 'heading' && !(n.data as { pinned?: boolean }).pinned && (!only || only.has(n.id)))
+  const all = childrenOf(board, boxId)
+  const heads = all.filter((n) => n.type === 'heading')
+  const under = (n: StoredNode) => !!headingOf(heads, n, estimateSize(n).w)
+  const kinded = (n: StoredNode) => ({ id: n.id, type: n.type, data: n.data as { kind?: string; guide?: boolean }, x: n.position.x, y: n.position.y, ...estimateSize(n) })
+  // Pinned cards stay: the person put them there
+  let cards = all.filter((n) => n.type !== 'heading' && !(n.data as { pinned?: boolean }).pinned && (!only || only.has(n.id)))
   if (!cards.length) return 0
-  const rects = cards.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, ...estimateSize(n) }))
   if (only) {
     if (cards.length < 2) return 0
-    const at = tidy(rects, GAP)
+    // As on the canvas: loose cards of different kinds are grouped, and the ones under a heading stay
+    const loose = cards.filter((n) => !under(n))
+    if (loose.length >= 2 && loose.length < cards.length && mixedKinds(loose.map(kinded))) cards = loose
+    const at = tidy(cards.map(kinded), GAP)
     let moved = 0
     for (const n of cards) {
       const p = at.get(n.id)!
@@ -131,20 +138,30 @@ export function arrange(board: Board, boxId: string, only?: Set<string>): number
     }
     return moved
   }
-  const colW = Math.max(...rects.map((r) => r.w))
-  const inner = (box.width ?? 420) - PAD * 2
-  const guide = cards.find((n) => n.type === 'file' && n.data.guide)?.id
-  const at = pack(rects, PAD, HEADER, Math.floor((inner + GAP) / (colW + GAP)), guide)
+  // A heading's cards go with it, pinned ones too
+  const held = all.filter((n) => n.type !== 'heading' && under(n))
+  cards = cards.filter((n) => !under(n))
   let moved = 0
-  let right = 0
-  let bottom = HEADER
+  // Loose pinned cards stay where they are, and the others are laid out around them
+  const pinned = all.filter((n) => n.type !== 'heading' && (n.data as { pinned?: boolean }).pinned && !under(n)).map((n) => ({ x: n.position.x, y: n.position.y, ...estimateSize(n) }))
+  const r = byKind(cards.map(kinded), PAD, HEADER, (box.width ?? 420) - PAD * 2, GAP, pinned)
   for (const n of cards) {
-    const p = at.get(n.id)!
+    const p = r.at.get(n.id)!
     if (n.position.x !== p.x || n.position.y !== p.y) moved++
     n.position = p
+  }
+  // The sections below make room, each heading with its cards
+  const down = heads.length && cards.length ? r.bottom + GAP * 2 - Math.min(...heads.map((h) => h.position.y)) : 0
+  if (down > 0) {
+    for (const n of [...heads, ...held]) n.position = { x: n.position.x, y: n.position.y + down }
+    moved += held.length
+  }
+  let right = 0
+  let bottom = HEADER
+  for (const n of all) {
     const { w, h } = estimateSize(n)
-    right = Math.max(right, p.x + w)
-    bottom = Math.max(bottom, p.y + h)
+    right = Math.max(right, n.position.x + w)
+    bottom = Math.max(bottom, n.position.y + h)
   }
   // Asked for by the person, so the board may shrink to its cards' height (it keeps its width).
   box.width = Math.max(box.width ?? 420, right + PAD)

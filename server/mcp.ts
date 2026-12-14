@@ -252,7 +252,7 @@ server.registerTool(
   'arrange_board',
   {
     title: 'Arrange a board',
-    description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in tidy columns (masonry, the same as Tidy on the canvas), keeping their reading order, with AGENTS.md first. When the person has two or more cards selected on the board in Pelota, only those are tidied, where they are. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
+    description: "Tidy up a board's layout, like Figma's Tidy up: lay its cards out in tidy columns (masonry, the same as Tidy on the canvas), like with like: AGENTS.md at the top left, then the post-its, documents, images and sketches, links, and saved conversations last, each kind in its own reading order. Headings and the post-its under them stay as they are (they only move down together if the cards above need the room). When the person has two or more cards selected on the board in Pelota, only those are tidied, where they are. Only when the person asks (e.g. /pelota:tidy): they may have placed cards on purpose. It changes positions only.",
     inputSchema: { board: boxArg },
     annotations: { idempotentHint: true },
   },

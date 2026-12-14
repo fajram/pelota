@@ -1,10 +1,10 @@
 import type { NodeChangeset, XYPosition } from '@xyflow/react'
 import { create } from 'zustand'
 import type { AppNode, DrawingNode, HeadingNode, IdeaNode, PrimerData, PrimerNode, SourceData, SourceNode } from './types'
-import { HEADING_H } from './model'
+import { HEADING_H, headingOf } from './model'
 import { newId } from './util'
 import { loadSeen, saveSeen, snapshot, type Seen } from './seen'
-import { BOARD_GAP, TIDY_GAP, stack, tidy } from './tidy'
+import { BOARD_GAP, TIDY_GAP, mixedKinds, stack, tidy } from './tidy'
 import { loadAgentsIn, saveAgentsIn, type AgentsIn } from './panel'
 
 
@@ -316,13 +316,20 @@ export const useStore = create<Store>()((set, get) => ({
   tidySelection: () => {
     const before = get().nodes
     // Pinned post-its stay where the person put them
-    const cards = tidyable(before)?.filter((n) => !isPinned(n))
+    let cards = tidyable(before)?.filter((n) => !isPinned(n))
     if (!cards || cards.length < 2) return false
     const boards = cards[0]!.type === 'primer'
+    const widthOf = (n: AppNode) => n.measured?.width ?? n.width ?? (n.type === 'primer' ? 420 : DEFAULT_SIZE[n.type].w)
+    if (!boards) {
+      // Different kinds of loose card are grouped by kind; headings and the cards under them stay as they are then
+      const heads = before.filter((n) => n.type === 'heading' && n.parentId === cards![0]!.parentId).map((h) => ({ position: h.position, width: widthOf(h) }))
+      const loose = cards.filter((n) => n.type !== 'heading' && !headingOf(heads, n, widthOf(n)))
+      if (loose.length >= 2 && loose.length < cards.length && mixedKinds(loose as { type: string; data: { kind?: string; guide?: boolean } }[])) cards = loose
+    }
     const at = tidy(
       cards.map((n) => {
         const d = n.type === 'primer' ? { w: 420, h: 260 } : DEFAULT_SIZE[n.type]
-        return { id: n.id, x: n.position.x, y: n.position.y, w: n.measured?.width ?? n.width ?? d.w, h: n.measured?.height ?? n.height ?? d.h }
+        return { id: n.id, type: n.type, data: n.data as { kind?: string; guide?: boolean }, x: n.position.x, y: n.position.y, w: n.measured?.width ?? n.width ?? d.w, h: n.measured?.height ?? n.height ?? d.h }
       }),
       boards ? BOARD_GAP : TIDY_GAP,
     )
