@@ -9555,6 +9555,13 @@ let wanted = /* @__PURE__ */ new Set();
 */
 let following = false;
 let again = false;
+/** PELOTA_TRACE: what the watcher did and when, in trace.log beside the index (for a test that fails now and then). */
+const trace = (line) => {
+	if (!process.env.PELOTA_TRACE) return;
+	try {
+		appendFileSync(join(pelotaHome(), "trace.log"), `${(/* @__PURE__ */ new Date()).toISOString()} ${line}\n`);
+	} catch {}
+};
 async function followMissing() {
 	if (following) {
 		again = true;
@@ -9564,6 +9571,7 @@ async function followMissing() {
 	again = false;
 	try {
 		const gone = allBoxes(readState()).filter((b) => b.box.data.missing && !b.box.data.folder.startsWith(workspaceRoot() + sep));
+		trace(`followMissing: ${gone.length} missing ${gone.map((g) => g.box.data.folder).join(", ")}`);
 		if (!gone.length) return;
 		await new Promise((r) => setTimeout(r, 1500));
 		const shown = new Set(boardFolders());
@@ -9581,12 +9589,14 @@ async function followMissing() {
 			};
 			const moved = (await foldersNamed(basename(folder))).filter((f) => !shown.has(f) && title(f) !== null);
 			const to = moved.find((f) => title(f) === box.data.title) ?? (moved.length === 1 ? moved[0] : void 0);
+			trace(`followMissing: ${folder} → ${to ?? "nowhere"} (candidates ${moved.join(", ") || "none"})`);
 			if (to) setFolder(box.id, to);
 			else mutate((s) => {
 				for (const b of s.boards) b.nodes = b.nodes.filter((n) => n.id !== box.id && n.parentId !== box.id);
 			});
 		}
-	} catch {
+	} catch (e) {
+		trace(`followMissing failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
 		setTimeout(() => void followMissing(), 2e3).unref();
 	} finally {
 		following = false;
@@ -9601,9 +9611,12 @@ function changed(name) {
 	if (timer) clearTimeout(timer);
 	timer = setTimeout(() => {
 		timer = null;
+		trace(`changed: ${name ?? "?"}`);
 		try {
 			syncFromDisk();
-		} catch {}
+		} catch (e) {
+			trace(`syncFromDisk failed: ${e instanceof Error ? e.message : String(e)}`);
+		}
 		ensureWatching();
 		followMissing();
 	}, 60);
