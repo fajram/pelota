@@ -15,6 +15,7 @@ import {
   type StoredNode,
   headingOf,
   headingHeight,
+  isTokenRef,
 } from '../src/model.ts'
 
 export { PrimerError } from './errors.ts'
@@ -309,6 +310,11 @@ export function applyPatch(state: PrimerState, boardId: string, upserts: StoredN
       if (n.type === 'primer') {
         const { folder, missing, conflict, newer, sample, archived, workspace, agents } = old?.type === 'primer' ? old.data : { folder: '', missing: undefined, conflict: undefined, newer: undefined, sample: undefined, archived: undefined, workspace: undefined, agents: undefined }
         return { ...n, data: { title: n.data.title, folder, ...(missing ? { missing } : {}), ...(conflict ? { conflict } : {}), ...(newer ? { newer } : {}), ...(sample ? { sample } : {}), ...(archived ? { archived } : {}), ...(workspace ? { workspace } : {}), ...(agents ? { agents } : {}) } }
+      }
+      // A token that isn't a $NAME may be the secret itself (typed or pasted on the canvas): never kept
+      if (n.type === 'source' && n.data.kind === 'mcp' && n.data.token !== undefined && !isTokenRef(n.data.token)) {
+        const { token: _secret, ...rest } = n.data
+        return { ...n, data: rest }
       }
       // A file card's data is the server's, except the pin, which is the person's to set
       if (n.type === 'file' && old?.type === 'file') {

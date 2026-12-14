@@ -1,7 +1,7 @@
 // Watch every board's folder while Pelota runs, so a file dropped in from Finder, an edit in
 // an editor, or a git pull shows on the canvas at once; and watch the index, so the canvas hears
 // about every new version (its own saves, agents' MCP writes, folder changes) as it happens.
-import { existsSync, mkdirSync, readdirSync, readFileSync, watch, type FSWatcher } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, watch, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
 import { allBoxes } from '../src/model.ts'
@@ -24,6 +24,16 @@ let wanted = new Set<string>()
  */
 let following = false
 let again = false
+/** PELOTA_TRACE: what the watcher did and when, in trace.log beside the index (for a test that fails now and then). */
+const trace = (line: string) => {
+  if (!process.env.PELOTA_TRACE) return
+  try {
+    appendFileSync(join(pelotaHome(), 'trace.log'), `${new Date().toISOString()} ${line}\n`)
+  } catch {
+    // tracing never gets in the way
+  }
+}
+
 async function followMissing(): Promise<void> {
   // One at a time; a change while one runs gets another look once it's done
   if (following) {
@@ -34,6 +44,7 @@ async function followMissing(): Promise<void> {
   again = false
   try {
     const gone = allBoxes(readState()).filter((b) => b.box.data.missing && !b.box.data.folder.startsWith(workspaceRoot() + sep))
+    trace(`followMissing: ${gone.length} missing ${gone.map((g) => g.box.data.folder).join(', ')}`)
     if (!gone.length) return
     await new Promise((r) => setTimeout(r, 1500)) // not mid-way through a git checkout or a copy
     const shown = new Set(boardFolders())
@@ -51,14 +62,16 @@ async function followMissing(): Promise<void> {
       }
       const moved = (await foldersNamed(basename(folder))).filter((f) => !shown.has(f) && title(f) !== null)
       const to = moved.find((f) => title(f) === box.data.title) ?? (moved.length === 1 ? moved[0] : undefined)
+      trace(`followMissing: ${folder} → ${to ?? 'nowhere'} (candidates ${moved.join(', ') || 'none'})`)
       if (to) setFolder(box.id, to)
       else
         mutate((s) => {
           for (const b of s.boards) b.nodes = b.nodes.filter((n) => n.id !== box.id && n.parentId !== box.id)
         })
     }
-  } catch {
+  } catch (e) {
     // busy (the lock, a write mid-way): try again in a moment
+    trace(`followMissing failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`)
     setTimeout(() => void followMissing(), 2000).unref()
   } finally {
     following = false
@@ -74,10 +87,12 @@ function changed(name?: string | null) {
   if (timer) clearTimeout(timer)
   timer = setTimeout(() => {
     timer = null
+    trace(`changed: ${name ?? '?'}`)
     try {
       syncFromDisk()
-    } catch {
+    } catch (e) {
       // a half-written file: the next event tries again
+      trace(`syncFromDisk failed: ${e instanceof Error ? e.message : String(e)}`)
     }
     ensureWatching()
     void followMissing()

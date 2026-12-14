@@ -1,6 +1,9 @@
 // The data model, shared by the web app, the local API and the MCP server.
 // Keep this file free of DOM, React and Node imports.
 
+/** A token is stored by name only: `$GITHUB_TOKEN`, read from the environment. Anything else may be the secret itself and is never written or shown. */
+export const isTokenRef = (t: unknown): t is string => typeof t === 'string' && /^\$[A-Za-z_]\w*$/.test(t)
+
 /** A web link or a remote MCP server an agent can use. `token` may be `$NAME` (read from the environment). */
 export type Source =
   | { id: string; kind: 'link'; url: string }
@@ -146,7 +149,8 @@ export const storedFields = (n: StoredNode): StoredNode =>
     ...(n.parentId ? { parentId: n.parentId } : {}),
     ...(n.width !== undefined ? { width: Math.round(n.width) } : {}),
     ...(n.height !== undefined ? { height: Math.round(n.height) } : {}),
-    data: n.data,
+    // A token still being typed, or a pasted secret, stays in the form: only a $NAME is saved
+    data: n.type === 'source' && n.data.kind === 'mcp' && n.data.token !== undefined && !isTokenRef(n.data.token) ? (({ token: _secret, ...rest }) => rest)(n.data) : n.data,
   }) as StoredNode
 
 

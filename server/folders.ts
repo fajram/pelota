@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, copyFileSync, cpSync, realpathSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
-import { allBoxes, AGENTS_MD, childrenOf, HEADING_H, headingHeight, type Board, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
+import { allBoxes, AGENTS_MD, childrenOf, HEADING_H, headingHeight, isTokenRef, type Board, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
 import { PrimerError } from './errors.ts'
 import { estimateSize, place } from './place.ts'
 import { whereNow } from './refs.ts'
@@ -374,7 +374,7 @@ function cardBytes(n: Node): string | null {
   if (n.type === 'drawing') return sketchFile(n.data.paths, n.width ?? 100, n.height ?? 100)
   if (n.type === 'source') {
     if (n.data.kind === 'link') return weblocFile(n.data.url)
-    return `${JSON.stringify({ name: n.data.name, url: n.data.url, ...(n.data.token ? { token: n.data.token } : {}) }, null, 2)}\n`
+    return `${JSON.stringify({ name: n.data.name, url: n.data.url, ...(isTokenRef(n.data.token) ? { token: n.data.token } : {}) }, null, 2)}\n`
   }
   return null
 }
@@ -513,7 +513,7 @@ function readCard(folder: string, rel: string, id: string, layout: Layout | unde
     if (sub === 'mcp' && ext === 'json' && small) {
       const j = readJson<{ name?: unknown; url?: unknown; token?: unknown }>(abs)
       if (j && typeof j.url === 'string' && typeof j.name === 'string') {
-        return { id, type: 'source', position: pos, data: { kind: 'mcp', name: j.name, url: j.url, ...(typeof j.token === 'string' ? { token: j.token } : {}) } }
+        return { id, type: 'source', position: pos, data: { kind: 'mcp', name: j.name, url: j.url, ...(isTokenRef(j.token) ? { token: j.token } : {}) } }
       }
     }
     if (sub === 'sketches' && ext === 'svg' && small) {

@@ -21829,6 +21829,8 @@ var StdioServerTransport = class {
 };
 
 // src/model.ts
+/** A token is stored by name only: `$GITHUB_TOKEN`, read from the environment. Anything else may be the secret itself and is never written or shown. */
+const isTokenRef = (t) => typeof t === "string" && /^\$[A-Za-z_]\w*$/.test(t);
 /** A post-it unchanged this long is stale: the canvas fades it, and agents are asked to tidy. */
 const STALE_DAYS = 7;
 /** More post-its than this on a board, and agents are asked to tidy it. */
@@ -22676,7 +22678,7 @@ function cardBytes(n) {
 		return `${JSON.stringify({
 			name: n.data.name,
 			url: n.data.url,
-			...n.data.token ? { token: n.data.token } : {}
+			...isTokenRef(n.data.token) ? { token: n.data.token } : {}
 		}, null, 2)}\n`;
 	}
 	return null;
@@ -22872,7 +22874,7 @@ function readCard(folder, rel, id, layout, st, guide) {
 					kind: "mcp",
 					name: j.name,
 					url: j.url,
-					...typeof j.token === "string" ? { token: j.token } : {}
+					...isTokenRef(j.token) ? { token: j.token } : {}
 				}
 			};
 		}
@@ -24983,7 +24985,7 @@ server.registerTool("add_source", {
 	}
 }, tool(({ board: box, url, kind, name, token }) => {
 	if (kind === "mcp" && !name) throw new PrimerError("An MCP source needs a name.");
-	if (token && !token.startsWith("$")) throw new PrimerError("Store tokens as a $NAME reference to the environment, not the secret itself.");
+	if (token && !isTokenRef(token)) throw new PrimerError("Store tokens as a $NAME reference to the environment, not the secret itself.");
 	const source = kind === "mcp" ? {
 		kind,
 		url,

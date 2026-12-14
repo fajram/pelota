@@ -1076,3 +1076,6 @@ body.copying, body.copying * { cursor: copy !important; }
 .board.is-box-select .react-flow__node-primer { pointer-events: none !important; }
 .board.is-box-select .react-flow__node-primer header, .board.is-box-select .react-flow__node-primer .sample-tip { pointer-events: auto; }
 .board.is-box-select .react-flow__pane { cursor: crosshair; }
+
+/* An MCP card's token must be a name, not the secret: said under the field while it isn't */
+form.source .source-hint { margin: -2px 0 0; font-size: 11.5px; line-height: 1.35; color: var(--ink-3); }

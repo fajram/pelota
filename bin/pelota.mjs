@@ -5736,6 +5736,8 @@ async function disconnectAgent(id) {
 }
 
 // src/model.ts
+/** A token is stored by name only: `$GITHUB_TOKEN`, read from the environment. Anything else may be the secret itself and is never written or shown. */
+const isTokenRef = (t) => typeof t === "string" && /^\$[A-Za-z_]\w*$/.test(t);
 /** A heading's height on the canvas. */
 const HEADING_H = 32;
 /** One 26px line per explicit break plus the heading's vertical padding. */
@@ -6314,7 +6316,7 @@ function cardBytes(n) {
 		return `${JSON.stringify({
 			name: n.data.name,
 			url: n.data.url,
-			...n.data.token ? { token: n.data.token } : {}
+			...isTokenRef(n.data.token) ? { token: n.data.token } : {}
 		}, null, 2)}\n`;
 	}
 	return null;
@@ -6518,7 +6520,7 @@ function readCard(folder, rel, id, layout, st, guide) {
 					kind: "mcp",
 					name: j.name,
 					url: j.url,
-					...typeof j.token === "string" ? { token: j.token } : {}
+					...isTokenRef(j.token) ? { token: j.token } : {}
 				}
 			};
 		}
@@ -7860,6 +7862,13 @@ function applyPatch(state, boardId, upserts, removes) {
 					...workspace ? { workspace } : {},
 					...agents ? { agents } : {}
 				}
+			};
+		}
+		if (n.type === "source" && n.data.kind === "mcp" && n.data.token !== void 0 && !isTokenRef(n.data.token)) {
+			const { token: _secret, ...rest } = n.data;
+			return {
+				...n,
+				data: rest
 			};
 		}
 		if (n.type === "file" && old?.type === "file") {

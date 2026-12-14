@@ -50,8 +50,9 @@ no content (see Storage). It has:
    clears it. The file name is chosen once (from the first words) and kept.
 3. **Sources**: links (`pelota/links/*.webloc`, what Safari makes when a URL is
    dragged into Finder; `.url` and binary plists read too) and MCP servers
-   (`pelota/mcp/<name>.json`). Tokens are `$NAME` references only. The MCP
-   server refuses raw secrets.
+   (`pelota/mcp/<name>.json`). Tokens are `$NAME` references only
+   (`isTokenRef` in `src/model.ts`): anything else may be the secret itself, so the canvas doesn't send it
+   (`storedFields`), `applyPatch` drops it, it's never written or read from a file, and the MCP server refuses it.
 4. **Files** (`type: 'file'`, `kind: text | image | conversation | other`):
    `pelota/documents/` for Markdown, diagrams and other text, `pelota/images/` for images,
    `pelota/files/` for other attachments. Created on demand. Loose files and files whose

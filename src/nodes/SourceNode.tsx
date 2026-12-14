@@ -3,13 +3,13 @@ import { ChangedMark } from '../components/ChangedMark'
 import type { NodeProps } from '@xyflow/react'
 import { useRef } from 'react'
 import { useStore } from '../store'
+import { isTokenRef } from '../model'
 import type { SourceData, SourceNode as SourceNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
 
 const validUrl = (data: SourceData) => {
   try {
     const u = new URL(data.url)
-    if (data.kind === 'mcp' && data.token && !/^\$[A-Za-z_]\w*$/.test(data.token)) return false // a $NAME, never the secret
     return data.kind === 'mcp' ? u.protocol === 'https:' && !!data.name.trim() : /^https?:$/.test(u.protocol)
   } catch {
     return false
@@ -27,9 +27,16 @@ export function SourceNode({ id, data, selected }: NodeProps<SourceNodeType>) {
   const ref = useRef<HTMLInputElement>(null)
   useFocusWhenVisible(ref, editing)
 
+  // A token is kept by name ($GITHUB_TOKEN), never the secret: anything else is dropped, and said so
+  const badToken = data.kind === 'mcp' && !!data.token && !isTokenRef(data.token)
   const finish = () => {
     setEditing(null)
-    if (!validUrl(data)) removeNode(id)
+    if (!validUrl(data)) return removeNode(id)
+    if (data.kind === 'mcp' && badToken) {
+      const { token: _secret, ...rest } = data
+      updateSource(id, rest)
+      useStore.getState().showToast("The token wasn't saved. Use its name, like $GITHUB_TOKEN, not the token itself.")
+    }
   }
 
   const classes = ['source', `is-${data.kind}`, selected && 'is-selected', editing && 'is-editing'].filter(Boolean).join(' ')
@@ -62,7 +69,9 @@ export function SourceNode({ id, data, selected }: NodeProps<SourceNodeType>) {
               value={data.token ?? ''}
               placeholder="$TOKEN_NAME (optional)"
               onChange={(e) => updateSource(id, { ...data, token: e.target.value.trim() || undefined })}
+              aria-invalid={badToken}
             />
+            {badToken && <p className="source-hint">Use its name, like $GITHUB_TOKEN. The token itself is never saved.</p>}
           </>
         ) : (
           <input ref={ref} value={data.url} placeholder="Paste a link" onChange={(e) => updateSource(id, { ...data, url: e.target.value.trim() })} />

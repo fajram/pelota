@@ -89,7 +89,7 @@ const env = { ...process.env, PELOTA_HOME: HOME, PELOTA_WORKSPACES: WORKSPACES, 
 const LAUNCH_LOG = join(HOME, 'launches.txt')
 const PICKED = join(HOME, 'code', 'mobile-app')
 mkdirSync(PICKED, { recursive: true })
-const viteEnv = { ...env, PELOTA_LAUNCH_AGENTS: join(HOME, 'LaunchAgents'), HOME: FAKE_HOME, PATH: `${BIN}:${process.env.PATH}`, PELOTA_LAUNCH_LOG: LAUNCH_LOG, PELOTA_PICK_FOLDER: PICKED, PELOTA_PICK_FILE: join(HOME, 'pick.txt'), PELOTA_FIND_ROOTS: `${join(HOME, 'code')}:${join(HOME, 'elsewhere')}` }
+const viteEnv = { ...env, PELOTA_LAUNCH_AGENTS: join(HOME, 'LaunchAgents'), HOME: FAKE_HOME, PATH: `${BIN}:${process.env.PATH}`, PELOTA_LAUNCH_LOG: LAUNCH_LOG, PELOTA_PICK_FOLDER: PICKED, PELOTA_PICK_FILE: join(HOME, 'pick.txt'), PELOTA_FIND_ROOTS: `${join(HOME, 'code')}:${join(HOME, 'elsewhere')}`, PELOTA_TRACE: '1' }
 const vite = spawn('node_modules/.bin/vite', ['--port', String(PORT), '--strictPort', '--bypass-lock'], { env: viteEnv, stdio: 'pipe' })
 let viteOut = ''
 vite.stdout.on('data', (d) => (viteOut += d))
@@ -1020,6 +1020,12 @@ try {
   await page.waitForSelector('.source input:focus')
   await page.locator('.source input[placeholder="Name"]').fill('GitHub')
   await page.locator('.source input[placeholder="https://…/mcp"]').fill('https://api.githubcopilot.com/mcp/')
+  // A pasted secret is never written: not while it's typed, and not to the Trash afterwards
+  await page.locator('.source input[placeholder^="$TOKEN_NAME"]').fill('sk-live-RAWSECRET')
+  await page.locator('.source .source-hint').waitFor()
+  await page.waitForTimeout(2500)
+  const onDisk = () => spawnSync('grep', ['-rl', 'sk-live-RAWSECRET', HOME], { encoding: 'utf8' }).stdout.trim()
+  check(onDisk() === '' && diskNodes().some((n) => n.type === 'source' && n.data.kind === 'mcp' && n.data.name === 'GitHub' && !n.data.token), "a raw secret typed as an MCP card's token is never written to disk; the card says to use its name")
   await page.locator('.source input[placeholder^="$TOKEN_NAME"]').fill('$GITHUB_TOKEN')
   await page.locator('.source button[type="submit"]').click()
   check(
@@ -1112,7 +1118,9 @@ try {
   check(await inkPaths.count() === 2, 'redo restores the second stroke')
   await page.keyboard.press('Meta+z')
   await page.keyboard.press('Escape')
-  check(await until(() => diskNodes().some((n) => n.type === 'drawing' && n.parentId === 'site' && n.data.paths.length === 1)), 'a pencil sketch is saved into the box it was drawn on')
+  const sketchSaved = await until(() => diskNodes().some((n) => n.type === 'drawing' && n.parentId === 'site' && n.data.paths.length === 1))
+  if (!sketchSaved) console.log('DEBUG sketch', JSON.stringify(diskNodes().filter((n) => n.type === 'drawing').map((n) => [n.parentId, n.data.paths.length])), await inkPaths.count(), await page.locator('.toast').allTextContents())
+  check(sketchSaved, 'a pencil sketch is saved into the box it was drawn on')
   const sketch = (await call('get_board', { board: 'site' })).text.match(/## Sketches[\s\S]*?- (\S+\.svg)/)?.[1]
   check(!!sketch && readFileSync(sketch, 'utf8').includes('<path d="M'), 'agents get the sketch as an SVG file')
   await page.keyboard.press('Meta+z')
@@ -2053,10 +2061,14 @@ try {
     await until(() => existsSync(join(MOVING, 'pelota', '.board.json')))
     const mid = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.type === 'primer' && n.data.folder === MOVING).id
     renameSync(MOVING, MOVED)
-    check(await until(() => disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === mid)?.data.folder === MOVED, 8000), "a project folder moved elsewhere: its board follows it")
+    const followed = await until(() => disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === mid)?.data.folder === MOVED, 8000)
+    const traceTail = () => (existsSync(join(HOME, 'trace.log')) ? readFileSync(join(HOME, 'trace.log'), 'utf8').split('\n').slice(-14).join('\n') : 'no trace')
+    if (!followed) console.log('DEBUG follow', new Date().toISOString(), JSON.stringify(disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === mid)?.data), '\n' + traceTail())
+    check(followed, "a project folder moved elsewhere: its board follows it")
     // Moved to the Trash (deleted): found nowhere, so the board goes, at once
     renameSync(MOVED, join(TRASH, 'moving'))
     const midGone = await until(() => !disk().boards.flatMap((bd) => bd.nodes).some((n) => n.id === mid), 20000)
+    if (!midGone) console.log('DEBUG trace', new Date().toISOString(), '\n' + traceTail())
     if (!midGone) console.log('DEBUG mid', JSON.stringify(disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === mid)?.data), JSON.stringify(JSON.parse(readFileSync(join(HOME, 'refs.json'), 'utf8'))[mid]))
     check(midGone, 'a project folder deleted in Finder takes its board along')
     check(await until(() => page.locator('.toast', { hasText: 'is gone' }).count().then((c) => c === 1)), 'saying so')

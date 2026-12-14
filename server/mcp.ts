@@ -6,7 +6,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
-import { allBoxes, childrenOf, daysUnchanged, STALE_DAYS, TIDY_OVER } from '../src/model.ts'
+import { allBoxes, childrenOf, daysUnchanged, isTokenRef, STALE_DAYS, TIDY_OVER } from '../src/model.ts'
 import { mutate, readState, setFolder } from './db.ts'
 import { boxMarkdown, pathOf, putFile, readBytes, writeText } from './files.ts'
 import { basename } from 'node:path'
@@ -301,7 +301,7 @@ server.registerTool(
   },
   tool(({ board: box, url, kind, name, token }: { board: string; url: string; kind?: 'link' | 'mcp'; name?: string; token?: string }) => {
     if (kind === 'mcp' && !name) throw new PrimerError('An MCP source needs a name.')
-    if (token && !token.startsWith('$')) throw new PrimerError('Store tokens as a $NAME reference to the environment, not the secret itself.')
+    if (token && !isTokenRef(token)) throw new PrimerError('Store tokens as a $NAME reference to the environment, not the secret itself.')
     const source = kind === 'mcp' ? { kind, url, name: name!, ...(token ? { token } : {}) } : { kind: 'link' as const, url }
     const { result } = mutate((s) => addSource(s, box, source))
     return `Added the source to "${result.ref.box.data.title}".`
