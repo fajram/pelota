@@ -2,7 +2,7 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { basename, dirname, extname, join, normalize, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -5735,6 +5735,101 @@ async function disconnectAgent(id) {
 	});
 }
 
+// server/git.ts
+const git = (folder, args) => execFileSync("git", [
+	"--no-optional-locks",
+	"-C",
+	folder,
+	...args
+], {
+	encoding: "utf8",
+	stdio: [
+		"ignore",
+		"pipe",
+		"ignore"
+	],
+	timeout: 4e3
+});
+/** The rule that ignores the board, as `git check-ignore -v` names it: the file, the line and the pattern. */
+function ignoredBy(folder) {
+	try {
+		const m = /^(.*):(\d+):(.*)\t/.exec(git(folder, [
+			"check-ignore",
+			"-v",
+			"--",
+			`${DIR}/.board.json`
+		]));
+		return m ? {
+			file: m[1],
+			line: Number(m[2]),
+			pattern: m[3]
+		} : null;
+	} catch {
+		return null;
+	}
+}
+/** A rule in the repository's info/exclude that names the board's folder and nothing wider (`pelota/`, `/app/pelota/`). */
+const ownRule = (by) => /(^|\/)info\/exclude$/.test(by.file) && new RegExp(`(^|/)${"pelota"}/?$`).test(by.pattern);
+function gitState(folder) {
+	try {
+		if (git(folder, ["rev-parse", "--is-inside-work-tree"]).trim() !== "true") return "none";
+		if (git(folder, [
+			"ls-files",
+			"--",
+			"pelota"
+		]).trim()) return "tracked";
+	} catch {
+		return "none";
+	}
+	const by = ignoredBy(folder);
+	return !by ? "untracked" : ownRule(by) ? "excluded" : "ignored";
+}
+/** The board's folder as the repository's exclude file names it: from the repository's root. */
+const pattern = (folder) => `/${git(folder, ["rev-parse", "--show-prefix"]).trim()}${DIR}/`;
+const excludeFile = (folder) => {
+	const p = git(folder, [
+		"rev-parse",
+		"--git-path",
+		"info/exclude"
+	]).trim();
+	return isAbsolute(p) ? p : join(folder, p);
+};
+/**
+* Keep the board out of git, or let it in again: one line in the repository's info/exclude, which
+* is never committed, so neither the project's .gitignore nor anyone else's clone changes. Files
+* already committed stay committed (the state says `tracked`).
+*/
+function keepOutOfGit(folder, keepOut) {
+	const state = gitState(folder);
+	if (state !== (keepOut ? "untracked" : "excluded")) return state;
+	const file = excludeFile(folder);
+	if (keepOut) {
+		const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}${pattern(folder)}\n`);
+		return gitState(folder);
+	}
+	for (let i = 0; i < 8; i++) {
+		const by = ignoredBy(folder);
+		if (!by || !ownRule(by)) break;
+		const lines = readFileSync(file, "utf8").split("\n");
+		if (lines[by.line - 1] !== by.pattern) break;
+		lines.splice(by.line - 1, 1);
+		writeFileSync(file, lines.join("\n"));
+	}
+	return gitState(folder);
+}
+/**
+* A board new to a project starts out of git: `git add -A` would otherwise sweep it into a commit
+* nobody decided on. Only where nothing is settled yet: a board that's committed, or that the
+* project's own rules ignore, is left as it is. Never throws (a board is made either way).
+*/
+function keepOutByDefault(folder) {
+	try {
+		if (gitState(folder) === "untracked") keepOutOfGit(folder, true);
+	} catch {}
+}
+
 // src/model.ts
 /** A token is stored by name only: `$GITHUB_TOKEN`, read from the environment. Anything else may be the secret itself and is never written or shown. */
 const isTokenRef = (t) => typeof t === "string" && /^\$[A-Za-z_]\w*$/.test(t);
@@ -6201,16 +6296,24 @@ function archiveNote(folder, rel, at, now = /* @__PURE__ */ new Date()) {
 * Move any other card's file to pelota/archive/<its subfolder>/, keeping its layout entry (id,
 * place, size, who signed it) in .board.json's `archived`. Returns its path inside the archive.
 */
+/**
+* A line in pelota/.gitignore, added if it isn't there. Conversations can hold secrets, so the line
+* that keeps them out of git is checked whenever one is saved, not only when the folder is made
+* (the file may have been deleted, or the folder may have come from somewhere without it).
+*/
+function ignoreInBoard(folder, line) {
+	const ignore = join(folder, DIR, ".gitignore");
+	const was = existsSync(ignore) ? readFileSync(ignore, "utf8") : "";
+	if (was.split("\n").includes(line)) return;
+	mkdirSync(join(folder, DIR), { recursive: true });
+	writeFileSync(ignore, `${was}${was && !was.endsWith("\n") ? "\n" : ""}${line}\n`);
+}
 function archiveCard(folder, rel, now = /* @__PURE__ */ new Date()) {
 	if (unreadable(folder) || newer(folder)) throw new PrimerError("This board's layout can't be written right now, so its cards can't be archived.");
 	const sub = rel.split("/").length === 3 ? rel.split("/")[1] : "files";
 	if (!ARCHIVE_SUBS.includes(sub)) throw new PrimerError("That card can't be archived.");
 	mkdirSync(join(folder, ARCHIVE, sub), { recursive: true });
-	if (sub === "conversations") {
-		const ignore = join(folder, DIR, ".gitignore");
-		const was = existsSync(ignore) ? readFileSync(ignore, "utf8") : "";
-		if (!/^archive\/conversations\/$/m.test(was)) writeFileSync(ignore, `${was}${was && !was.endsWith("\n") ? "\n" : ""}archive/conversations/\n`);
-	}
+	if (sub === "conversations") ignoreInBoard(folder, "archive/conversations/");
 	const to = freeRel(folder, `${ARCHIVE}/${sub}/${basename(rel)}`);
 	const file = to.slice(ARCHIVE.length + 1);
 	const meta = rawMeta(folder) ?? {};
@@ -7335,6 +7438,7 @@ function writeBox(box, board, o) {
 	if (!existsSync(primer)) {
 		mkdirSync(primer, { recursive: true });
 		writeIfChanged(join(primer, ".gitignore"), "conversations/\n");
+		keepOutByDefault(folder);
 	}
 	const bc = boxCache(o.cache, box.id);
 	const claimed = new Set([...o.locs.values()].filter((l) => l.box === box.id).map((l) => l.rel));
@@ -7521,6 +7625,7 @@ function moveBoard(state, boxId, to) {
 			force: true
 		});
 		move(join(from, DIR), join(path, DIR));
+		keepOutByDefault(path);
 	}
 	const guide = GUIDES.find((g) => isFile(join(from, g)));
 	if (guide && inWorkspaces(from) && !GUIDES.some((g) => existsSync(join(path, g)))) move(join(from, guide), join(path, guide));
@@ -9372,6 +9477,7 @@ function saveConversation(boxId, agent, session, started, turns) {
 	try {
 		if (path && readFileSync(path, "utf8") === md) return null;
 	} catch {}
+	ignoreInBoard(findBox(state, boxId).box.data.folder, "conversations/");
 	return mutate((s) => putFile(s, boxId, {
 		name: fileName(agent, started),
 		kind: "conversation",
@@ -9904,6 +10010,7 @@ const handler = async (req, res, next) => {
 		}
 		if (req.method === "GET" && path === "/terms") return send(res, 200, { terms: listTerms() });
 		if (req.method === "GET" && path === "/running") return send(res, 200, { running: await runningAgents() });
+		if (req.method === "GET" && path === "/git") return send(res, 200, { state: gitState(findBox(readState(), new URL(req.url ?? "", "http://x").searchParams.get("box") ?? "").box.data.folder) });
 		if (req.method === "GET" && path === "/archive") return send(res, 200, { notes: archivedOn(new URL(req.url ?? "", "http://x").searchParams.get("box") ?? "") });
 		if (req.method === "GET" && path === "/term/stream") {
 			const id = new URL(req.url ?? "", "http://x").searchParams.get("id") ?? "";
@@ -10073,6 +10180,13 @@ const handler = async (req, res, next) => {
 				})]).parse(body);
 				if (op.op === "archive") return send(res, 200, { archived: archiveCards(op.ids) });
 				return send(res, 200, { id: bringBack(op.box, op.file) ?? null });
+			}
+			if (path === "/git") {
+				const op = object({
+					box: string(),
+					keepOut: boolean()
+				}).parse(body);
+				return send(res, 200, { state: keepOutOfGit(findBox(readState(), op.box).box.data.folder, op.keepOut) });
 			}
 			if (path === "/box") {
 				const op = BoxOp.parse(body);

@@ -10,7 +10,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { BoxRef, PrimerState } from '../src/model.ts'
 import { mutate, readState } from './db.ts'
-import { archivedSession, pathOfCard } from './folders.ts'
+import { archivedSession, ignoreInBoard, pathOfCard } from './folders.ts'
 import { putFile } from './files.ts'
 import { boxForFolder, findBox } from './ops.ts'
 
@@ -144,6 +144,8 @@ export function saveConversation(boxId: string, agent: string, session: string, 
   } catch {
     // not written yet, or gone: write it
   }
+  // Kept out of git, whatever happened to the board's .gitignore since the folder was made
+  ignoreInBoard(findBox(state, boxId).box.data.folder, 'conversations/')
   return mutate((s) => putFile(s, boxId, { name: fileName(agent, started), kind: 'conversation', by: agent, session }, md)).result
 }
 

@@ -1190,8 +1190,10 @@ try {
       { type: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'private' }, { type: 'text', text: 'Added it to app/login.tsx.' }, { type: 'tool_use', name: 'Edit', input: { file_path: 'app/login.tsx' } }] } },
     ].map((l) => JSON.stringify(l)).join('\n'),
   )
+  rmSync(join(PICKED, 'pelota', '.gitignore'), { force: true }) // deleted since the folder was made
   const ended = spawnSync('node', ['server/session-end.ts'], { env, input: JSON.stringify({ transcript_path: transcript, cwd: PICKED, session_id: 'sess-1' }) })
   check(ended.status === 0, 'the session-end hook runs')
+  check(await until(() => existsSync(join(PICKED, 'pelota', '.gitignore')) && readFileSync(join(PICKED, 'pelota', '.gitignore'), 'utf8').split('\n').includes('conversations/')), "saving a conversation puts conversations/ back in the board's .gitignore when it's missing")
   check(await until(() => page.locator('.file-card.kind-conversation', { hasText: 'Claude Code' }).count().then((c) => c === 1)), "a finished Claude Code conversation appears in its folder's box")
   const talk = diskNodes().find((n) => n.data.kind === 'conversation')
   const talkText = readFileSync(join(PICKED, 'pelota', 'conversations', talk.data.name), 'utf8')
@@ -2052,6 +2054,74 @@ try {
     check(leftCanvas, 'and leaves the canvas')
     check(await until(() => page.locator('.toast', { hasText: 'is gone' }).count().then((c) => c === 1)), 'saying why')
     check(!existsSync(finderGone.data.folder), "and its folder isn't made again")
+    // Git: the folder menu says where the board stands, and one switch keeps it out without touching the project's .gitignore
+    {
+      const INGIT = join(HOME, 'code', 'in-git')
+      mkdirSync(INGIT, { recursive: true })
+      spawnSync('git', ['init', '-q'], { cwd: INGIT })
+      await call('create_board', { title: 'Git project', canvas: 'Try it' })
+      await call('link_folder', { board: 'Git project', folder: INGIT })
+      await until(() => existsSync(join(INGIT, 'pelota', '.board.json')))
+      const gitBox = page.locator('.primer', { hasText: 'Git project' })
+      await until(() => gitBox.count().then((c) => c === 1))
+      const menu = page.locator('.folder-menu')
+      const status = () => spawnSync('git', ['status', '--short', '--untracked-files=all'], { cwd: INGIT, encoding: 'utf8' }).stdout
+      await gitBox.locator('.folder-badge').hover()
+      check(await until(() => page.locator('.tip.is-floating', { hasText: 'Click for folder and git options' }).filter({ hasText: INGIT }).count().then((c) => c === 1)), "hovering a board's folder shows its path and that there are options behind it")
+      // The menu opens whole: the switch is in it the moment it appears, not a moment later
+      await page.evaluate(() => {
+        window.__gitFirst = null
+        new MutationObserver(() => {
+          const m = document.querySelector('.folder-menu')
+          if (m && window.__gitFirst === null) window.__gitFirst = !!m.querySelector('.git-switch')
+        }).observe(document.body, { childList: true, subtree: true })
+      })
+      await gitBox.locator('.folder-badge').click()
+      await until(() => menu.count().then((c) => c === 1))
+      check(await page.evaluate(() => window.__gitFirst === true), 'the folder menu opens with its git switch already there')
+      check(
+        (await until(() => menu.locator('.git-switch[aria-checked="true"]').count().then((c) => c === 1))) &&
+          (await menu.locator('.git-note', { hasText: 'Hidden from git on this Mac' }).count()) === 1 &&
+          !status().includes('pelota/') &&
+          readFileSync(join(INGIT, '.git', 'info', 'exclude'), 'utf8').split('\n').includes('/pelota/') &&
+          !existsSync(join(INGIT, '.gitignore')),
+        "a board new to a git project starts out of git: hidden on this Mac, the project's .gitignore left alone",
+      )
+      check((await menu.evaluate((e) => e.getBoundingClientRect().width)) === 264 && (await menu.locator('.menu-path').evaluate((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis')), "the folder menu is a fixed width, and a long path is cut short")
+      await menu.locator('.menu-path').hover()
+      check(await until(() => page.locator('.tip.is-floating.is-above', { hasText: INGIT }).count().then((c) => c === 1)) && (await page.locator('.tip.is-floating', { hasText: 'Click for folder' }).count()) === 0, 'the whole path shows in a tooltip, and the badge\'s own tooltip is gone once the menu is open')
+      await menu.locator('.git-switch[aria-checked="true"]').click()
+      check((await until(() => menu.locator('.git-note', { hasText: 'Git can see this board' }).count().then((c) => c === 1))) && status().includes('pelota/'), 'switching Keep out of git off lets git see the board')
+      await menu.locator('.git-switch[aria-checked="false"]').click()
+      check((await until(() => menu.locator('.git-note', { hasText: 'Hidden from git on this Mac' }).count().then((c) => c === 1))) && !status().includes('pelota/'), 'and switching it on hides it again')
+      await menu.locator('.git-switch[aria-checked="true"]').click()
+      await until(() => menu.locator('.git-switch[aria-checked="false"]').count().then((c) => c === 1))
+      // A rule typed by hand into the same file (`pelota/`, no leading slash) is the same state, and Allow removes it too
+      appendFileSync(join(INGIT, '.git', 'info', 'exclude'), 'pelota/\n')
+      if (await menu.count()) await gitBox.locator('.folder-badge').click()
+      await until(() => menu.count().then((c) => c === 0))
+      await gitBox.locator('.folder-badge').click()
+      await until(() => menu.locator('.git-switch[aria-checked="true"]').count().then((c) => c === 1))
+      await menu.locator('.git-switch[aria-checked="true"]').click()
+      check(
+        (await until(() => menu.locator('.git-note', { hasText: 'Git can see this board' }).count().then((c) => c === 1))) && status().includes('pelota/') && !readFileSync(join(INGIT, '.git', 'info', 'exclude'), 'utf8').split('\n').includes('pelota/'),
+        'switching it off also removes an exclude rule for the board that was typed by hand',
+      )
+      spawnSync('git', ['add', 'pelota'], { cwd: INGIT })
+      // Close the menu and open it again: the state is asked for each time it opens
+      if (await menu.count()) await gitBox.locator('.folder-badge').click()
+      await until(() => menu.count().then((c) => c === 0))
+      await gitBox.locator('.folder-badge').click()
+      const inGit = await until(() => menu.locator('.git-note', { hasText: 'Already committed' }).count().then((c) => c === 1))
+      if (!inGit) console.log('DEBUG git menu', await menu.count(), JSON.stringify(await menu.allInnerTexts()), spawnSync('git', ['ls-files'], { cwd: INGIT, encoding: 'utf8' }).stdout)
+      check(
+        inGit && (await menu.locator('.git-switch:disabled[aria-checked="false"]').count()) === 1,
+        'a board that is committed or staged says so, and its switch is off and can\'t be moved',
+      )
+      if (await menu.count()) await gitBox.locator('.folder-badge').click()
+      // Pelota never stages anything itself: only what the test added is in the index
+      check(!spawnSync('git', ['log', '--oneline'], { cwd: INGIT, encoding: 'utf8' }).stdout.trim(), 'and Pelota never commits the board itself')
+    }
     // A project folder moved elsewhere: the board follows it (found by name, with its board inside)
     const MOVING = join(HOME, 'code', 'moving')
     const MOVED = join(HOME, 'elsewhere', 'moving')

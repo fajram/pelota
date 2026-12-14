@@ -7,7 +7,7 @@ import type { PrimerNode as PrimerNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
 import { ArchiveList } from '../components/ArchiveList'
 import { changedLine, useRunning } from '../running'
-import { chooseFolder, revealFolder } from '../sync'
+import { boardGit, chooseFolder, keepOutOfGit, revealFolder, type GitState } from '../sync'
 import { closeSampleTip, folderName, keepInHome, keptInHome, sampleTipClosed } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
 import { useShallow } from 'zustand/react/shallow'
@@ -19,6 +19,15 @@ import { useFloatingTip } from '../components/FloatingTip'
  * images, sketches, sources and saved conversations inside are files in it. Agents read it through Pelota's MCP server and keep
  * its post-its current, so the next agent picks up from there.
  */
+/** Where the board stands with git. Pelota never commits it: sharing is the person's own `git add`. */
+const GIT_NOTE: Record<GitState, string> = {
+  none: '',
+  untracked: 'Git can see this board.\nIt’s shared once you commit pelota/.',
+  excluded: 'Hidden from git on this Mac.',
+  tracked: 'Already committed with the project.',
+  ignored: 'The project’s ignore rules keep it out.',
+}
+
 export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   const editing = useStore((s) => s.editingId === id)
   const isDropTarget = useStore((s) => s.dropTargetId === id)
@@ -35,6 +44,11 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   )
   const { added, changed, removed } = useStore(useShallow((s) => changesIn(s.seen, s.nodes, id)))
   const changes = added + changed + removed
+  // What the folder badge opens: a problem's explanation, or the path and that there's more behind it
+  const badgeTip = useFloatingTip(
+    data.missing ? `${data.folder} isn't there anymore` : data.conflict ? `pelota/.board.json or board.canvas in ${data.folder} can't be read, usually a git merge conflict. Fix it in your editor and the board's layout comes back. Nothing is written over it.` : data.newer ? `This board was saved by a newer Pelota. Update (npx pelota@latest) and its layout is saved again; until then, moving cards here isn't kept.` : `${data.folder}\nClick for folder and git options`,
+  )
+  const pathTip = useFloatingTip(data.folder ?? '', true) // above the path, clear of the menu's items
   const changesTip = useFloatingTip(
     `Since you last looked: ${[added && `${added} new`, changed && `${changed} changed`, removed && `${removed} removed`].filter(Boolean).join(', ')}. Click to mark as seen.`,
   )
@@ -63,6 +77,18 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   const { setEditing, updatePrimer, addIdea, showToast } = useStore.getState()
   // The folder menu renders above the whole canvas (post-its draw above their box).
   const [folderMenu, setFolderMenu] = useState<{ x: number; y: number } | null>(null)
+  // Whether the board is in git. Asked for when the board appears and again when the pointer reaches
+  // its folder, so the menu opens whole (the switch doesn't arrive a moment after the rest), and once
+  // more as it opens, for what changed in a terminal meanwhile.
+  const [git, setGit] = useState<GitState>('none')
+  const hasFolder = !data.missing && !!data.folder
+  const menuOpen = !!folderMenu
+  const askGit = () => {
+    if (hasFolder) boardGit(id).then(setGit).catch(() => undefined)
+  }
+  useEffect(() => {
+    if (hasFolder) boardGit(id).then(setGit).catch(() => undefined)
+  }, [id, hasFolder, data.folder, menuOpen])
   const menuRef = useRef<HTMLDivElement>(null)
   const badgeRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -201,16 +227,30 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
               <button
                 ref={badgeRef}
                 className={`nodrag folder-badge${data.missing || data.conflict || data.newer ? ' is-missing' : ''}`}
-                title={data.missing ? `${data.folder} isn't there anymore` : data.conflict ? `pelota/.board.json or board.canvas in ${data.folder} can't be read, usually a git merge conflict. Fix it in your editor and the board's layout comes back. Nothing is written over it.` : data.newer ? `This board was saved by a newer Pelota. Update (npx pelota@latest) and its layout is saved again; until then, moving cards here isn't kept.` : data.folder}
+                {...(folderMenu ? {} : badgeTip.props)}
+                onPointerEnter={(e) => {
+                  askGit()
+                  if (!folderMenu) badgeTip.props.onPointerEnter(e)
+                }}
                 aria-expanded={!!folderMenu}
-                onClick={toggleMenu}
+                onClick={() => {
+                  badgeTip.hide()
+                  toggleMenu()
+                }}
               >
                 {data.missing ? 'Folder missing' : data.conflict ? 'Layout in conflict' : data.newer ? 'Needs a newer Pelota' : unplaced ? `~/Pelota/${folderName(data.folder) || 'Untitled'}` : folderName(data.folder)}
               </button>
+              {!folderMenu && badgeTip.tip}
               {folderMenu &&
                 createPortal(
                   <div ref={menuRef} className="menu folder-menu" role="menu" style={{ left: folderMenu.x, top: folderMenu.y }}>
-                    {data.folder && <span className="menu-path">{data.folder}</span>}
+                    {data.folder && (
+                      // The end of the path is what tells folders apart: cut it at the front, the whole of it on hover
+                      <span className="menu-path" {...pathTip.props}>
+                        <bdi>{data.folder}</bdi>
+                        {pathTip.tip}
+                      </span>
+                    )}
                     <button role="menuitem" onClick={pick}>
                       {data.missing ? 'Find the folder…' : 'Change folder…'}
                     </button>
@@ -223,6 +263,21 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
                         }}
                       >
                         Show in Finder
+                      </button>
+                    )}
+                    {!data.missing && git !== 'none' && (
+                      // One switch, with a line under it on what its position means. It can't be moved when
+                      // the board is committed, or when the project's own ignore rules keep it out.
+                      <button
+                        role="menuitemcheckbox"
+                        className="git-switch"
+                        aria-checked={git === 'excluded' || git === 'ignored'}
+                        disabled={git === 'tracked' || git === 'ignored'}
+                        onClick={() => keepOutOfGit(id, git === 'untracked').then(setGit).catch(fail)}
+                      >
+                        <span className="git-switch-label">Keep out of git</span>
+                        <span className="switch" aria-hidden="true" />
+                        <span className="git-note">{GIT_NOTE[git]}</span>
                       </button>
                     )}
                     {data.missing && (

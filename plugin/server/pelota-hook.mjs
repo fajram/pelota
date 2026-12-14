@@ -1,5 +1,5 @@
 import { closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
@@ -109,6 +109,101 @@ function boxToMarkdown({ board, box }, files, opts = {}) {
 	if (talks.length) out.push(`## Past conversations (newest first; read one when you need its detail)\n\n${talks.slice(0, conversations).map((n) => `- ${n.data.name}: ${files.path(n)}${n.data.preview ? `\n  Started with: ${n.data.preview.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.slice(0, 140) ?? ""}` : ""}`).join("\n")}`);
 	if (folder) out.push(`## Folder\n\n${folder}${box.data.missing ? " (missing: ask the person to choose the folder again)" : ""}${box.data.conflict ? "\n\nThe board's layout file (pelota/.board.json or pelota/board.canvas) can't be read, usually a git merge conflict. Tell the person; headings and card places come back once it's fixed." : ""}${box.data.newer ? "\n\nThis board was saved by a newer Pelota than this session runs, so where its cards sit, its title and its headings can't be saved from here. Post-its and files still are. Tell the person to update Pelota (npx pelota@latest) and start a new session." : ""}\n\nEvery card on this board is a file: AGENTS.md at the top of the folder, everything else in ${folder}/pelota (post-its in notes/, sketches/, links/, mcp/, conversations/). Read them with your own tools; prefer the Pelota tools to add or change post-its, so they're signed.`);
 	return out.join("\n\n") + "\n";
+}
+
+// server/git.ts
+const git = (folder, args) => execFileSync("git", [
+	"--no-optional-locks",
+	"-C",
+	folder,
+	...args
+], {
+	encoding: "utf8",
+	stdio: [
+		"ignore",
+		"pipe",
+		"ignore"
+	],
+	timeout: 4e3
+});
+/** The rule that ignores the board, as `git check-ignore -v` names it: the file, the line and the pattern. */
+function ignoredBy(folder) {
+	try {
+		const m = /^(.*):(\d+):(.*)\t/.exec(git(folder, [
+			"check-ignore",
+			"-v",
+			"--",
+			`${DIR}/.board.json`
+		]));
+		return m ? {
+			file: m[1],
+			line: Number(m[2]),
+			pattern: m[3]
+		} : null;
+	} catch {
+		return null;
+	}
+}
+/** A rule in the repository's info/exclude that names the board's folder and nothing wider (`pelota/`, `/app/pelota/`). */
+const ownRule = (by) => /(^|\/)info\/exclude$/.test(by.file) && new RegExp(`(^|/)${"pelota"}/?$`).test(by.pattern);
+function gitState(folder) {
+	try {
+		if (git(folder, ["rev-parse", "--is-inside-work-tree"]).trim() !== "true") return "none";
+		if (git(folder, [
+			"ls-files",
+			"--",
+			"pelota"
+		]).trim()) return "tracked";
+	} catch {
+		return "none";
+	}
+	const by = ignoredBy(folder);
+	return !by ? "untracked" : ownRule(by) ? "excluded" : "ignored";
+}
+/** The board's folder as the repository's exclude file names it: from the repository's root. */
+const pattern = (folder) => `/${git(folder, ["rev-parse", "--show-prefix"]).trim()}${DIR}/`;
+const excludeFile = (folder) => {
+	const p = git(folder, [
+		"rev-parse",
+		"--git-path",
+		"info/exclude"
+	]).trim();
+	return isAbsolute(p) ? p : join(folder, p);
+};
+/**
+* Keep the board out of git, or let it in again: one line in the repository's info/exclude, which
+* is never committed, so neither the project's .gitignore nor anyone else's clone changes. Files
+* already committed stay committed (the state says `tracked`).
+*/
+function keepOutOfGit(folder, keepOut) {
+	const state = gitState(folder);
+	if (state !== (keepOut ? "untracked" : "excluded")) return state;
+	const file = excludeFile(folder);
+	if (keepOut) {
+		const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}${pattern(folder)}\n`);
+		return gitState(folder);
+	}
+	for (let i = 0; i < 8; i++) {
+		const by = ignoredBy(folder);
+		if (!by || !ownRule(by)) break;
+		const lines = readFileSync(file, "utf8").split("\n");
+		if (lines[by.line - 1] !== by.pattern) break;
+		lines.splice(by.line - 1, 1);
+		writeFileSync(file, lines.join("\n"));
+	}
+	return gitState(folder);
+}
+/**
+* A board new to a project starts out of git: `git add -A` would otherwise sweep it into a commit
+* nobody decided on. Only where nothing is settled yet: a board that's committed, or that the
+* project's own rules ignore, is left as it is. Never throws (a board is made either way).
+*/
+function keepOutByDefault(folder) {
+	try {
+		if (gitState(folder) === "untracked") keepOutOfGit(folder, true);
+	} catch {}
 }
 
 // server/errors.ts
@@ -1468,6 +1563,7 @@ function writeBox(box, board, o) {
 	if (!existsSync(primer)) {
 		mkdirSync(primer, { recursive: true });
 		writeIfChanged(join(primer, ".gitignore"), "conversations/\n");
+		keepOutByDefault(folder);
 	}
 	const bc = boxCache(o.cache, box.id);
 	const claimed = new Set([...o.locs.values()].filter((l) => l.box === box.id).map((l) => l.rel));

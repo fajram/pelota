@@ -399,6 +399,12 @@ export async function trySample(at: { x: number; y: number }) {
 }
 
 export const revealFolder = (box: string) => api('/box', { op: 'reveal-folder', box })
+
+/** Whether a board is in git: not a repository, committed, kept out by the switch or by a .gitignore, or not committed yet. */
+export type GitState = 'none' | 'tracked' | 'excluded' | 'ignored' | 'untracked'
+export const boardGit = (box: string) => api<{ state: GitState }>(`/git?box=${encodeURIComponent(box)}`).then((r) => r.state)
+/** Keep the board out of git on this Mac, or let it in again. Pelota never commits it. */
+export const keepOutOfGit = (box: string, keepOut: boolean) => api<{ state: GitState }>('/git', { box, keepOut }).then((r) => r.state)
 /** Open a file card in its own app. */
 export const openFile = (id: string) => api('/open', { id })
 

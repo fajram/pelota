@@ -66,7 +66,7 @@ no content (see Storage). It has:
 5. **Sketches** (`type: 'drawing'`): `pelota/sketches/*.svg` with
    `data-pelota-sketch` (or the older `data-primer-sketch`) on the root (any other SVG is an image).
 6. **Conversations**: `pelota/conversations/*.md` (gitignored by a
-   `pelota/.gitignore` Pelota writes). Claude Code's plugin runs
+   `pelota/.gitignore` Pelota writes, and the line is put back whenever a conversation is saved: `ignoreInBoard`). Claude Code's plugin runs
    `pelota-session-end.mjs` on SessionEnd (transcript → Markdown, no thinking;
    one file per session, updated on resume). For Codex, the
    Pelota server watches `~/.codex/sessions` (`watchCodex` in `server/watch.ts`)
@@ -88,6 +88,17 @@ no content (see Storage). It has:
    on the canvas and saved so agents can place notes below the whole heading. Multiline text also
    lives in the JSON Canvas node’s `pelotaHeading` field for recovery if a 0.1.15 writer
    truncates both files to the first line and resets the height.
+
+**Git** (`server/git.ts`, `/api/git`): Pelota never stages or commits; sharing a board is the person's own `git add pelota`.
+A board's folder menu has one switch, **Keep out of git**, with a line under it on what its position means (`gitState`,
+asked when the menu opens; no switch for a folder outside git). On (`keepOutOfGit`), it adds one line, `/<path>/pelota/`,
+to the repository's own `info/exclude`, which is never committed, so the project's `.gitignore` and other clones don't
+change; off removes the rule there that names the board's folder, whoever wrote it (`pelota/` typed by hand counts). It
+can't be moved when the board is committed or staged (off), or when the project's own ignore rules keep it out (on).
+It covers the whole `pelota/` folder. Files already committed stay committed. **Out of git is the default**
+(`keepOutByDefault`): a board new to a git project, made there or moved there, starts with the switch on, so
+`git add -A` can't share it by accident; one that's already committed (a cloned repo's) is left alone. The menu is a
+fixed width; the folder's path is cut at the front, whole in a tooltip.
 
 **⌘C / ⌘V and Option-drag** duplicate only the selected cards, preserving spacing across boards.
 Selecting a heading alone copies just that heading. Boards and their guide cards are excluded.
@@ -376,6 +387,7 @@ server/connect.ts     detect and connect agents (one click)
 server/launch.ts      open an agent on a box (dock drag-and-drop)
 server/terminal.ts    agents' terminal sessions for the panel (script, stty, recent output)
 server/running.ts     which agents are running on the boards (ps, lsof), for the running count
+server/git.ts         whether a board is in git, and the switch that keeps it out
 server/db.ts          the index, the lock, readState / mutate
 server/ops.ts         operations (findBox by id or title, applyPatch, …)   server/place.ts  where new cards go
 server/mcp.ts         MCP server        server/hook.ts   SessionStart hook (Claude Code and Codex)

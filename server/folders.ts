@@ -14,6 +14,7 @@
 // assemble() reads every board into the PrimerState the app and agents use; persist() writes a
 // changed state back. ~/.pelota keeps only the index (canvases, and which folder each board is)
 // and a cache (inodes and hashes, so renamed files keep their place). Both run under db's lock.
+import { keepOutByDefault } from './git.ts'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, constants, copyFileSync, cpSync, realpathSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -293,17 +294,26 @@ export function archiveNote(folder: string, rel: string, at: { x: number; y: num
  * Move any other card's file to pelota/archive/<its subfolder>/, keeping its layout entry (id,
  * place, size, who signed it) in .board.json's `archived`. Returns its path inside the archive.
  */
+/**
+ * A line in pelota/.gitignore, added if it isn't there. Conversations can hold secrets, so the line
+ * that keeps them out of git is checked whenever one is saved, not only when the folder is made
+ * (the file may have been deleted, or the folder may have come from somewhere without it).
+ */
+export function ignoreInBoard(folder: string, line: string) {
+  const ignore = join(folder, DIR, '.gitignore')
+  const was = existsSync(ignore) ? readFileSync(ignore, 'utf8') : ''
+  if (was.split('\n').includes(line)) return
+  mkdirSync(join(folder, DIR), { recursive: true })
+  writeFileSync(ignore, `${was}${was && !was.endsWith('\n') ? '\n' : ''}${line}\n`)
+}
+
 export function archiveCard(folder: string, rel: string, now = new Date()): string {
   if (unreadable(folder) || newer(folder)) throw new PrimerError("This board's layout can't be written right now, so its cards can't be archived.")
   const sub = rel.split('/').length === 3 ? rel.split('/')[1]! : 'files'
   if (!ARCHIVE_SUBS.includes(sub)) throw new PrimerError("That card can't be archived.")
   mkdirSync(join(folder, ARCHIVE, sub), { recursive: true })
   // Transcripts can hold secrets: they stay out of git in the archive too.
-  if (sub === 'conversations') {
-    const ignore = join(folder, DIR, '.gitignore')
-    const was = existsSync(ignore) ? readFileSync(ignore, 'utf8') : ''
-    if (!/^archive\/conversations\/$/m.test(was)) writeFileSync(ignore, `${was}${was && !was.endsWith('\n') ? '\n' : ''}archive/conversations/\n`)
-  }
+  if (sub === 'conversations') ignoreInBoard(folder, 'archive/conversations/')
   const to = freeRel(folder, `${ARCHIVE}/${sub}/${basename(rel)}`)
   const file = to.slice(ARCHIVE.length + 1)
   const meta = rawMeta(folder) ?? {}
@@ -1128,6 +1138,7 @@ function writeBox(
     mkdirSync(primer, { recursive: true })
     // Commit the board with the project; transcripts can hold secrets, so they stay out.
     writeIfChanged(join(primer, '.gitignore'), 'conversations/\n')
+    keepOutByDefault(folder)
   }
   const bc = boxCache(o.cache, box.id)
   const claimed = new Set([...o.locs.values()].filter((l) => l.box === box.id).map((l) => l.rel))
@@ -1271,6 +1282,7 @@ export function moveBoard(state: PrimerState, boxId: string, to: string) {
   if (existsSync(join(from, DIR))) {
     rmSync(join(path, DIR), { recursive: true, force: true })
     move(join(from, DIR), join(path, DIR))
+    keepOutByDefault(path) // new to this project: out of git until the person switches that off
   }
   // AGENTS.md in a workspace Pelota made comes along, unless the new folder has its own.
   const guide = GUIDES.find((g) => isFile(join(from, g)))
