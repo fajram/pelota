@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { BoxRef, PrimerState } from '../src/model.ts'
+import { sessionKey, type BoxRef, type PrimerState } from '../src/model.ts'
 import { mutate, readState } from './db.ts'
 import { archivedSession, ignoreInBoard, pathOfCard } from './folders.ts'
 import { putFile } from './files.ts'
@@ -130,7 +130,8 @@ const fileName = (agent: string, at: Date) => {
 }
 
 /** Save (or update, for a resumed session) a conversation file in a box. */
-export function saveConversation(boxId: string, agent: string, session: string, started: Date, turns: Turn[]) {
+export function saveConversation(boxId: string, agent: string, from: string, started: Date, turns: Turn[]) {
+  const session = sessionKey(from)
   if (!turns.some((t) => t.who === 'You')) return null // nothing the person said: not worth a file
   const md = toMarkdown(agent, started, turns)
   // The person archived this session's conversation: it isn't saved onto the board again.

@@ -2,6 +2,12 @@
 // Keep this file free of DOM, React and Node imports.
 
 /** A token is stored by name only: `$GITHUB_TOKEN`, read from the environment. Anything else may be the secret itself and is never written or shown. */
+/**
+ * How a conversation's session is remembered: its id, never its path. Codex's is a file under the
+ * home folder, and the layout this lands in is committed with a shared board.
+ */
+export const sessionKey = (s: string) => (s.includes('/') ? s.slice(s.lastIndexOf('/') + 1).replace(/\.jsonl?$/, '') : s)
+
 export const isTokenRef = (t: unknown): t is string => typeof t === 'string' && /^\$[A-Za-z_]\w*$/.test(t)
 
 /** A web link or a remote MCP server an agent can use. `token` may be `$NAME` (read from the environment). */

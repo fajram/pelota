@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, copyFileSync, cpSync, realpathSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
-import { allBoxes, AGENTS_MD, childrenOf, HEADING_H, headingHeight, isTokenRef, type Board, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
+import { allBoxes, AGENTS_MD, childrenOf, HEADING_H, headingHeight, isTokenRef, sessionKey, type Board, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
 import { PrimerError } from './errors.ts'
 import { estimateSize, place } from './place.ts'
 import { whereNow } from './refs.ts'
@@ -276,7 +276,7 @@ const archivedCount = (folder: string) => {
   return f.notes.length + f.cards.length
 }
 /** A saved conversation of this session lies in the archive: it isn't saved onto the board again. */
-export const archivedSession = (folder: string, session: string) => Object.values(rawMeta(folder)?.archived ?? {}).some((m) => m.session === session)
+export const archivedSession = (folder: string, session: string) => Object.values(rawMeta(folder)?.archived ?? {}).some((m) => !!m.session && sessionKey(m.session) === sessionKey(session))
 
 /** Move a post-it's file to pelota/archive/, noting when and where it sat. Returns its file name there. */
 export function archiveNote(folder: string, rel: string, at: { x: number; y: number }, now = new Date()): string {
@@ -547,7 +547,7 @@ function readCard(folder: string, rel: string, id: string, layout: Layout | unde
     size: st.size,
     at: layout?.at ?? new Date(st.mtimeMs).toISOString(),
     ...(layout?.by ? { by: layout.by } : {}),
-    ...(layout?.session ? { session: layout.session } : {}),
+    ...(layout?.session ? { session: sessionKey(layout.session) } : {}),
     ...(guide ? { guide: true } : {}),
   }
   const dims = kind === 'image' && !layout?.w ? imageCardSize(readHeadBytes(abs), rel) : diagram ? DIAGRAM_SIZE : SIZES[kind]!
@@ -843,7 +843,7 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     if (!match) continue
     match.used = true
     const { id, x, y, w, h, by, at, session, pin } = match.layout
-    cards[rel] = { id, x, y, ...(w ? { w } : {}), ...(h ? { h } : {}), ...(by ? { by } : {}), ...(at ? { at } : {}), ...(session ? { session } : {}), ...(pin ? { pin } : {}) }
+    cards[rel] = { id, x, y, ...(w ? { w } : {}), ...(h ? { h } : {}), ...(by ? { by } : {}), ...(at ? { at } : {}), ...(session ? { session: sessionKey(session) } : {}), ...(pin ? { pin } : {}) }
     dirty = true
   }
   // Unclaimed lost cards wait a week as orphans (their file may come back, renamed).
@@ -1054,7 +1054,7 @@ const layoutOf = (n: Node): Layout => {
     ...(sized && n.height !== undefined ? { h: Math.round(n.height) } : {}),
     ...(f?.by ? { by: f.by } : {}),
     ...(f?.by && f.at ? { at: f.at } : {}),
-    ...(f?.session ? { session: f.session } : {}),
+    ...(f?.session ? { session: sessionKey(f.session) } : {}),
     ...(n.type !== 'idea' && (n.data as { pinned?: boolean }).pinned ? { pin: true } : {}),
   }
 }
