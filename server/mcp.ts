@@ -34,7 +34,7 @@ import {
 } from './ops.ts'
 
 const server = new McpServer(
-  { name: 'pelota', version: '0.1.23' },
+  { name: 'pelota', version: '0.1.24' },
   {
     instructions: [
       selectionGuide,
