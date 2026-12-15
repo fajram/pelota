@@ -256,17 +256,19 @@ form.source .button { justify-self: end; }
   flex-wrap: wrap;
   align-items: baseline;
   align-content: center;
-  font: 600 24px/1 var(--font-ui);
+  font: 500 28px/1 var(--font-ui); /* the site's wordmark: medium, slightly tight */
   gap: 6px;
-  letter-spacing: 0.2px;
+  letter-spacing: -0.01em;
   color: var(--ink);
   user-select: none;
   pointer-events: none;
   z-index: 15;
 }
-/* "beta" sits on the wordmark's baseline */
-.brand-tag { font: 450 11.5px/1 var(--font-mono); letter-spacing: 0; color: var(--ink-3); }
-@media (max-width: 760px) { .brand { display: none; } } /* too narrow: it would run into the top bar */
+/* The logo after the wordmark: its bounce lands on the baseline, the ball's top is level with the P's */
+.brand-mark { width: 29.08px; height: 21.54px; flex: none; margin-left: -3px; overflow: visible; }
+.brand-mark path { fill: none; stroke: var(--ink-3); stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.brand-mark circle { fill: currentColor; }
+@media (max-width: 840px) { .brand { display: none; } } /* too narrow: it would run into the top bar */
 .topbar {
   position: fixed;
   top: 14px;
