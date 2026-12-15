@@ -1,6 +1,6 @@
 import { XIcon } from '@primer/octicons-react'
 import { NodeResizer, useReactFlow, type NodeProps } from '@xyflow/react'
-import { useOnCanvasMove } from '../components/canvasMove'
+import { useCanvasMenu } from '../components/canvasMove'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, useStore } from '../store'
@@ -95,21 +95,8 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   useEffect(() => {
     if (hasFolder) boardGit(id).then(setGit).catch(() => undefined)
   }, [id, hasFolder, data.folder, menuOpen])
-  const menuRef = useRef<HTMLDivElement>(null)
   const badgeRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (!folderMenu) return
-    const close = (e: Event) => {
-      const t = e.target as Node
-      if (!menuRef.current?.contains(t) && !badgeRef.current?.contains(t)) setFolderMenu(null)
-    }
-    window.addEventListener('pointerdown', close)
-    return () => {
-      window.removeEventListener('pointerdown', close)
-    }
-  }, [folderMenu])
-  // The canvas moves under the folder menu: close it (React Flow keeps wheel events to itself)
-  useOnCanvasMove(() => setFolderMenu(null))
+  const menuRef = useCanvasMenu(() => setFolderMenu(null), { open: menuOpen, trigger: badgeRef, escape: false })
   const toggleMenu = () => {
     const r = badgeRef.current?.getBoundingClientRect()
     setFolderMenu((m) => (m || !r ? null : { x: r.left, y: r.bottom + 6 }))

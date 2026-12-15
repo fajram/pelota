@@ -1,6 +1,6 @@
 {
   "name": "pelota",
-  "version": "0.1.26",
+  "version": "0.1.27",
   "description": "Connect Claude Code to your local Pelota board. Read sketches and post-its, record decisions and pick up where you or Codex left off.",
   "license": "UNLICENSED",
   "keywords": ["context", "memory", "post-its", "mcp"]

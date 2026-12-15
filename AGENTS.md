@@ -78,6 +78,9 @@ no content (see Storage). It has:
    A text file with a Mermaid diagram (a `.mmd` file, or the first ```` ```mermaid ````
    block of a Markdown file) draws it on its card (`data.diagram`, `Diagram.tsx`;
    Mermaid is loaded only when one shows, and a broken one shows as text).
+   Markdown documents (.md, .markdown) and the guide have Source and Preview in FileViewer.
+   Double-click remembers the last choice locally. Edit and empty files open in Source.
+   Preview renders the current text without loading external images or raw HTML.
 5. **Sketches** (`type: 'drawing'`): `pelota/sketches/*.svg` with
    `data-pelota-sketch` (or the older `data-primer-sketch`) on the root (any other SVG is an image).
 6. **Conversations**: `pelota/conversations/*.md` (gitignored by a
@@ -225,7 +228,7 @@ are. `remove_note` is for what was wrong. Split out any unfinished points first 
 
 **The ⋯ on a card** (`CardMenu`, shown on hover or when selected; AGENTS.md has Edit and Pin only, and images
 and sketches have no menu, keeping the picture clear). Its menus, the archived list and the folder menu
-are fixed to the screen, so they close when the canvas moves (`useOnCanvasMove`: React Flow's `useOnViewportChange` holds one listener for the whole canvas, so `App` listens once and passes it on; a `wheel` listener
+are fixed to the screen, so they close when the canvas moves (`useCanvasMenu`: React Flow's `useOnViewportChange` holds one listener for the whole canvas, so `App` listens once and passes it on; a `wheel` listener
 on the window never fires, React Flow keeps those events): Edit (a document or
 post-it; **Open** for an image, conversation or other file: what double-click does) and Copy text
 where they apply, Show in Finder (one regular card, /api/reveal), Pin, Archive, Delete. With other cards of the board selected too, it acts on
@@ -403,7 +406,10 @@ It's meant to be used by other people, so it's a product. Individuals first.
 src/model.ts          data model + boxToMarkdown, shared by app and server (no DOM/Node imports)
 src/sync.ts           canvas ⇄ local API: debounced per-card saves, live updates from /api/events
 src/store.ts          UI state (Zustand), fitBoxes
-src/App.tsx           canvas, keyboard, paste/drop, drag-to-reparent
+src/App.tsx           canvas and toolbar
+src/useCanvasInput.ts keyboard, clipboard and external drops
+src/useCardDrag.ts    moving and copying cards between boards
+src/useCanvasPlacement.ts  board targeting and card creation
 src/nodes/            IdeaNode, SourceNode, PrimerNode (the box)
 src/nodes/            … FileNode (text, images, conversations), DrawingNode (sketches)
 src/components/       BoardBar, FileViewer, PencilLayer, AgentDock, ChangedMark, Diagram, FloatingTip, TidyBar,
@@ -488,7 +494,7 @@ over: `server/migrate.ts` (`~/.primer` → `~/.pelota`, `~/Primer` → `~/Pelota
   changes size or is dropped near the edge. New cards are clamped inside
   the board (`placeAt`) so they don't stretch it into its neighbours. The card
   being edited is skipped, because its form is bigger than the finished card. Children must come **after** their parent in `nodes`.
-  Re-parenting happens in `onNodeDragStop` in `App.tsx`.
+  Re-parenting happens in `onNodeDragStop` in `useCardDrag.ts`.
 - Ideas aren't DOM children of their board, so tests can't find "the board
   containing this idea's text". Select boards by title.
 - During a drag, React Flow's internal positions lag one frame. Hit-test with

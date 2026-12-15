@@ -25167,7 +25167,7 @@ function workingHere(folder, self, now = Date.now()) {
 // server/mcp.ts
 const server = new McpServer({
 	name: "pelota",
-	version: "0.1.26"
+	version: "0.1.27"
 }, { instructions: [
 	selectionGuide,
 	codeReferenceGuide,

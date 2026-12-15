@@ -2,14 +2,14 @@
 // a list of those cards, and pressing one takes you to it on the canvas. A change has Clear (it's
 // seen), and the list Clear all; a pinned card has Unpin.
 import { useGoToCard } from '../useGoToCard'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useShallow } from 'zustand/react/shallow'
 import { isPinned, useStore } from '../store'
 import { isChanged, lastCard, previousNote } from '../seen'
 import type { AppNode } from '../types'
 import { shortAgent } from '../util'
-import { useOnCanvasMove } from './canvasMove'
+import { useCanvasMenu } from './canvasMove'
 
 const KIND: Record<string, string> = { text: 'Document', image: 'Image', conversation: 'Conversation', other: 'File' }
 
@@ -40,7 +40,7 @@ function priority(n: AppNode) {
 export function CardList({ box, kind, at, onClose }: { box: string; kind: 'changes' | 'pinned'; at: { x: number; y: number }; onClose: () => void }) {
   // The row under the pointer: its card is outlined on the board, so you see where it is before going
   const [pointed, setPointed] = useState<string | null>(null)
-  const list = useRef<HTMLDivElement>(null)
+  const list = useCanvasMenu(onClose)
   const goToCard = useGoToCard()
   const [lastId] = useState(() => kind === 'changes' ? lastCard(box) : null)
   const last = useStore((s) => lastId ? s.nodes.find((n) => n.id === lastId && n.parentId === box) : undefined)
@@ -56,17 +56,6 @@ export function CardList({ box, kind, at, onClose }: { box: string; kind: 'chang
   const seenBox = useStore((s) => s.seen[box])
   const resume = last && !isChanged(seenBox, last) ? last : undefined
   const separate = last && (resume || cards.length + removed > 1)
-  useOnCanvasMove(onClose)
-  useEffect(() => {
-    const close = (e: Event) => !list.current?.contains(e.target as Node) && onClose()
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('pointerdown', close)
-    window.addEventListener('keydown', key)
-    return () => {
-      window.removeEventListener('pointerdown', close)
-      window.removeEventListener('keydown', key)
-    }
-  }, [onClose])
 
   const goTo = (card: AppNode) => {
     onClose()

@@ -3,8 +3,8 @@
 // And the small pin a pinned card shows in its corner.
 import { PinIcon } from '@primer/octicons-react'
 import { useReactFlow } from '@xyflow/react'
-import { useOnCanvasMove } from './canvasMove'
-import { useEffect, useRef, useState } from 'react'
+import { useCanvasMenu } from './canvasMove'
+import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from '../store'
 import { archiveCards, revealFile } from '../sync'
@@ -19,24 +19,8 @@ export function CardMenu({ id, selected, pinned, onEdit, editLabel = 'Edit', cop
   const tip = useFloatingTip('More')
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const button = useRef<HTMLButtonElement>(null)
-  const list = useRef<HTMLDivElement>(null)
+  const list = useCanvasMenu(() => setMenu(null), { open: !!menu, trigger: button })
   const { deleteElements } = useReactFlow()
-  // The canvas moves under it: close (React Flow keeps wheel events to itself, so this is its own signal)
-  useOnCanvasMove(() => setMenu(null))
-  useEffect(() => {
-    if (!menu) return
-    const close = (e: Event) => {
-      const t = e.target as Node
-      if (!list.current?.contains(t) && !button.current?.contains(t)) setMenu(null)
-    }
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(null)
-    window.addEventListener('pointerdown', close)
-    window.addEventListener('keydown', key)
-    return () => {
-      window.removeEventListener('pointerdown', close)
-      window.removeEventListener('keydown', key)
-    }
-  }, [menu])
   const these = () => {
     const nodes = useStore.getState().nodes
     const me = nodes.find((n) => n.id === id)

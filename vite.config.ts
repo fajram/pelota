@@ -21,8 +21,8 @@ function mermaidWithoutElk() {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [mermaidWithoutElk(), react(), apiPlugin()],
-  // Pre-bundle the icon set with React from the start, so a dev server never loads two copies of React.
-  optimizeDeps: { include: ['@primer/octicons-react'], rolldownOptions: { plugins: [mermaidWithoutElk()] } },
+  // Pre-bundle the icons with React and avoid a dev reload on the first Markdown preview.
+  optimizeDeps: { include: ['@primer/octicons-react', 'marked', 'dompurify'], rolldownOptions: { plugins: [mermaidWithoutElk()] } },
   resolve: { dedupe: ['react', 'react-dom'] },
   // The version the feedback link fills in.
   define: { __PELOTA_VERSION__: JSON.stringify(JSON.parse(readFileSync('package.json', 'utf8')).version) },

@@ -8559,18 +8559,18 @@ const info = (t) => ({
 const listTerms = () => [...terms.values()].map(info);
 /** The processes that run the panel's sessions: an agent under one of them is in the panel. */
 const panelPids = () => [...terms.values()].filter((t) => !t.exited && t.proc.pid).map((t) => t.proc.pid);
-function get(id) {
+function getTerm(id) {
 	const t = terms.get(id);
 	if (!t) throw new Error("That terminal is gone. Drag the agent onto the board again.");
 	return t;
 }
 function termInput(id, data) {
-	const t = get(id);
+	const t = getTerm(id);
 	if (!t.exited) t.proc.stdin.write(data);
 }
 /** Resize: set the size on the session's terminal, which tells the agent (SIGWINCH). */
 function termResize(id, cols, rows, dark) {
-	const t = get(id);
+	const t = getTerm(id);
 	if (dark !== void 0) t.dark = dark;
 	t.want = {
 		cols: clamp(cols, 20, 500),
@@ -8610,8 +8610,7 @@ function applySize(t, tries = 0) {
 	});
 }
 /** Follow a session: everything it showed so far, then each new piece. Returns a function that stops. */
-function followTerm(id, fn) {
-	const t = get(id);
+function followTerm(t, fn) {
 	const out = typeof t.output === "string" ? t.output : t.output.join("");
 	if (out) fn({ data: out });
 	if (t.exited) fn({ exited: true });
@@ -8620,7 +8619,7 @@ function followTerm(id, fn) {
 }
 /** Close a session: end the agent (as closing a Terminal window would) and forget it. */
 function closeTerm(id) {
-	const t = get(id);
+	const t = getTerm(id);
 	if (!t.exited) try {
 		process.kill(-t.proc.pid, "SIGHUP");
 	} catch {}
@@ -10251,8 +10250,23 @@ function readBody(req) {
 		req.on("error", reject);
 	});
 }
+function eventStream(res, subscribe) {
+	res.writeHead(200, {
+		"Content-Type": "text/event-stream",
+		"Cache-Control": "no-store",
+		Connection: "keep-alive"
+	});
+	const stop = subscribe((event) => res.write(`data: ${JSON.stringify(event)}\n\n`));
+	const ping = setInterval(() => res.write(": ping\n\n"), 25e3);
+	res.once("close", () => {
+		stop();
+		clearInterval(ping);
+	});
+}
 const handler = async (req, res, next) => {
-	const path = (req.url ?? "").split("?")[0];
+	const url = req.url ?? "";
+	const path = url.split("?", 1)[0];
+	const param = (key) => new URL(url, "http://x").searchParams.get(key) ?? "";
 	if (!fromThisApp(req)) return send(res, 403, { error: "Forbidden" });
 	try {
 		if (req.method === "GET" && path === "/state") return send(res, 200, {
@@ -10276,51 +10290,32 @@ const handler = async (req, res, next) => {
 			return res.end(got.bytes);
 		}
 		if (req.method === "GET" && path === "/files/text") {
-			const id = new URL(req.url ?? "", "http://x").searchParams.get("id") ?? "";
+			const id = param("id");
 			const got = readBytes(readState(), id);
 			return send(res, 200, { text: got ? got.bytes.toString("utf8") : "" });
 		}
 		if (req.method === "GET" && path === "/events") {
 			ensureWatching();
-			res.writeHead(200, {
-				"Content-Type": "text/event-stream",
-				"Cache-Control": "no-store",
-				Connection: "keep-alive"
+			return eventStream(res, (emit) => {
+				emit({ version: readVersion() });
+				return onVersion((version) => emit({ version }));
 			});
-			res.write(`data: ${JSON.stringify({ version: readVersion() })}\n\n`);
-			const stop = onVersion((version) => res.write(`data: ${JSON.stringify({ version })}\n\n`));
-			const ping = setInterval(() => res.write(": ping\n\n"), 25e3);
-			req.on("close", () => {
-				stop();
-				clearInterval(ping);
-			});
-			return;
 		}
 		if (req.method === "GET" && path === "/terms") return send(res, 200, { terms: listTerms() });
 		if (req.method === "GET" && path === "/running") return send(res, 200, { running: await runningAgents() });
-		if (req.method === "GET" && path === "/git") return send(res, 200, { state: gitState(findBox(readState(), new URL(req.url ?? "", "http://x").searchParams.get("box") ?? "").box.data.folder) });
-		if (req.method === "GET" && path === "/archive") return send(res, 200, { notes: archivedOn(new URL(req.url ?? "", "http://x").searchParams.get("box") ?? "") });
+		if (req.method === "GET" && path === "/git") {
+			const { box } = findBox(readState(), param("box"));
+			return send(res, 200, { state: gitState(box.data.folder) });
+		}
+		if (req.method === "GET" && path === "/archive") return send(res, 200, { notes: archivedOn(param("box")) });
 		if (req.method === "GET" && path === "/term/stream") {
-			const id = new URL(req.url ?? "", "http://x").searchParams.get("id") ?? "";
-			let stop;
+			let term;
 			try {
-				stop = followTerm(id, () => void 0);
-				stop();
+				term = getTerm(param("id"));
 			} catch (e) {
 				return send(res, 404, { error: e.message });
 			}
-			res.writeHead(200, {
-				"Content-Type": "text/event-stream",
-				"Cache-Control": "no-store",
-				Connection: "keep-alive"
-			});
-			stop = followTerm(id, (ev) => res.write(`data: ${JSON.stringify(ev)}\n\n`));
-			const ping = setInterval(() => res.write(": ping\n\n"), 25e3);
-			req.on("close", () => {
-				stop();
-				clearInterval(ping);
-			});
-			return;
+			return eventStream(res, (emit) => followTerm(term, emit));
 		}
 		if (req.method === "GET" && path === "/version") {
 			ensureWatching();

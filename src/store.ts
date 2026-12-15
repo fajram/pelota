@@ -34,6 +34,7 @@ type Store = {
   dropTargetId: string | null
   /** The file open in the viewer. */
   openFileId: string | null
+  openInSource: boolean
   /** The pencil draws on the canvas instead of selecting. */
   tool: 'select' | 'pencil'
   /** A board just created here: opens with its name ready to type. */
@@ -69,7 +70,7 @@ type Store = {
   setNodes: (nodes: AppNode[]) => void
   setEditing: (id: string | null) => void
   setDropTarget: (id: string | null) => void
-  setOpenFile: (id: string | null) => void
+  setOpenFile: (id: string | null, source?: boolean) => void
   setTool: (tool: 'select' | 'pencil') => void
   showToast: (message: string, opts?: { undo?: AppNode[]; tone?: 'error'; action?: { label: string; run: () => void } }) => void
   dismissToast: () => void
@@ -228,6 +229,7 @@ export const useStore = create<Store>()((set, get) => ({
   editingId: null,
   dropTargetId: null,
   openFileId: null,
+  openInSource: false,
   tool: 'select',
   freshBoardId: null,
   toast: null,
@@ -310,7 +312,7 @@ export const useStore = create<Store>()((set, get) => ({
     set({ editingId })
   },
   setDropTarget: (id) => get().dropTargetId !== id && set({ dropTargetId: id }),
-  setOpenFile: (openFileId) => set({ openFileId }),
+  setOpenFile: (openFileId, openInSource = false) => set({ openFileId, openInSource }),
   setTool: (tool) => set({ tool }),
   showToast: (message, opts) => set({ toast: { id: newId(), message, ...opts } }),
   dismissToast: () => set({ toast: null }),

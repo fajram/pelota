@@ -120,20 +120,20 @@ export const listTerms = (): TermInfo[] => [...terms.values()].map(info)
 /** The processes that run the panel's sessions: an agent under one of them is in the panel. */
 export const panelPids = (): number[] => [...terms.values()].filter((t) => !t.exited && t.proc.pid).map((t) => t.proc.pid!)
 
-function get(id: string): Term {
+export function getTerm(id: string): Term {
   const t = terms.get(id)
   if (!t) throw new Error('That terminal is gone. Drag the agent onto the board again.')
   return t
 }
 
 export function termInput(id: string, data: string) {
-  const t = get(id)
+  const t = getTerm(id)
   if (!t.exited) t.proc.stdin!.write(data)
 }
 
 /** Resize: set the size on the session's terminal, which tells the agent (SIGWINCH). */
 export function termResize(id: string, cols: number, rows: number, dark?: boolean) {
-  const t = get(id)
+  const t = getTerm(id)
   if (dark !== undefined) t.dark = dark // the app switched between light and dark
   t.want = { cols: clamp(cols, 20, 500), rows: clamp(rows, 5, 300) }
   applySize(t)
@@ -165,8 +165,7 @@ function applySize(t: Term, tries = 0) {
 }
 
 /** Follow a session: everything it showed so far, then each new piece. Returns a function that stops. */
-export function followTerm(id: string, fn: (event: { data?: string; exited?: boolean }) => void): () => void {
-  const t = get(id)
+export function followTerm(t: Term, fn: (event: { data?: string; exited?: boolean }) => void): () => void {
   // Sessions started before this code changed (kept across dev reloads) still keep one string.
   const out = typeof (t.output as unknown) === 'string' ? (t.output as unknown as string) : t.output.join('')
   if (out) fn({ data: out })
@@ -177,7 +176,7 @@ export function followTerm(id: string, fn: (event: { data?: string; exited?: boo
 
 /** Close a session: end the agent (as closing a Terminal window would) and forget it. */
 export function closeTerm(id: string) {
-  const t = get(id)
+  const t = getTerm(id)
   if (!t.exited) {
     try {
       process.kill(-t.proc.pid!, 'SIGHUP')

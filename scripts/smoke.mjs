@@ -80,7 +80,7 @@ chmodSync(join(BIN, 'codex'), 0o755)
 writeFileSync(
   join(BIN, 'claude'),
   // With claude-fail present, installing the plugin fails the way a broken marketplace does.
-  `#!/bin/sh\necho "$*" >> "${CLAUDE_LOG}"\nif [ -f "${join(HOME, 'claude-fail')}" ] && [ "$1 $2" = "plugin install" ]; then echo 'Error: Marketplace "pelota" not found' >&2; exit 1; fi\nif [ "$1 $2" = "plugin install" ]; then touch "${join(HOME, 'claude-installed')}"; fi\nif [ "$1 $2" = "plugin uninstall" ]; then rm -f "${join(HOME, 'claude-installed')}"; [ -f "${join(HOME, 'claude-slow')}" ] && sleep 3; fi\nif [ "$1 $2" = "plugin list" ]; then\n  if [ -f "${join(HOME, 'claude-installed')}" ]; then echo "[{\\"id\\":\\"pelota@pelota\\",\\"enabled\\":true$(cat "${join(HOME, 'claude-folder')}" 2>/dev/null)}]"; else echo '[]'; fi\nfi\n`,
+  `#!/bin/sh\necho "$*" >> "${CLAUDE_LOG}"\nif [ "$PELOTA_BOX" = "app" ]; then echo 'panel-ready'; fi\nif [ -f "${join(HOME, 'claude-fail')}" ] && [ "$1 $2" = "plugin install" ]; then echo 'Error: Marketplace "pelota" not found' >&2; exit 1; fi\nif [ "$1 $2" = "plugin install" ]; then touch "${join(HOME, 'claude-installed')}"; fi\nif [ "$1 $2" = "plugin uninstall" ]; then rm -f "${join(HOME, 'claude-installed')}"; [ -f "${join(HOME, 'claude-slow')}" ] && sleep 3; fi\nif [ "$1 $2" = "plugin list" ]; then\n  if [ -f "${join(HOME, 'claude-installed')}" ]; then echo "[{\\"id\\":\\"pelota@pelota\\",\\"enabled\\":true$(cat "${join(HOME, 'claude-folder')}" 2>/dev/null)}]"; else echo '[]'; fi\nfi\n`,
 )
 chmodSync(join(BIN, 'claude'), 0o755)
 
@@ -556,6 +556,30 @@ try {
   const card = (id) => page.locator(`.react-flow__node[data-id="${id}"]`)
   await card(agentsFile('site').id).dblclick()
   await page.waitForFunction(() => document.querySelector('.doc-editor')?.value.includes('Ship the new site'))
+  {
+    const source = '# Ideas\n\n- [x] **Done**\n\n[Docs](https://www.pelota.dev/docs)\n\n`npm test`\n\n![Example](https://example.invalid/picture)\n\n<img src="https://example.invalid/raw">\n\n[Bad](javascript:alert(1))'
+    const views = page.locator('.doc-views')
+    const preview = page.locator('.doc-preview')
+    let requested = false
+    const watchImage = (request) => { if (request.url().startsWith('https://example.invalid/')) requested = true }
+    page.on('request', watchImage)
+    await page.locator('.doc-editor').fill(source)
+    await views.getByRole('button', { name: 'Preview' }).click()
+    if (!(await until(() => preview.locator('h1').isVisible(), 5000))) {
+      throw new Error(`Preview did not render: ${await page.locator('.modal.doc').allTextContents()} ${errors.join(' ')} ${viteOut.slice(-500)}`)
+    }
+    check(await preview.locator('h1').innerText() === 'Ideas' && await preview.locator('input:checked:disabled').count() === 1 &&
+      await preview.locator('strong').innerText() === 'Done' && await preview.locator('code').innerText() === 'npm test', 'Markdown preview formats the current edit, including read-only tasks')
+    check(!requested && await preview.locator('img').count() === 0 && await preview.locator('a').count() === 1 &&
+      await preview.locator('a').getAttribute('rel') === 'noopener noreferrer', 'preview keeps images local and only links out to web URLs')
+    page.off('request', watchImage)
+    await page.keyboard.press('Escape')
+    await until(() => readFileSync(join(REPO, 'AGENTS.md'), 'utf8') === source)
+    await card(agentsFile('site').id).dblclick()
+    check(await until(() => preview.locator('h1').count().then((n) => n === 1)), 'reopening Markdown remembers Preview')
+    await views.getByRole('button', { name: 'Source' }).click()
+    check(await page.locator('.doc-editor').inputValue() === source, 'switching back preserves the exact Markdown')
+  }
   await page.locator('.doc-editor').fill('# AGENTS.md\n\n## Goal\nShip the new site by Friday.\n')
   await page.keyboard.press('Escape')
   check(await until(() => readFileSync(join(REPO, 'AGENTS.md'), 'utf8').includes('by Friday')), "AGENTS.md is the project's real file")
@@ -841,6 +865,25 @@ try {
   check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').slice(panelLogAt).includes(`panel ${WS} :: PELOTA_BOX='app' claude`)), 'dropping an agent plainly opens it in the panel beside the canvas, in the board\'s folder')
   check(await until(() => page.locator('.term-panel .term-tab', { hasText: 'Claude Code' }).count().then((c) => c === 1)) && (await page.locator('.term-tab-board').first().textContent()) === 'Mobile app', 'the panel has a tab for it, with the board\'s name')
   check(await until(() => page.locator('.term-tab.is-exited').count().then((c) => c === 1)), 'when the agent finishes, its tab says so')
+  const replay = await page.evaluate(async () => {
+    const { terms: [term] } = await fetch('/api/terms').then((r) => r.json())
+    return new Promise((resolve) => {
+      const stream = new EventSource('/api/term/stream?id=' + term.id)
+      let history = ''
+      const done = (result) => {
+        stream.close()
+        clearTimeout(timer)
+        resolve(result)
+      }
+      const timer = setTimeout(() => done(''), 3000)
+      stream.onmessage = ({ data }) => {
+        const event = JSON.parse(data)
+        if (event.data) history += event.data
+        if (event.exited) done(history)
+      }
+    })
+  })
+  check(replay.trim() === 'panel-ready', 'reconnecting replays terminal output once before the exit event')
   // Renaming the board renames its tabs
   const retitle = async (title) => {
     const n = diskBox('app')
@@ -883,6 +926,8 @@ try {
   await page.locator('.panel-reopen').click()
   await page.locator('.term-tab-close').first().click()
   check(await until(() => page.locator('.term-panel').count().then((c) => c === 0)) && (await page.evaluate(() => fetch('/api/terms').then((r) => r.json()))).terms.length === 0, 'closing its tab ends it, and the panel goes')
+  const gone = await page.request.get(`${URL}/api/term/stream?id=missing`, { timeout: 3000 })
+  check(gone.status() === 404 && (await gone.json()).error.includes('terminal is gone'), 'a missing terminal returns JSON before opening a stream')
   // An agent running in a board's folder in Terminal (a stand-in named claude) shows as running, and pressing that shows Terminal
   mkdirSync(join(HOME, 'fake-agent'), { recursive: true })
   symlinkSync('/bin/sleep', join(HOME, 'fake-agent', 'claude'))
@@ -2787,13 +2832,19 @@ try {
       await call('create_board', { title: 'Old name', canvas: 'Try it' })
       const W = join(WORKSPACES, 'Old name')
       const wid = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.type === 'primer' && n.data.folder === W).id
-      await until(() => JSON.parse(readFileSync(join(HOME, 'refs.json'), 'utf8'))[wid], 8000)
-      renameSync(W, join(WORKSPACES, 'New name'))
-      check(
-        (await until(() => { const b = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === wid); return b?.data.folder === join(WORKSPACES, 'New name') && b.data.title === 'New name' }, 8000)) &&
-          (await new Promise((r) => setTimeout(r, 1500)), existsSync(join(WORKSPACES, 'New name')) && !existsSync(W)),
-        'a ~/Pelota folder renamed in Finder: its board follows and takes the new name',
-      )
+      const reference = () => JSON.parse(readFileSync(join(HOME, 'refs.json'), 'utf8'))[wid]
+      const renamed = join(WORKSPACES, 'New name')
+      const workspace = () => disk().boards.flatMap((bd) => bd.nodes).find((n) => n.id === wid)?.data
+      const ready = await until(() => reference()?.folder === W, 8000)
+      renameSync(W, renamed)
+      const followed = await until(() => {
+        const board = workspace()
+        return board?.folder === renamed && board.title === 'New name'
+      }, 8000)
+      if (followed) await new Promise((r) => setTimeout(r, 1500))
+      const stable = followed && existsSync(renamed) && !existsSync(W)
+      if (!stable) console.log('Workspace rename', { ready, followed, oldExists: existsSync(W), newExists: existsSync(renamed), ref: reference(), board: workspace() }, traceTail())
+      check(stable, 'a ~/Pelota folder renamed in Finder: its board follows and takes the new name')
     }
     // Only its pelota/ deleted (the project stays): the board goes, and pelota/ isn't made again;
     // unless git tracks pelota/ there (a branch without it may be checked out)

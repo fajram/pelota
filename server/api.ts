@@ -32,7 +32,7 @@ import { prepareCopies, pathOf, putFile, readBytes, renameFile, writeText } from
 import { extOf, IMAGE_MIME } from './folders.ts'
 import { codeRefs } from '../src/codeRefs.ts'
 import { applyPatch, boardOp, findBox, findNote, PrimerError } from './ops.ts'
-import { closeTerm, followTerm, listTerms, termInput, termResize } from './terminal.ts'
+import { closeTerm, followTerm, getTerm, listTerms, termInput, termResize } from './terminal.ts'
 import { bringBack, archivedOn, archiveCards } from './archive.ts'
 import { gitState, keepOutOfGit } from './git.ts'
 import { runningAgents } from './running.ts'
@@ -105,8 +105,20 @@ function readBody(req: IncomingMessage): Promise<unknown> {
   })
 }
 
+function eventStream(res: ServerResponse, subscribe: (emit: (event: unknown) => void) => () => void) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
+  const stop = subscribe((event) => res.write(`data: ${JSON.stringify(event)}\n\n`))
+  const ping = setInterval(() => res.write(': ping\n\n'), 25_000)
+  res.once('close', () => {
+    stop()
+    clearInterval(ping)
+  })
+}
+
 export const handler: Connect.NextHandleFunction = async (req, res, next) => {
-  const path = (req.url ?? '').split('?')[0]
+  const url = req.url ?? ''
+  const path = url.split('?', 1)[0]
+  const param = (key: string) => new URL(url, 'http://x').searchParams.get(key) ?? ''
   if (!fromThisApp(req)) return send(res, 403, { error: 'Forbidden' })
   try {
     if (req.method === 'GET' && path === '/state') return send(res, 200, { ...readState(), file: dataFile(), root: ROOT })
@@ -123,45 +135,33 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
       return res.end(got.bytes)
     }
     if (req.method === 'GET' && path === '/files/text') {
-      const id = new URL(req.url ?? '', 'http://x').searchParams.get('id') ?? ''
+      const id = param('id')
       const got = readBytes(readState(), id)
       return send(res, 200, { text: got ? got.bytes.toString('utf8') : '' })
     }
     if (req.method === 'GET' && path === '/events') {
       ensureWatching()
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
-      res.write(`data: ${JSON.stringify({ version: readVersion() })}\n\n`)
-      const stop = onVersion((version) => res.write(`data: ${JSON.stringify({ version })}\n\n`))
-      const ping = setInterval(() => res.write(': ping\n\n'), 25_000)
-      req.on('close', () => {
-        stop()
-        clearInterval(ping)
+      return eventStream(res, (emit) => {
+        emit({ version: readVersion() })
+        return onVersion((version) => emit({ version }))
       })
-      return
     }
     if (req.method === 'GET' && path === '/terms') return send(res, 200, { terms: listTerms() })
     if (req.method === 'GET' && path === '/running') return send(res, 200, { running: await runningAgents() })
-    // A board's archived post-its (pelota/archive/), the latest first
-    if (req.method === 'GET' && path === '/git') return send(res, 200, { state: gitState(findBox(readState(), new URL(req.url ?? '', 'http://x').searchParams.get('box') ?? '').box.data.folder) })
-    if (req.method === 'GET' && path === '/archive') return send(res, 200, { notes: archivedOn(new URL(req.url ?? '', 'http://x').searchParams.get('box') ?? '') })
+    if (req.method === 'GET' && path === '/git') {
+      const { box } = findBox(readState(), param('box'))
+      return send(res, 200, { state: gitState(box.data.folder) })
+    }
+    if (req.method === 'GET' && path === '/archive') return send(res, 200, { notes: archivedOn(param('box')) })
     if (req.method === 'GET' && path === '/term/stream') {
-      // One agent's terminal: what it showed so far, then each new piece (server-sent events).
-      const id = new URL(req.url ?? '', 'http://x').searchParams.get('id') ?? ''
-      let stop: () => void
+      // Resolve the session before sending stream headers so a missing tab still gets a JSON 404.
+      let term
       try {
-        stop = followTerm(id, () => undefined)
-        stop()
+        term = getTerm(param('id'))
       } catch (e) {
         return send(res, 404, { error: (e as Error).message })
       }
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
-      stop = followTerm(id, (ev) => res.write(`data: ${JSON.stringify(ev)}\n\n`))
-      const ping = setInterval(() => res.write(': ping\n\n'), 25_000)
-      req.on('close', () => {
-        stop()
-        clearInterval(ping)
-      })
-      return
+      return eventStream(res, (emit) => followTerm(term, emit))
     }
     if (req.method === 'GET' && path === '/version') {
       ensureWatching()
