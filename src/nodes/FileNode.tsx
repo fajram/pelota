@@ -1,4 +1,3 @@
-import { FileIcon, ImageIcon as OctImage, PencilIcon as OctPencil, PlugIcon as OctPlug } from '@primer/octicons-react'
 import { NodeResizer, type NodeProps } from '@xyflow/react'
 import { openFile } from '../sync'
 import { useStore } from '../store'
@@ -104,9 +103,3 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
 const extOf = (name: string) => (/\.([^.]+)$/.exec(name)?.[1] ?? '')
 const sizeOf = (bytes?: number) =>
   bytes === undefined ? '' : bytes < 1000 ? `${bytes} B` : bytes < 1_000_000 ? `${Math.round(bytes / 1000)} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`
-
-// Icons: Octicons (GitHub, MIT), drawn on a 16 px grid.
-export const DocIcon = () => <FileIcon size={16} />
-export const ImageIcon = () => <OctImage size={16} />
-export const PencilIcon = () => <OctPencil size={16} />
-export const PlugIcon = () => <OctPlug size={16} />

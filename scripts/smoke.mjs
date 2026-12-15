@@ -1276,6 +1276,11 @@ try {
   await page.keyboard.press('Enter')
   await clickEmpty()
   check((await zBox('Website relaunch')) > (await zBox('Mobile app')), 'adding a card to a box brings that box to the front')
+  await clickVisible(box('Mobile app').locator('header'))
+  await page.keyboard.press('s')
+  check(await until(() => page.locator('.source.is-mcp input:focus').count().then((n) => n === 1)), 'S still opens the MCP server form')
+  await page.keyboard.press('Escape')
+  await clickEmpty()
   // MCP: add GitHub to a box; agents opened on it start with GitHub connected
   await clickVisible(box('Mobile app').locator('header'))
   await page.locator('.toolbar button[aria-label="MCP server"]').click()
@@ -1292,7 +1297,7 @@ try {
   await page.locator('.source button[type="submit"]').click()
   check(
     await until(() => diskNodes().some((n) => n.type === 'source' && n.data.kind === 'mcp' && n.data.name === 'GitHub' && n.data.token === '$GITHUB_TOKEN' && n.parentId === 'app')),
-    "the toolbar's MCP adds a server to the selected box, not loose on the canvas",
+    "the toolbar adds an MCP server to the selected board",
   )
   check(
     await until(() =>
@@ -1339,6 +1344,9 @@ try {
   check(kids.every((n) => n.position.x + sizeOf(n).w <= siteNow.width && n.position.y + sizeOf(n).h <= siteNow.height), "resizing a box stops at its content: it's never smaller than what's inside")
   // A new text file from the toolbar
   await card(agentsFile('site').id).click()
+  const toolOrder = await page.locator('.toolbar button').evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label')))
+  check(toolOrder.join(',') === 'Board,Post-it,Pencil,Text file,Add files,Heading,MCP server', 'the toolbar groups sketching with post-its and keeps MCP last')
+  check(await page.locator('.toolbar button[aria-label="Add files"] .octicon-paperclip').count() === 1, 'Add files uses a paperclip')
   await page.locator('.toolbar button[aria-label="Board"]').hover()
   check(await until(() => page.locator('.toolbar button[aria-label="Board"] .tip').evaluate((t) => getComputedStyle(t).opacity === '1' && t.textContent === 'BoardB')), 'toolbar buttons are icons only, with a tooltip naming them and their key on hover')
   await page.locator('.dock-agent[aria-label="Codex"]').hover()

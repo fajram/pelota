@@ -1,4 +1,4 @@
-import { HeadingIcon, NoteIcon, ProjectIcon, SmileyIcon, XIcon } from '@primer/octicons-react'
+import { FileIcon, HeadingIcon, NoteIcon, PaperclipIcon, PencilIcon, PlugIcon, ProjectIcon, SmileyIcon, XIcon } from '@primer/octicons-react'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -20,7 +20,7 @@ import { TidyBar } from './components/TidyBar'
 import { TerminalPanel } from './components/TerminalPanel'
 import { pathOf } from './sketch'
 import { DrawingNode } from './nodes/DrawingNode'
-import { DocIcon, FileNode, ImageIcon, PencilIcon, PlugIcon } from './nodes/FileNode'
+import { FileNode } from './nodes/FileNode'
 import { HeadingNode } from './nodes/HeadingNode'
 import { IdeaNode } from './nodes/IdeaNode'
 import { PrimerNode } from './nodes/PrimerNode'
@@ -230,14 +230,14 @@ function Toolbar() {
       <ToolButton label="Post-it" keys="N" onClick={() => window.dispatchEvent(new CustomEvent('primer:new-card', { detail: 'idea' }))}>
         <NoteIcon size={16} />
       </ToolButton>
-      <ToolButton label="Heading" keys="H" onClick={() => window.dispatchEvent(new CustomEvent('primer:new-card', { detail: 'heading' }))}>
-        <HeadingIcon size={16} />
+      <ToolButton label={pencil ? 'Done drawing' : 'Pencil'} keys={pencil ? 'Esc' : 'P'} on={pencil} onClick={() => useStore.getState().setTool(pencil ? 'select' : 'pencil')}>
+        <PencilIcon size={16} />
       </ToolButton>
       <ToolButton label="Text file" keys="T" onClick={() => window.dispatchEvent(new Event('primer:new-text'))}>
-        <DocIcon />
+        <FileIcon size={16} />
       </ToolButton>
       <ToolButton label="Add files" onClick={() => picker.current?.click()}>
-        <ImageIcon />
+        <PaperclipIcon size={16} />
       </ToolButton>
       <input
         ref={picker}
@@ -250,11 +250,11 @@ function Toolbar() {
           if (files.length) window.dispatchEvent(new CustomEvent('primer:files', { detail: files }))
         }}
       />
-      <ToolButton label={pencil ? 'Done drawing' : 'Pencil'} keys={pencil ? 'Esc' : 'P'} on={pencil} onClick={() => useStore.getState().setTool(pencil ? 'select' : 'pencil')}>
-        <PencilIcon />
+      <ToolButton label="Heading" keys="H" onClick={() => window.dispatchEvent(new CustomEvent('primer:new-card', { detail: 'heading' }))}>
+        <HeadingIcon size={16} />
       </ToolButton>
       <ToolButton label="MCP server" keys="S" onClick={() => window.dispatchEvent(new CustomEvent('primer:new-card', { detail: 'source' }))}>
-        <PlugIcon />
+        <PlugIcon size={16} />
       </ToolButton>
     </div>
   )
