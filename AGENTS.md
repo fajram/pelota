@@ -1,13 +1,13 @@
 # AGENTS.md: Pelota
 
-**Pelota** is shared memory for working with agents. It fixes three problems:
-context is scattered, switching agents means starting over, and the tools are
-too complicated.
+**Pelota** is a local, open-source workspace for people who build. A board
+keeps sketches, files, decisions and next steps alongside the code. It should
+be useful from the first post-it, even if the person never connects an agent.
 
-**The product is the connection, not a chat.** People keep using the agents
-they like. **Pelota supports two: Claude Code and Codex**, and aims to make them excellent together. Pelota is where their
-project context lives, and every agent reaches it through MCP. The canvas is
-the person's view of that memory. There is no in-app chat; don't add one.
+**Claude Code and Codex are optional.** Both use MCP to read and update the
+same board. People can correct a decision, switch agents and keep working
+without repeating the project history. Keep the canvas central. There is no
+in-app chat. Don’t add one.
 
 **First run.** A fresh install has one empty canvas and no welcome screen or
 tips: one line in the middle (`.board-empty`) says to drop a project folder or

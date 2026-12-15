@@ -47,8 +47,11 @@
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
-  "description": "Project context that Claude Code and Codex share: boards with AGENTS.md, post-its, files and past conversations, on your Mac.",
+  "description": "A local, open-source workspace for macOS. Sketch ideas and keep decisions alongside your code, on your own or with Claude Code and Codex.",
   "keywords": [
+    "local-first",
+    "sketches",
+    "project-workspace",
     "claude-code",
     "codex",
     "mcp",
