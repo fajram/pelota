@@ -78,14 +78,13 @@ export default function App() {
   return (
     <ReactFlowProvider>
       <Board />
-      <div className="brand">
-        <span className="brand-name">Pelota</span>
-        {/* The logo, after the word: a ball in mid-bounce with its path behind it, as tall as the P */}
-        <svg className="brand-mark" viewBox="0 0 27 20" aria-hidden="true">
+      {/* The logo alone, no word: a ball in mid-bounce with its path behind it. Pressing it opens the site. */}
+      <a className="brand" href="https://www.pelota.dev" target="_blank" rel="noreferrer" title="pelota.dev">
+        <svg className="brand-mark" viewBox="0 0 27 20" role="img" aria-label="Pelota, open pelota.dev">
           <path d="M1 7A12 12 0 0 1 11.25 19A12 12 0 0 1 15.41 9.92" />
           <circle cx="22" cy="7" r="4" />
         </svg>
-      </div>
+      </a>
       <div className="topbar">
         <BoardBar />
         <Toolbar />

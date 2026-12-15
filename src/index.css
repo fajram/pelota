@@ -246,29 +246,24 @@ form.source .button { justify-self: end; }
 }
 
 /* ---------- Board bar ---------- */
-/* The wordmark, top left, level with the top bar */
+/* The logo, top left, level with the top bar */
 .brand {
   position: fixed;
-  top: 10px; /* the wordmark's letters sit 2px above the top bar's middle, which looks centred */
+  top: 13px; /* the drawing's middle sits on the top bar's */
   left: 20px;
   height: 48px;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  align-content: center;
-  font: 500 28px/1 var(--font-ui); /* the site's wordmark: medium, slightly tight */
-  gap: 6px;
-  letter-spacing: -0.01em;
+  align-items: center;
   color: var(--ink);
   user-select: none;
-  pointer-events: none;
   z-index: 15;
 }
-/* The logo after the wordmark: its bounce lands on the baseline, the ball's top is level with the P's */
-.brand-mark { width: 29.08px; height: 21.54px; flex: none; margin-left: -3px; overflow: visible; }
+.brand:hover .brand-mark path { stroke: var(--ink-2); }
+/* A ball in mid-bounce with its path behind it, a touch bigger than it was beside the word */
+.brand-mark { width: 35.1px; height: 26px; flex: none; overflow: visible; }
 .brand-mark path { fill: none; stroke: var(--ink-3); stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
 .brand-mark circle { fill: currentColor; }
-@media (max-width: 840px) { .brand { display: none; } } /* too narrow: it would run into the top bar */
+@media (max-width: 760px) { .brand { display: none; } } /* too narrow: it would run into the top bar */
 .topbar {
   position: fixed;
   top: 14px;
