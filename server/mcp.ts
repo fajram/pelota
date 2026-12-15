@@ -16,6 +16,7 @@ import { existingTitle, IMAGE_MIME, extOf, safeName } from './folders.ts'
 import { arrange, estimateSize, stackBoard } from './place.ts'
 import { archiveCards, PINNED } from './archive.ts'
 import { selectionGuide, selectionIntent, selectionOn } from './selection.ts'
+import { codeReferenceGuide } from '../src/codeRefs.ts'
 import { workingHere } from './session.ts'
 import {
   addHeading,
@@ -34,10 +35,11 @@ import {
 } from './ops.ts'
 
 const server = new McpServer(
-  { name: 'pelota', version: '0.1.24' },
+  { name: 'pelota', version: '0.1.25' },
   {
     instructions: [
       selectionGuide,
+      codeReferenceGuide,
       'Pelota stores the person\'s projects as "boards" on a canvas, like desktops. A board is a project folder: its AGENTS.md holds standing instructions, and its pelota/ subfolder holds the post-its, text files, images, sketches, sources and saved past conversations, each a plain file. Claude Code and Codex share these boards, so either can pick up where the other stopped.',
       "When you start work on a project, call get_board (with the board, or the folder you're working in) and follow its AGENTS.md. The post-its are the project's current state.",
       'Keep the board current, so the next agent (possibly a different tool) can continue: read existing post-its before adding anything. Skip unchanged points. Use update_note on the original id for a revised decision. Add only new facts, decisions and agreed next steps. One short point per post-it (under ~200 characters).',

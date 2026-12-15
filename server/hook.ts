@@ -9,6 +9,7 @@ import { readState } from './db.ts'
 import { boxForFolder, findBox } from './ops.ts'
 import { agentPid, codexCalls, fingerprint, fromCodex, notesPrint, pruneSessions, saveSession, toolUses, workingHere } from './session.ts'
 import { selectionGuide } from './selection.ts'
+import { codeReferenceGuide } from '../src/codeRefs.ts'
 import { sinceLastSession } from './since.ts'
 
 // Claude Code shows about 10,000 characters of hook context inline; more goes to a file.
@@ -79,6 +80,7 @@ function main() {
     context = [
       `This session is for the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`,
       selectionGuide,
+      codeReferenceGuide,
       `Keep this board current as you work, so the next agent (any tool) can continue: check existing post-its first. Skip unchanged points, use update_note on the original id for a revised decision, and add_note only for a new decision or agreed next step. Respect pins, human corrections and headings. When a post-it's step is finished, move it to the board’s Done or Completed section with move_note if present, otherwise archive it (archive_note: it's kept, off the board) and add a follow-up only if agreed: a post-it is one point, never a log of what was done. Do it before you finish a meaningful piece of work; leave the board alone after a question or a trivial change, and keep your own suggestions for next steps in your reply (with no next step agreed, write none: don't note that there isn't one).`,
     ].join('\n')
     const codex = fromCodex(input.transcript_path)

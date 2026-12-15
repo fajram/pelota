@@ -89,7 +89,7 @@ const env = { ...process.env, PELOTA_HOME: HOME, PELOTA_WORKSPACES: WORKSPACES, 
 const LAUNCH_LOG = join(HOME, 'launches.txt')
 const PICKED = join(HOME, 'code', 'mobile-app')
 mkdirSync(PICKED, { recursive: true })
-const viteEnv = { ...env, PELOTA_LAUNCH_AGENTS: join(HOME, 'LaunchAgents'), HOME: FAKE_HOME, PATH: `${BIN}:${process.env.PATH}`, PELOTA_LAUNCH_LOG: LAUNCH_LOG, PELOTA_PICK_FOLDER: PICKED, PELOTA_PICK_FILE: join(HOME, 'pick.txt'), PELOTA_FIND_ROOTS: `${join(HOME, 'code')}:${join(HOME, 'elsewhere')}`, PELOTA_TRACE: '1' }
+const viteEnv = { ...env, EDITOR: 'code', VISUAL: '', PELOTA_LAUNCH_AGENTS: join(HOME, 'LaunchAgents'), HOME: FAKE_HOME, PATH: `${BIN}:${process.env.PATH}`, PELOTA_LAUNCH_LOG: LAUNCH_LOG, PELOTA_PICK_FOLDER: PICKED, PELOTA_PICK_FILE: join(HOME, 'pick.txt'), PELOTA_FIND_ROOTS: `${join(HOME, 'code')}:${join(HOME, 'elsewhere')}`, PELOTA_TRACE: '1' }
 const vite = spawn('node_modules/.bin/vite', ['--port', String(PORT), '--strictPort', '--bypass-lock'], { env: viteEnv, stdio: 'pipe' })
 let viteOut = ''
 vite.stdout.on('data', (d) => (viteOut += d))
@@ -743,6 +743,10 @@ try {
   check(toml.includes('[mcp_servers.pelota]') && toml.includes('run.sh') && toml.includes('[mcp_servers.other]') && toml.includes('model = "gpt-5"'), "Codex gets Pelota's MCP server, keeping its other settings")
   check(toml.includes('add_note = { approval_mode = "approve" }') && toml.includes('get_selection = { approval_mode = "approve" }') && toml.includes('get_board = { approval_mode = "approve" }') && !toml.includes('link_folder') && !toml.includes('update_agents_md'), "Codex may run Pelota's board tools without asking; ones that change other folders still ask")
   check(guide.includes('Use British spelling.') && guide.includes('call `get_board`') && guide.includes('add_note'), "Codex's AGENTS.md tells it to load the box and keep it current, keeping the person's rules")
+  const { codeReferenceGuide, codeRefs } = await import('../src/codeRefs.ts')
+  check(codeRefs('src/app.ts:42: handle input. src/view.ts: render. src/app.ts:0').map(r => r.value).join('|') === 'src/app.ts:42|src/view.ts', 'a trailing colon ends a code reference without accepting invalid line numbers')
+  const [example] = codeRefs(codeReferenceGuide)
+  check(example?.file === 'src/app.ts' && example.line === 42 && guide.includes(codeReferenceGuide) && agent.getInstructions()?.includes(codeReferenceGuide), 'Codex fallback and MCP instructions give a clickable file and line example')
   const skill = readFileSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-tidy', 'SKILL.md'), 'utf8')
   check(skill.startsWith('---\nname: pelota-tidy\n') && skill.includes('arrange_board') && skill.includes('tidy_board') && !skill.includes('$ARGUMENTS') && guide.includes('pelota-tidy'), 'Codex gets the same tidy as Claude Code, as a skill ($pelota-tidy)')
   const skill2 = readFileSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-stack', 'SKILL.md'), 'utf8')
@@ -1044,6 +1048,40 @@ try {
   await box('Mobile app').locator('.folder-badge').click()
   await page.locator('.folder-menu button', { hasText: 'Show in Finder' }).click()
   check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`reveal ${WS}`)), 'Show in Finder opens the folder')
+  {
+    const stub = (app, bin) => {
+      const dir = join(FAKE_HOME, 'Applications', app + '.app', 'Contents/Resources/app/bin')
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, bin), '')
+    }
+    stub('Cursor', 'cursor')
+    await box('Mobile app').locator('.folder-badge').click()
+    await page.getByRole('menuitem', { name: 'Open in Editor' }).click()
+    const launched = (...args) => readFileSync(LAUNCH_LOG, 'utf8').includes('editor ' + JSON.stringify(args))
+    check(await until(() => launched('cursor', WS)), 'Open in Editor sends the board folder to Cursor when only Cursor is installed')
+    const source = join(REPO, 'src', 'Checkout.tsx')
+    mkdirSync(join(REPO, 'src'), { recursive: true })
+    writeFileSync(source, '// Checkout\n')
+    symlinkSync(LAUNCH_LOG, join(REPO, 'outside.ts'))
+    const body = 'See src/Checkout.tsx:42. Also `src/My Card.tsx`, outside.ts and https://example.org/test.ts'
+    const res = await call('add_note', { board: 'site', text: body })
+    const note = res.text.match(/id ([\w-]+)/)[1]
+    const refs = page.locator(`.react-flow__node[data-id="${note}"] .code-ref`)
+    await refs.first().waitFor({ state: 'attached' })
+    check((await refs.allTextContents()).join('|') === 'src/Checkout.tsx:42|src/My Card.tsx|outside.ts', 'post-its link code references while preserving punctuation and ignoring web URLs')
+    await refs.first().evaluate((el) => el.click())
+    check(await until(() => launched('cursor', '--goto', source + ':42')), 'a post-it opens the referenced line in Cursor')
+    stub('Visual Studio Code', 'code')
+    writeFileSync(join(REPO, 'src', 'My Card.tsx'), '')
+    await refs.nth(1).evaluate((el) => el.click())
+    check(await until(() => launched('code', join(REPO, 'src', 'My Card.tsx'))), 'VS Code opens a quoted path with spaces as one argument')
+    const status = (value) => page.evaluate(async (body) => (await fetch('/api/editor', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    })).status, { note, value })
+    check(await status('outside.ts') === 409 && await status('../other.js') === 409 && await status('README.md') === 409, 'editor requests refuse escaping symlinks and references absent from the post-it')
+    check(diskNodes().find((n) => n.id === note).data.text === body, 'editor links keep the original Markdown intact')
+    await call('remove_note', { id: note })
+  }
   await box('Mobile app').locator('.folder-badge').click()
   await page.locator('.folder-menu button', { hasText: 'Change folder' }).click()
   check(await until(() => box('Mobile app').locator('.folder-badge').textContent().then((t) => t === 'mobile-app')), 'Change folder switches the box to your repo')
@@ -1614,6 +1652,118 @@ try {
   check(logoNode?.width === 320 && logoNode?.height === 80, `the card takes the SVG's own shape (${logoNode?.width}×${logoNode?.height})`)
   const look = await logo.evaluate((el) => { const cs = getComputedStyle(el); return { bg: cs.backgroundColor, shadow: cs.boxShadow, fit: getComputedStyle(el.querySelector('img')).objectFit } })
   check(look.bg === 'rgba(0, 0, 0, 0)' && look.shadow === 'none' && look.fit === 'contain', `images have no frame or background and aren't cropped (${JSON.stringify(look)})`)
+  // Mark up a screenshot without running an agent or changing the source file.
+  {
+    const original = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 1200
+      canvas.height = 600
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = 'white'
+      ctx.fillRect(0, 0, 1200, 600)
+      return canvas.toDataURL().split(',')[1]
+    })
+    const images = join(FRESH, 'pelota', 'images')
+    writeFileSync(join(images, 'checkout.png'), Buffer.from(original, 'base64'))
+    await page.locator('.file-card.kind-image[title="checkout.png"]').dispatchEvent('dblclick')
+    const overlay = page.locator('.annotation svg')
+    await overlay.waitFor()
+    check(await page.locator('.annotation-tools button').count() === 2 && await overlay.getAttribute('data-tool') === 'pencil', 'opening an image goes straight to pencil and text tools')
+    await page.keyboard.press('h')
+    check(await overlay.getAttribute('data-tool') === 'text', 'H switches to text inside an image')
+    await page.keyboard.press('p')
+    const r = await overlay.boundingBox()
+    const mark = async () => {
+      await page.mouse.move(r.x + r.width / 4, r.y + r.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(r.x + 3 * r.width / 4, r.y + r.height / 2, { steps: 8 })
+      await page.mouse.up()
+    }
+    await mark()
+    await page.keyboard.press('Meta+z')
+    check(await overlay.locator('path').count() === 0 && await page.locator('.annotation-bar .primary').isDisabled(), 'undo removes the stroke without undoing board edits')
+    await page.keyboard.press('Meta+Shift+z')
+    check(await overlay.locator('g[data-mark]').count() === 1, 'redo restores an undone annotation')
+    await page.keyboard.press('Meta+z')
+    await mark()
+    await page.keyboard.press('Meta+Shift+z')
+    check(await overlay.locator('g[data-mark]').count() === 1, 'a new stroke clears annotation redo')
+    const pencilMark = overlay.locator('g[data-mark]')
+    const originalY = (await pencilMark.boundingBox()).y
+    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2 + 35, { steps: 5 })
+    await page.mouse.up()
+    check(Math.abs((await pencilMark.boundingBox()).y - originalY - 35) < 2, 'a pencil stroke can be dragged')
+    await page.keyboard.press('Backspace')
+    check(await pencilMark.count() === 0, 'Backspace deletes the selected stroke')
+    await page.keyboard.press('Meta+z')
+    await page.keyboard.press('Meta+z')
+    check(Math.abs((await pencilMark.boundingBox()).y - originalY) < 2, 'undo restores the stroke and its position')
+    await page.getByRole('button', { name: 'Text', exact: true }).click()
+    await overlay.click({ position: { x: r.width / 4, y: r.height / 4 } })
+    const label = page.getByLabel('Annotation text')
+    await label.fill('Align here')
+    await label.press('Meta+Enter')
+    check(await overlay.locator('text').textContent() === 'Align here', 'the text tool adds a label alongside the pencil mark')
+    await page.keyboard.press('Meta+z')
+    check(await overlay.locator('text').count() === 0 && await overlay.locator('g[data-mark]').count() === 1, 'undo removes just the last label')
+    await overlay.click({ position: { x: r.width / 4, y: r.height / 4 } })
+    await label.fill('Align')
+    await label.press('Enter')
+    await label.pressSequentially('here')
+    check(await label.inputValue() === 'Align\nhere' && await label.evaluate((el) => getComputedStyle(el).outlineStyle === 'none'), 'Enter adds a line with no bounding box')
+    await label.press('Meta+Enter')
+    const firstLine = overlay.locator('tspan').first()
+    const moveText = async () => {
+      const bounds = await firstLine.boundingBox()
+      await page.mouse.move(bounds.x + 6, bounds.y + 6)
+      await page.mouse.down()
+      await page.mouse.move(bounds.x + 6 + r.width / 4, bounds.y + 6, { steps: 6 })
+      await page.mouse.up()
+    }
+    const oldX = (await firstLine.boundingBox()).x
+    await moveText()
+    check(Math.abs((await firstLine.boundingBox()).x - oldX - r.width / 4) < 2 && await overlay.locator('tspan').count() === 2, 'dragging a label moves both lines')
+    await page.keyboard.press('Meta+z')
+    check(Math.abs((await firstLine.boundingBox()).x - oldX) < 2, 'undo restores the previous label position')
+    await moveText()
+    await page.keyboard.press('Delete')
+    check(await overlay.locator('text').count() === 0 && await pencilMark.count() === 1, 'Delete removes the selected text alone')
+    await page.keyboard.press('Meta+z')
+    await overlay.click({ position: { x: r.width / 4, y: r.height / 4 } })
+    await label.fill('Another')
+    await page.locator('.annotation-bar .primary').click()
+    const copy = page.locator('.react-flow__node.selected img[alt="checkout annotated.png"]')
+    await copy.waitFor()
+    check(readFileSync(join(images, 'checkout.png')).toString('base64') === original &&
+      existsSync(join(images, 'checkout annotated.png')), 'saving selects a separate annotated PNG and leaves the original unchanged')
+    check(await copy.evaluate(async (img) => {
+      await img.decode()
+      const ctx = document.createElement('canvas').getContext('2d')
+      ctx.drawImage(img, -600, -300)
+      const [red, green, blue] = ctx.getImageData(0, 0, 1, 1).data
+      return img.naturalWidth === 1200 && img.naturalHeight === 600 && red > 200 && green < 50 && blue > 100
+    }), 'markup on a scaled preview lands at the same point on the full-size copy')
+    check(await copy.evaluate(async (img) => {
+      const ctx = document.createElement('canvas').getContext('2d')
+      ctx.drawImage(img, -280, -100)
+      return ctx.getImageData(0, 0, 300, 100).data.some((v, i) => i % 4 === 1 && v < 120)
+    }), 'Save includes the text still being typed')
+    check(await copy.evaluate((img) => {
+      const ctx = document.createElement('canvas').getContext('2d')
+      ctx.drawImage(img, -590, -120)
+      const magenta = (y) => {
+        const data = ctx.getImageData(0, y, 140, 28).data
+        return data.some((v, i) => i % 4 === 0 && v > 200 && data[i + 1] < 50 && data[i + 2] > 100)
+      }
+      return magenta(10) && magenta(48)
+    }), 'both lines export in magenta at their moved position')
+    await copy.locator('..').dispatchEvent('dblclick')
+    await page.locator('.annotation-bar .button', { hasText: 'Cancel' }).click()
+    check(await page.locator('.modal.doc').count() === 0, 'Cancel closes annotation and the underlying viewer')
+
+  }
   at = await emptySpot()
   await page.mouse.dblclick(at.x + 30, at.y + 20)
   await page.keyboard.type('Sandbox')
@@ -1940,8 +2090,9 @@ try {
   const startCtx = (input) => JSON.parse(spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ ...input, hook_event_name: 'SessionStart', source: 'startup' }), encoding: 'utf8' }).stdout).hookSpecificOutput.additionalContext
   const claudeIn = { cwd: PLAIN, session_id: 'p1', transcript_path: join(HOME, 'plain-p1.jsonl') }
   check(!startCtx(claudeIn).includes('Since your last session'), "an agent's first session on a board has no changes to report")
-  check([claudeIn, plainIn].every((input) => {
-    const context = startCtx(input)
+  const contexts = [claudeIn, plainIn].map(startCtx)
+  check(contexts.every((context) => context.includes(codeReferenceGuide)), 'both agent hooks suggest a verified code link when helpful')
+  check(contexts.every((context) => {
     return context.includes('one real workflow') && context.includes('only when explicitly planned') && context.includes('leave project files alone')
   }), 'both agent hooks ground the overview in code and explicit plans')
   const colors = await call('add_note', { board: 'Plain notes', text: 'Colors live in tokens.css', agent: 'Codex' })
@@ -2139,6 +2290,21 @@ try {
   const broken = page.locator('.file-card', { hasText: 'Broken.mmd' })
   check(await until(() => broken.locator('.file-preview').textContent().then((t) => t.includes('flowchart')), 15000) && (await broken.locator('.diagram svg').count()) === 0 && (await page.locator('body > [id^="dpelota-diagram"]').count()) === 0, 'a diagram that does not parse shows its text, leaving nothing behind')
 
+  {
+    const names = ['Positioning.md', 'Headline ideas.md']
+    for (const name of [...names, 'ideas.md']) await call('write_file', { board: shown, name, content: '# Test' })
+    const res = await call('add_note', { board: shown, text: 'See Positioning.md and Headline ideas.md.' })
+    const note = res.text.match(/id ([\w-]+)/)[1]
+    const links = page.locator(`.react-flow__node[data-id="${note}"] .code-ref`)
+    check(await until(async () => (await links.allTextContents()).join('|') === names.join('|')), 'whole board filenames take priority over shorter code links')
+    for (const [i, name] of names.entries()) {
+      await links.nth(i).evaluate(el => el.click())
+      const target = diskNodes().find(n => n.type === 'file' && n.data.name === name)
+      check(await until(async () => await page.locator(`.react-flow__node.selected[data-id="${target.id}"]`).count() === 1), 'a post-it jumps to ' + name)
+    }
+    await page.waitForTimeout(350)
+  }
+
   // 18. When saving fails, the message sits centered under the top bar and the agents are grayed out
   await page.route('**/api/patch', (r) => r.abort('connectionrefused'))
   const ob = await box(shown).boundingBox()
@@ -2230,11 +2396,18 @@ try {
     // Real xterm input, with fake panel sessions so no prompt goes to a real agent.
     {
       const sent = {}
-      await page.route('**/api/term/**', (route) => {
+      const batches = []
+      let releaseInput
+      const held = new Promise((resolve) => { releaseInput = resolve })
+      await page.route('**/api/term/**', async (route) => {
         const req = route.request()
         if (req.url().endsWith('/input')) {
           const { id, data } = req.postDataJSON()
           sent[id] = (sent[id] ?? '') + data
+          if (id === 'cx') {
+            batches.push(data)
+            if (batches.length === 1) await held
+          }
         }
         return req.method() === 'GET' ? route.fulfill({ status: 204 }) : route.fulfill({ json: {} })
       })
@@ -2259,8 +2432,12 @@ try {
       await page.locator('.term-tab').last().click()
       await note.click()
       check(await until(() => hint.isVisible()) && (await hint.innerText()).includes('Codex'), 'switching boards remembers which tab was last active on this one')
-      await page.keyboard.type('next')
+      await page.keyboard.type('n')
+      const immediate = await until(() => sent.cx === 'n')
+      await page.keyboard.type('ext')
+      releaseInput()
       check(await until(() => sent.cx === 'next') && !sent.other, 'typing a shortcut letter reaches only the matching agent')
+      check(immediate && batches.length === 2 && batches[1] === 'ext', 'the first key goes immediately and only keys waiting on the same response travel together')
       await page.keyboard.press('Escape')
       await page.locator('.idea').nth(1).click({ modifiers: ['Meta'] })
       check(await hint.isVisible() && await page.locator('.tidy-button[aria-label="Stack"]').isVisible(), 'the hint shares the selection toolbar with Tidy and Stack')
@@ -2543,7 +2720,7 @@ try {
       await call('link_folder', { board: 'Rename and move', folder: R })
       await call('add_note', { board: 'Rename and move', text: 'Still here after the move' })
       const rid = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.type === 'primer' && n.data.folder === R).id
-      await until(() => existsSync(join(HOME, 'refs.json')) && JSON.parse(readFileSync(join(HOME, 'refs.json'), 'utf8'))[rid], 8000)
+      check(JSON.parse(readFileSync(join(HOME, 'refs.json'), 'utf8'))[rid]?.folder === R, 'linking records the project identity before Finder can move it')
       const R2 = join(HOME, 'elsewhere', 'renamed and moved')
       renameSync(R, R2)
       check(

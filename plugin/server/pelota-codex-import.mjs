@@ -369,6 +369,31 @@ const load = () => {
 	}
 };
 /**
+* Note the reference of each board folder that's there and new (or moved) since last time; all of
+* them the first time in a process, since a reference may not outlive a restart of the Mac.
+*/
+let fresh = false;
+function rememberRefs(boards) {
+	const refs = load();
+	const want = boards.filter((b) => b.there && (!fresh || refs[b.id]?.folder !== b.folder));
+	fresh = true;
+	const live = new Set(boards.map((b) => b.id));
+	const stale = Object.keys(refs).filter((id) => !live.has(id));
+	if (!want.length && !stale.length) return;
+	const got = ask("ref", want.map((b) => b.folder));
+	want.forEach((b, i) => {
+		if (got[i]) refs[b.id] = {
+			folder: b.folder,
+			ref: got[i]
+		};
+	});
+	for (const id of stale) delete refs[id];
+	mkdirSync(pelotaHome(), { recursive: true });
+	const tmp = `${file()}.${process.pid}.tmp`;
+	writeFileSync(tmp, JSON.stringify(refs, null, 1));
+	renameSync(tmp, file());
+}
+/**
 * Where a board's folder is now, by its reference: a path (renamed or moved), 'deleted' (in the
 * Trash, or gone for good), or null when there's no reference to go by (another disk, or never
 * seen by the Pelota server).
@@ -2139,6 +2164,8 @@ function mutate(fn) {
 		next.version = index.version + 1;
 		state.version = next.version;
 		writeJson(cacheFile(), cache);
+		const previous = new Map(index.canvases.flatMap((c) => c.boxes).map((b) => [b.id, b.folder]));
+		if (next.canvases.some((c) => c.boxes.some((b) => previous.get(b.id) !== b.folder))) saveFolderRefs(next);
 		writeJson(dataFile(), next);
 		if (watching) lastSeen = JSON.stringify(assemble(next, cache).state.boards);
 		return {
@@ -2146,6 +2173,15 @@ function mutate(fn) {
 			version: next.version
 		};
 	});
+}
+function saveFolderRefs(index) {
+	try {
+		rememberRefs(index.canvases.flatMap((c) => c.boxes).map(({ id, folder }) => ({
+			id,
+			folder,
+			there: existsSync(folder)
+		})));
+	} catch {}
 }
 
 // server/files.ts

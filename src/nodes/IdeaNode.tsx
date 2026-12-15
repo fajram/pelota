@@ -1,11 +1,16 @@
 import type { NodeProps } from '@xyflow/react'
-import { useRef } from 'react'
+import { useMemo, useRef, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { postItRefs } from '../codeRefs'
+import { useGoToCard } from '../useGoToCard'
+import { openEditor } from '../sync'
 import { useStore } from '../store'
-import type { IdeaNode as IdeaNodeType } from '../types'
+import type { FileNode, IdeaNode as IdeaNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
 import { ago, shortAgent } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
 import { CardMenu, PinMark } from '../components/CardMenu'
+import { useFloatingTip } from '../components/FloatingTip'
 import { ChangedMark } from '../components/ChangedMark'
 import { daysUnchanged, isStale } from '../model'
 
@@ -21,7 +26,7 @@ const PILE = 80
  * for a week fades (until hovered), so stale ones stand out; agents are asked to tidy them.
  * In a pile (lying mostly on another post-it) a stale one doesn't fade, so the pile stays solid.
  */
-export function IdeaNode({ id, data, selected }: NodeProps<IdeaNodeType>) {
+export function IdeaNode({ id, data, selected, parentId }: NodeProps<IdeaNodeType>) {
   const editing = useStore((s) => s.editingId === id)
   const piled = useStore((s) => {
     const me = s.nodes.find((n) => n.id === id)
@@ -30,6 +35,19 @@ export function IdeaNode({ id, data, selected }: NodeProps<IdeaNodeType>) {
   const { setEditing, updateIdea, removeNode } = useStore.getState()
   const ref = useRef<HTMLTextAreaElement>(null)
   useFocusWhenVisible(ref, editing)
+
+  const files = useStore(useShallow((s) => s.nodes.filter((n): n is FileNode =>
+    n.type === 'file' && n.parentId === parentId && !!n.data.name && data.text.includes(n.data.name),
+  )))
+  const content = useMemo(() => {
+    const parts: ReactNode[] = []
+    let offset = 0
+    for (const { start, value, card } of postItRefs(data.text, files.map((n) => ({ name: n.data.name, id: n.id })))) {
+      parts.push(data.text.slice(offset, start), <CodeRef key={start} note={id} card={card} value={value} />)
+      offset = start + value.length
+    }
+    return [...parts, data.text.slice(offset)]
+  }, [data.text, id, files])
 
   const finish = () => {
     setEditing(null)
@@ -65,7 +83,7 @@ export function IdeaNode({ id, data, selected }: NodeProps<IdeaNodeType>) {
           }}
         />
       ) : (
-        <p>{data.text}</p>
+        <p>{content}</p>
       )}
       {!editing && (data.by || data.text.trim()) && (
         // Signed by the agent that wrote it, or "You": an edit by the person clears an agent's signature.
@@ -76,5 +94,30 @@ export function IdeaNode({ id, data, selected }: NodeProps<IdeaNodeType>) {
         </footer>
       )}
     </div>
+  )
+}
+
+function CodeRef({ note, value, card }: { note: string; value: string; card?: string }) {
+  const goTo = useGoToCard()
+  const tip = useFloatingTip(card ? 'Go to card' : 'Open in Editor')
+  return (
+    <>
+      <button
+        className="code-ref nodrag"
+        title=""
+        {...tip.props}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          tip.hide()
+          if (e.detail > 1) return
+          if (card) return goTo(card)
+          void openEditor({ note, value }).catch((err: Error) => useStore.getState().showToast(err.message, { tone: 'error' }))
+        }}
+      >
+        {value}
+      </button>
+      {tip.tip}
+    </>
   )
 }

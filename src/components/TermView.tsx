@@ -153,14 +153,22 @@ export default function TermView({ id, active, codex, onExit }: { id: string; ac
     term.loadAddon(fit)
     termRef.current = term
     let disposed = false
-    // Keystrokes go to the server in order, a batch at a time.
+    // Send immediately when idle. While a request is in flight, accumulate the
+    // next batch so a slow response doesn't add a round trip per keystroke.
     let pending = ''
-    let sending: Promise<unknown> = Promise.resolve()
-    const send = () => {
-      if (!pending) return
-      const data = pending
-      pending = ''
-      sending = sending.then(() => api('/term/input', { id, data }).catch(() => {}))
+    let sending = false
+    const send = async () => {
+      if (sending) return
+      sending = true
+      while (pending) {
+        // Match /term/input's limit without splitting a UTF-16 surrogate pair.
+        let end = Math.min(pending.length, 1_000_000)
+        if (end < pending.length && pending.codePointAt(end - 1)! > 0xffff) end--
+        const data = pending.slice(0, end)
+        pending = pending.slice(end)
+        await api('/term/input', { id, data }).catch(() => {})
+      }
+      sending = false
     }
     const input = term.onData((d) => {
       // The server already answered the agent's colour questions; xterm.js's answer would come late,
@@ -169,7 +177,7 @@ export default function TermView({ id, active, codex, onExit }: { id: string; ac
       d = d.replace(/\x1b\]1[01];rgb:[\da-f/]+(\x07|\x1b\\)/gi, '')
       if (!d) return
       pending += d
-      queueMicrotask(send)
+      void send()
     })
     let last = ''
     const resize = () => {

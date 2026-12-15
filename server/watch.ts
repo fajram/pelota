@@ -6,10 +6,9 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
 import { allBoxes } from '../src/model.ts'
 import { saveCodexSession } from './conversations.ts'
-import { boardEntries, boardFolders, mutate, pelotaHome, readState, readVersion, renameIfFree, setFolder, syncFromDisk } from './db.ts'
+import { refreshFolderRefs, boardFolders, mutate, pelotaHome, readState, readVersion, renameIfFree, setFolder, syncFromDisk } from './db.ts'
 import { DIR, workspaceRoot } from './folders.ts'
 import { foldersNamed } from './launch.ts'
-import { rememberRefs } from './refs.ts'
 
 const watchers = new Map<string, FSWatcher[]>()
 /** The folders board folders sit in, so one deleted or moved away (Finder) is noticed at once. */
@@ -61,11 +60,14 @@ async function followMissing(): Promise<void> {
         }
       }
       const moved = (await foldersNamed(basename(folder))).filter((f) => !shown.has(f) && title(f) !== null)
+      // The board may have followed its reference or been relinked during the search.
+      if (!allBoxes(readState()).some((b) => b.box.id === box.id && b.box.data.missing && b.box.data.folder === folder)) continue
       const to = moved.find((f) => title(f) === box.data.title) ?? (moved.length === 1 ? moved[0] : undefined)
       trace(`followMissing: ${folder} → ${to ?? 'nowhere'} (candidates ${moved.join(', ') || 'none'})`)
       if (to) setFolder(box.id, to)
       else
         mutate((s) => {
+          if (!allBoxes(s).some((b) => b.box.id === box.id && b.box.data.missing && b.box.data.folder === folder)) return
           for (const b of s.boards) b.nodes = b.nodes.filter((n) => n.id !== box.id && n.parentId !== box.id)
         })
     }
@@ -122,15 +124,17 @@ const needs = (folder: string) => (existsSync(join(folder, DIR)) ? 2 : existsSyn
 
 export function ensureWatching() {
   const want = new Set(boardFolders())
+  let changedFolders = !watching || want.size !== watchers.size
   for (const [folder, ws] of watchers) {
     if (want.has(folder) && ws.length === needs(folder)) continue
     for (const w of ws) w.close()
     watchers.delete(folder)
+    changedFolders = true
   }
   for (const folder of want) if (!watchers.has(folder)) watchers.set(folder, watchFolder(folder))
   // Each board folder's identity, so a rename or move in Finder is followed (server/refs.ts)
   try {
-    rememberRefs(boardEntries().map((e) => ({ ...e, there: existsSync(e.folder) })))
+    if (changedFolders) refreshFolderRefs()
   } catch {
     // next time
   }

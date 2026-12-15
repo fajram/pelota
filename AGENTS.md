@@ -58,6 +58,9 @@ no content (see Storage). It has:
 2. **Post-its** (`type: 'idea'`): `pelota/notes/<slug>.md`, plain text, with
    front matter `by`/`at` when an agent signed one; an edit by the person
    clears it. The file name is chosen once (from the first words) and kept.
+   Project-relative references like `src/App.tsx:42` are clickable in the canvas.
+   The server rechecks the post-it and resolves symlinks before opening a file
+   within the project. The folder menu opens the project in the same editor.
 3. **Sources**: links (`pelota/links/*.webloc`, what Safari makes when a URL is
    dragged into Finder; `.url` and binary plists read too) and MCP servers
    (`pelota/mcp/<name>.json`). Tokens are `$NAME` references only
@@ -70,6 +73,8 @@ no content (see Storage). It has:
    ids and layout. Agents get text inline (up to 2,000
    characters), other files as paths, and `read_file` / `write_file` tools.
    `other` files open in their own app on double-click (`POST /api/open`).
+   Double-click an image to draw (P) or add text (H) without an agent.
+   Save adds a separate PNG and selects it. The original stays intact.
    A text file with a Mermaid diagram (a `.mmd` file, or the first ```` ```mermaid ````
    block of a Markdown file) draws it on its card (`data.diagram`, `Diagram.tsx`;
    Mermaid is loaded only when one shows, and a broken one shows as text).
@@ -154,7 +159,7 @@ in the same folder with its files (`restoreBoard`, remembered a week in `cache.j
 in Finder goes too, and isn't made again (`removed` in `cache.json`, so a late save from the canvas
 can't bring it back). **Board folders are followed by identity** (`server/refs.ts`): the Pelota server notes each board
 folder's macOS file reference (`file:///.file/id=…`, volume and inode, in `~/.pelota/refs.json`,
-machine-specific), and reading a board whose folder is gone asks Foundation (`osascript -l
+machine-specific). Creating or relinking a board records its folder reference under the index lock before returning, so a move needn't wait for the watcher. Reading a board whose folder is gone asks Foundation (`osascript -l
 JavaScript`) where it is now: renamed or moved on the same disk, the board follows (a renamed
 `~/Pelota` folder renames its board, or Pelota would rename it back); in the Trash or gone, the
 board goes. Without a reference (another disk, never seen), a project's folder that disappears is looked for by name

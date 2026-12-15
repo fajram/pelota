@@ -1,12 +1,12 @@
 // A board's changed cards, or its pinned ones (opened from the icons beside its title, BoardMore):
 // a list of those cards, and pressing one takes you to it on the canvas. A change has Clear (it's
 // seen), and the list Clear all; a pinned card has Unpin.
-import { useReactFlow } from '@xyflow/react'
+import { useGoToCard } from '../useGoToCard'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useShallow } from 'zustand/react/shallow'
 import { isPinned, useStore } from '../store'
-import { isChanged, lastCard, previousNote, rememberCard } from '../seen'
+import { isChanged, lastCard, previousNote } from '../seen'
 import type { AppNode } from '../types'
 import { shortAgent } from '../util'
 import { useOnCanvasMove } from './canvasMove'
@@ -41,7 +41,7 @@ export function CardList({ box, kind, at, onClose }: { box: string; kind: 'chang
   // The row under the pointer: its card is outlined on the board, so you see where it is before going
   const [pointed, setPointed] = useState<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
-  const { getViewport, setCenter } = useReactFlow()
+  const goToCard = useGoToCard()
   const [lastId] = useState(() => kind === 'changes' ? lastCard(box) : null)
   const last = useStore((s) => lastId ? s.nodes.find((n) => n.id === lastId && n.parentId === box) : undefined)
   const cards = useStore(
@@ -68,26 +68,9 @@ export function CardList({ box, kind, at, onClose }: { box: string; kind: 'chang
     }
   }, [onClose])
 
-  /** Select the card and bring it into view: the canvas only moves when it's off screen or too small to read. */
   const goTo = (card: AppNode) => {
     onClose()
-    const { nodes, bringToFront } = useStore.getState()
-    const board = nodes.find((n) => n.id === box)
-    if (!board) return
-    rememberCard(box, card.id)
-    useStore.setState({ nodes: nodes.map((n) => (n.selected !== (n.id === card.id) ? { ...n, selected: n.id === card.id } : n)) })
-    bringToFront(card.id)
-    const w = card.measured?.width ?? card.width ?? 160
-    const h = card.measured?.height ?? card.height ?? 160
-    const x = board.position.x + card.position.x
-    const y = board.position.y + card.position.y
-    const view = getViewport()
-    const pane = document.querySelector('.react-flow')?.getBoundingClientRect()
-    const left = x * view.zoom + view.x
-    const top = y * view.zoom + view.y
-    const inView = !!pane && left >= 0 && top >= 60 && left + w * view.zoom <= pane.width && top + h * view.zoom <= pane.height
-    if (inView && view.zoom >= 0.5) return
-    void setCenter(x + w / 2, y + h / 2, { zoom: view.zoom >= 0.5 ? view.zoom : 1, duration: 300 })
+    goToCard(card.id)
   }
   const clear = (ids?: string[]) => useStore.getState().markSeen(box, ids)
 

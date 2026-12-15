@@ -5,7 +5,7 @@
 // The Pelota server notes each board folder's reference while it exists (~/.pelota/refs.json,
 // machine-specific like cache.json); reading a board whose folder is gone asks where it went.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pelotaHome } from './home.ts'
 
@@ -65,7 +65,9 @@ export function rememberRefs(boards: { id: string; folder: string; there: boolea
   })
   for (const id of stale) delete refs[id]
   mkdirSync(pelotaHome(), { recursive: true })
-  writeFileSync(file(), JSON.stringify(refs, null, 1))
+  const tmp = `${file()}.${process.pid}.tmp`
+  writeFileSync(tmp, JSON.stringify(refs, null, 1))
+  renameSync(tmp, file())
 }
 
 /**

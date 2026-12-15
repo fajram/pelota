@@ -8,6 +8,7 @@ import type { Board, PrimerState } from '../src/model.ts'
 import { assemble, fromOldState, hasBoard, locsOf, move, moveBoard, persist, renameWaiting, type Cache, type Index } from './folders.ts'
 import { PrimerError } from './errors.ts'
 import { pelotaHome } from './home.ts'
+import { rememberRefs } from './refs.ts'
 import { migrateLogs } from './ops.ts'
 
 export { pelotaHome }
@@ -119,6 +120,8 @@ export function mutate<T>(fn: (state: PrimerState) => T): { result: T; version: 
     next.version = index.version + 1
     state.version = next.version
     writeJson(cacheFile(), cache)
+    const previous = new Map(index.canvases.flatMap((c) => c.boxes).map((b) => [b.id, b.folder]))
+    if (next.canvases.some((c) => c.boxes.some((b) => previous.get(b.id) !== b.folder))) saveFolderRefs(next)
     writeJson(dataFile(), next)
     if (watching) lastSeen = JSON.stringify(assemble(next, cache).state.boards)
     return { result, version: next.version }
@@ -145,6 +148,7 @@ export function setFolder(boxId: string, to: string): 'shown' | 'moved' {
     delete cache.boxes[boxId] // the old folder's file signatures and orphans
     index.version += 1
     writeJson(cacheFile(), cache)
+    saveFolderRefs(index)
     writeJson(dataFile(), index)
     return true
   })
@@ -195,13 +199,21 @@ export function lastModified(): number {
   }
 }
 
-/** The folders boards live in, for the watcher. */
-/** Each board's id and folder, from the index. */
-export function boardEntries(): { id: string; folder: string }[] {
-  const raw = readJson(dataFile())
-  return isIndex(raw) ? raw.canvases.flatMap((c) => c.boxes.map((b) => ({ id: b.id, folder: b.folder }))) : []
+// Save identities under the same lock as the index. Finder can move a new
+// folder before the watcher sees the link, including during an MCP session.
+function saveFolderRefs(index: Index) {
+  try {
+    rememberRefs(index.canvases.flatMap((c) => c.boxes).map(({ id, folder }) => ({ id, folder, there: existsSync(folder) })))
+  } catch {
+    // A cache failure must not prevent saving the board.
+  }
 }
 
+export function refreshFolderRefs() {
+  withLock(() => saveFolderRefs(loadIndex()))
+}
+
+/** The folders boards live in, for the watcher. */
 export function boardFolders(): string[] {
   const raw = readJson(dataFile())
   return isIndex(raw) ? raw.canvases.flatMap((c) => c.boxes.map((b) => b.folder)) : []

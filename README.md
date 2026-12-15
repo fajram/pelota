@@ -1,20 +1,25 @@
 # ⚽️ Pelota
 
-**A local canvas where Claude Code and Codex pick up where you left off.**
+**Pelota is a local, open-source workspace for building software.**
 
-Sketch a screen. Drop in a screenshot. Select both and type “Build this.”
-When you come back tomorrow, the decisions, files and conversations are still
-there, right beside your code. Open either agent and it reads the same board.
+Sketch a screen. Collect screenshots. Plan your next change on a canvas that
+lives alongside your code. When you want a hand, bring in Claude Code or Codex.
+Select a sketch and a post-it, then type “Build this.”
 
 ```sh
 npx pelota
 ```
 
-Free and [open source](LICENSE). Runs on macOS with Node.js 22+ and Claude Code or Codex. No Pelota account.
+Free and [open source](LICENSE). Runs on macOS with Node.js 22+. No Pelota account or coding agent required.
 
 [![A checkout board shared by Claude Code and Codex, with the same post-its visible as Markdown files in Finder](https://www.pelota.dev/img/og.png)](https://www.pelota.dev/)
 
 [Watch the demo](https://www.pelota.dev/) · [Docs](https://www.pelota.dev/docs) · [Privacy and storage](https://www.pelota.dev/privacy) · [Changelog](https://www.pelota.dev/changelog)
+
+## Start on your own
+
+Double-click the canvas to make a board. Double-click inside it to write a post-it,
+press **P** to sketch, or drop in a screenshot. Double-click an image to draw (**P**) or add text (**H**). Press Enter for a new line and ⌘Enter to finish typing. Drag a mark to move it, or click it and press Delete. **Save** adds a marked-up PNG and keeps the original.
 
 ## Try a handoff
 
@@ -48,6 +53,19 @@ asks whether to start when you log in. Press Enter for yes.
 | `/pelota:stack` | `$pelota-stack` | Piles the post-its up, and stacks the other cards by kind.                              |
 
 Select two or more cards on one board to limit the layout changes to those cards.
+
+## Link a post-it to a card or code
+
+Type a file’s exact name, like `Headline ideas.md`, to link to its card on
+the same board. Names with spaces work without backticks.
+
+Choose **Open in Editor** from the board’s folder menu. On a post-it, click
+`src/Checkout.tsx:42` to jump to that line. Paths start at the project folder.
+Wrap paths containing spaces in backticks. The post-it stays plain Markdown.
+
+Pelota looks in Applications and ~/Applications for VS Code or Cursor. If both
+are installed, it uses VS Code unless Pelota’s `VISUAL` or `EDITOR` is set to
+`cursor`. No extension required.
 
 ## On the canvas
 

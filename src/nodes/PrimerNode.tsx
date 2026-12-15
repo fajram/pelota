@@ -8,7 +8,7 @@ import type { PrimerNode as PrimerNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
 import { BoardMore } from '../components/BoardMore'
 import { changedLine, useRunning } from '../running'
-import { boardGit, chooseFolder, keepOutOfGit, revealFolder, type GitState } from '../sync'
+import { boardGit, chooseFolder, keepOutOfGit, openEditor, revealFolder, type GitState } from '../sync'
 import { closeSampleTip, endStartTip, folderName, keepInHome, keptInHome, sampleTipClosed, startTipDone } from '../util'
 import { AgentIcon } from '../components/AgentIcon'
 import { useFloatingTip } from '../components/FloatingTip'
@@ -263,6 +263,14 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
                     <button role="menuitem" onClick={pick}>
                       {data.missing ? 'Find the folder…' : 'Change folder…'}
                     </button>
+                    {!data.missing && data.folder && (
+                      <button role="menuitem" onClick={() => {
+                        setFolderMenu(null)
+                        openEditor({ box: id }).catch(fail)
+                      }}>
+                        Open in Editor
+                      </button>
+                    )}
                     {!data.missing && data.folder && (
                       <button
                         role="menuitem"

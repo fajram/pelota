@@ -11,6 +11,7 @@
 //   GET  /api/dock     → { agents: DockAgent[] }   (agents to drag onto boxes)
 //   POST /api/launch   → { agent, box } → { folder, linked }   (open a local agent on a box)
 //   POST /api/files    → { box, name, kind, text | base64, position?, size? } → { node }   (add a file)
+//   POST /api/editor   → { box } or { note, value } (a project file referenced by a post-it)
 //   POST /api/open     → { id }   (open a file card in its own app)
 //   POST /api/files/text → { id, text }; POST /api/files/rename → { id, name }
 //   GET  /api/files/text?id= → { text };  GET /api/file/<id> → the file's bytes (images)
@@ -24,12 +25,13 @@ import type { Connect, Plugin } from 'vite'
 import { z } from 'zod'
 import { agentStatuses, connectAgent, disconnectAgent, agentsFromPrimer, refreshClaudePlugin } from './connect.ts'
 import { dataFile, mutate, readState, readVersion } from './db.ts'
-import { chooseFolder, dockAgents, dropFolder, launch, openFile, revealFile, revealFolder, showTerminal } from './launch.ts'
+import { chooseFolder, dockAgents, dropFolder, launch, openEditor, openFile, revealFile, revealFolder, showTerminal } from './launch.ts'
 import { makeSample } from './sample.ts'
 import { startsAtLogin, takeAutoNotice } from './login.ts'
 import { prepareCopies, pathOf, putFile, readBytes, renameFile, writeText } from './files.ts'
 import { extOf, IMAGE_MIME } from './folders.ts'
-import { applyPatch, boardOp, findBox, PrimerError } from './ops.ts'
+import { codeRefs } from '../src/codeRefs.ts'
+import { applyPatch, boardOp, findBox, findNote, PrimerError } from './ops.ts'
 import { closeTerm, followTerm, listTerms, termInput, termResize } from './terminal.ts'
 import { bringBack, archivedOn, archiveCards } from './archive.ts'
 import { gitState, keepOutOfGit } from './git.ts'
@@ -256,6 +258,18 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
       if (path === '/git') {
         const op = z.object({ box: z.string(), keepOut: z.boolean() }).parse(body)
         return send(res, 200, { state: keepOutOfGit(findBox(readState(), op.box).box.data.folder, op.keepOut) })
+      }
+      if (path === '/editor') {
+        const op = z.union([z.object({ box: z.string() }), z.object({ note: z.string(), value: z.string() })]).parse(body)
+        const state = readState()
+        if ('box' in op) await openEditor(findBox(state, op.box).box.data.folder)
+        else {
+          const { node } = findNote(state, op.note)
+          const ref = codeRefs(node.data.text).find((r) => r.value === op.value)
+          if (!node.parentId || !ref) throw new PrimerError('This reference changed. Check the post-it and try again.')
+          await openEditor(findBox(state, node.parentId).box.data.folder, ref)
+        }
+        return send(res, 200, {})
       }
       if (path === '/box') {
         const op = BoxOp.parse(body)

@@ -432,6 +432,11 @@ export async function trySample(at: { x: number; y: number }) {
   return r
 }
 
+export async function openEditor(target: { box: string } | { note: string; value: string }) {
+  await flush()
+  await api('/editor', target)
+}
+
 export const revealFolder = (box: string) => api('/box', { op: 'reveal-folder', box })
 
 /** Whether a board is in git: not a repository, committed, kept out by the switch or by a .gitignore, or not committed yet. */

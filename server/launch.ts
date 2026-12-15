@@ -4,9 +4,9 @@
 // Tests: PELOTA_LAUNCH_LOG=<file> records what would run instead of running it, and
 // PELOTA_PICK_FOLDER=<path> answers the folder picker.
 import { execFile } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { allBoxes, boxSources, childrenOf, type BoxRef, type Source } from '../src/model.ts'
 import { agentProblem, claudeConnected, codexConnected, codexHookTrusted, connectAgent, refreshClaudePlugin } from './connect.ts'
@@ -140,6 +140,37 @@ export async function showTerminal() {
 export async function revealFile(path: string) {
   if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `select ${path}\n`)
   if (!(await run('open', ['-R', path])).ok) throw new PrimerError(`Couldn't show ${path} in Finder.`)
+}
+
+/** Use the app's bundled CLI so no shell integration or extension is needed. */
+export async function openEditor(folder: string, ref?: { file: string; line?: number }) {
+  const root = realpathSync(folder)
+  let args = [root]
+  if (ref) {
+    const file = resolve(root, ref.file)
+    if (!existsSync(file)) throw new PrimerError(`Can't find ${ref.file} in this project.`)
+    const target = realpathSync(file)
+    const rel = relative(root, target)
+    if (rel === '..' || rel.startsWith('..' + sep) || !statSync(target).isFile()) {
+      throw new PrimerError('Choose a file inside this project.')
+    }
+    args = ref.line ? ['--goto', `${target}:${ref.line}`] : [target]
+  }
+
+  const apps = [['Visual Studio Code', 'code'], ['Cursor', 'cursor']] as const
+  const preferCursor = /(?:^|\/)cursor(?:\s|$)/i.test(process.env.VISUAL || process.env.EDITOR || '')
+  const log = process.env.PELOTA_LAUNCH_LOG
+  const roots = [join(homedir(), 'Applications'), ...(log ? [] : ['/Applications'])]
+  for (const [app, bin] of preferCursor ? [...apps].reverse() : apps) {
+    for (const dir of roots) {
+      const cli = join(dir, app + '.app', 'Contents/Resources/app/bin', bin)
+      if (!existsSync(cli)) continue
+      if (log) return appendFileSync(log, `editor ${JSON.stringify([bin, ...args])}\n`)
+      if ((await run(cli, args)).ok) return
+      throw new PrimerError(`Couldn't open ${app}. Try opening it from Applications.`)
+    }
+  }
+  throw new PrimerError('Install VS Code or Cursor in Applications to open this in an editor.')
 }
 
 /** Show a folder in Finder. */
