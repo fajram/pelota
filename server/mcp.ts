@@ -35,7 +35,7 @@ import {
 } from './ops.ts'
 
 const server = new McpServer(
-  { name: 'pelota', version: '0.1.25' },
+  { name: 'pelota', version: '0.1.26' },
   {
     instructions: [
       selectionGuide,
@@ -209,11 +209,17 @@ server.registerTool(
   {
     title: 'Add a post-it',
     description:
-      'Check for an existing point first. Use update_note if it changed. Add a post-it only for a new decision, fact or agreed next step. Identical text reuses the existing id. Signed with your name. On a board with headings, pass the heading it belongs under; without one it goes beside the other post-its.',
-    inputSchema: { board: boxArg, text: noteText, heading: z.string().optional().describe("The heading to put it under (its text or id), on a board that has headings. get_board lists them."), agent: byArg },
+      'Check for an existing point first. Use update_note if it changed. Add a post-it only for a new decision, fact or agreed next step. Identical text reuses the existing id. Signed with your name. On a board with headings, pass the heading it belongs under; otherwise use near for a decision about a selected image or sketch.',
+    inputSchema: {
+      board: boxArg,
+      text: noteText,
+      heading: z.string().optional().describe('Heading text or id from get_board. Takes priority over near.'),
+      near: z.string().optional().describe('Id of a selected image or sketch from get_selection. Places a related note beside it when space permits.'),
+      agent: byArg,
+    },
   },
-  tool(({ board: box, text: note, heading, agent }: { board: string; text: string; heading?: string; agent?: string }) => {
-    const { result } = mutate((s) => addNote(s, box, note, agent || clientName(), heading))
+  tool(({ board: box, text: note, heading, near, agent }: { board: string; text: string; heading?: string; near?: string; agent?: string }) => {
+    const { result } = mutate((s) => addNote(s, box, note, agent || clientName(), heading, near))
     if (result.existed) return `This post-it already exists on "${result.ref.box.data.title}" (id ${result.id}).`
     return `Added a post-it to "${result.ref.box.data.title}"${result.heading ? `, under "${result.heading}"` : ''} (id ${result.id}).`
   }),

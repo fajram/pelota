@@ -202,28 +202,59 @@ function firstGap(obstacles, x, y, { w, h }) {
 	}
 	return y;
 }
-/** Under a heading: at the bottom of the cards in its column. */
-function below(board, boxId, heading, node) {
-	const cards = childrenOf(board, boxId).filter((n) => n.id !== node.id);
+/** Append within this section. If the next heading blocks the bottom, try an earlier gap. */
+function sectionSpot(cards, heading, node) {
 	const heads = cards.filter((n) => n.type === "heading");
-	const under = cards.filter((n) => n.type !== "heading" && headingOf(heads, n, estimateSize(n).w) === heading);
-	const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + estimateSize(heading).h - 8;
+	const under = cards.filter((n) => n.type !== "heading" && headingOf(heads, n, estimateSize(n).w)?.id === heading.id);
+	const top = heading.position.y + estimateSize(heading).h + 8;
+	const bottom = Math.max(top, ...under.map((n) => n.position.y + estimateSize(n).h + GAP));
+	const size = estimateSize(node);
 	const x = heading.position.x;
-	return {
-		x,
-		y: firstGap(cards.filter((n) => n !== heading).map(rectOf).sort((a, b) => a.y - b.y), x, bottom + GAP, estimateSize(node))
-	};
+	const obstacles = cards.filter((n) => n.id !== heading.id).map(rectOf).sort((a, b) => a.y - b.y);
+	for (const start of bottom === top ? [top] : [bottom, top]) {
+		const position = {
+			x,
+			y: firstGap(obstacles, x, start, size)
+		};
+		if (headingOf(heads, { position }, size.w)?.id === heading.id) return position;
+	}
+}
+function below(board, boxId, heading, node) {
+	const spot = sectionSpot(childrenOf(board, boxId).filter((n) => n.id !== node.id), heading, node);
+	if (spot) return spot;
+	const name = heading.type === "heading" ? heading.data.text : "this heading";
+	throw new PrimerError(`No room under “${name}”. Make space in that section or choose another heading.`);
+}
+function beside(k, size) {
+	return [
+		{
+			x: k.x + k.w + GAP,
+			y: k.y
+		},
+		{
+			x: k.x,
+			y: k.y + k.h + GAP
+		},
+		{
+			x: k.x - size.w - GAP,
+			y: k.y
+		},
+		{
+			x: k.x,
+			y: k.y - size.h - GAP
+		}
+	];
 }
 /**
 * Where a card an agent adds goes, so a board fills in a way that makes sense:
 * 1. under the heading asked for (`heading`), or one named for its kind ("Conversations");
-* 2. beside its own kind: below the newest card of that kind, or, when the board ends there, at
+* 2. beside a requested visual when there is space, otherwise beside its own kind: below the newest card of that kind, or, when the board ends there, at
 *    the top of a new column next to them (the highest free spot beside any of them), so a group
 *    fills the board's height before anything grows;
 * 3. with none of its kind yet, or no room beside them, fill gaps in reading order, then grow
 *    the shorter side when possible, keeping clear of neighbouring boards.
 */
-function place(board, boxId, node, heading) {
+function place(board, boxId, node, heading, near) {
 	const box = board.nodes.find((n) => n.id === boxId);
 	const size = estimateSize(node);
 	const others = childrenOf(board, boxId).filter((n) => n.id !== node.id);
@@ -247,8 +278,17 @@ function place(board, boxId, node, heading) {
 		};
 	};
 	const kind = kindOf$1(node);
-	const home = heading ?? (HOME[kind] && others.find((n) => n.type === "heading" && HOME[kind].test(String(n.data.text ?? "").trim())));
-	if (home) return put(below(board, boxId, home, node));
+	if (heading) return put(below(board, boxId, heading, node));
+	const home = HOME[kind] && heads.find((n) => HOME[kind].test(n.data.text.trim()));
+	const spot = home && sectionSpot(others, home, node);
+	if (spot) return put(spot);
+	if (near && node.type === "idea") {
+		const anchor = others.find((n) => n.id === near && (n.type === "drawing" || n.type === "file" && n.data.kind === "image"));
+		if (anchor) {
+			const adjacent = beside(rectOf(anchor), size).find(({ x, y }) => inside(x, y) && free(x, y));
+			if (adjacent) return put(adjacent);
+		}
+	}
 	const kin = others.filter((n) => kindOf$1(n) === kind && !headingOf(heads, n, estimateSize(n).w)).map(rectOf);
 	const newest = kin.at(-1);
 	if (newest) {
@@ -257,24 +297,7 @@ function place(board, boxId, node, heading) {
 			y: newest.y + newest.h + GAP
 		};
 		if (free(under.x, under.y) && inside(under.x, under.y)) return put(under);
-		const spots = kin.flatMap((k) => [
-			{
-				x: k.x + k.w + GAP,
-				y: k.y
-			},
-			{
-				x: k.x,
-				y: k.y + k.h + GAP
-			},
-			{
-				x: k.x - size.w - GAP,
-				y: k.y
-			},
-			{
-				x: k.x,
-				y: k.y - size.h - GAP
-			}
-		]).filter((p) => inside(p.x, p.y) && free(p.x, p.y)).sort((a, b) => a.y - b.y || a.x - b.x);
+		const spots = kin.flatMap((k) => beside(k, size)).filter((p) => inside(p.x, p.y) && free(p.x, p.y)).sort((a, b) => a.y - b.y || a.x - b.x);
 		if (spots[0]) return put(spots[0]);
 	}
 	const columns = /* @__PURE__ */ new Set([PAD]);

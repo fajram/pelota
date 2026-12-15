@@ -2533,6 +2533,62 @@ try {
       const gap = place(board, 'b', note)
       check(gap.position.x === 360 && gap.position.y === 184, 'the gap above a related card is available before starting a separate group')
     }
+    {
+      const { addNote, moveNote } = await import('../server/ops.ts')
+      const { headingOf } = await import('../src/model.ts')
+      const { place } = await import('../server/place.ts')
+      const { writeSelection } = await import('../server/selection.ts')
+      const box = { id: 'test-placement', type: 'primer', position: { x: 0, y: 0 }, width: 900, height: 720, data: { title: 'Placement' } }
+      const card = (id, type, x, y, data) => ({ id, type, parentId: box.id, position: { x, y }, data })
+      const todo = card('todo', 'heading', 24, 64, { text: 'Todo' })
+      const done = card('done', 'heading', 24, 300, { text: 'Done' })
+      const held = card('held', 'idea', 24, 104, { text: 'Stay', pinned: true })
+      const loose = card('loose', 'idea', 710, 64, { text: 'Move' })
+      const board = { nodes: [box, todo, done, held, loose] }
+      const state = { boards: [board] }
+      const initial = JSON.stringify(board)
+      for (const [label, action] of [
+        ['add', () => addNote(state, box.id, 'New', 'Codex', 'Todo')],
+        ['move', () => moveNote(state, loose.id, 'Todo')],
+      ]) {
+        let message = ''
+        try { action() } catch (e) { message = e.message }
+        check(message.includes('No room under “Todo”') && JSON.stringify(board) === initial, 'a full Todo blocks ' + label + ' without spilling into Done or disturbing cards')
+      }
+      done.position.y = 476
+      held.position.y = 280
+      addNote(state, box.id, 'New', 'Codex', 'Todo')
+      const added = board.nodes.at(-1)
+      check(added.position.y === 104 && headingOf([todo, done], added, 160) === todo && held.position.y === 280, 'a blocked section uses an earlier gap above a pin')
+      todo.data.text = 'Documents'
+      const doc = place(board, box.id, card('doc', 'file', 0, 0, { kind: 'text' }))
+      check(!headingOf([todo, done], doc, 200), 'a full automatic section leaves an incoming document loose')
+      const image = { ...card('shot', 'file', 240, 104, { kind: 'image' }), width: 200, height: 132 }
+      board.nodes = [box, todo, image, loose]
+      const selectionPath = join(HOME, 'selection.json')
+      const previous = existsSync(selectionPath) ? readFileSync(selectionPath) : null
+      try {
+        writeSelection(box.id, [image.id])
+        const add = (text, heading) => {
+          addNote(state, box.id, text, 'Codex', heading, image.id)
+          return board.nodes.at(-1)
+        }
+        const related = add('Image decision')
+        check(related.position.x === 456 && related.position.y === 104, 'a related note sits beside the selected screenshot')
+        const assigned = add('Explicit', 'Documents')
+        check(assigned.position.x === 24, 'a requested heading wins over the selected screenshot')
+        const sketch = { ...image, type: 'drawing', data: { paths: [] } }
+        board.nodes = [box, sketch, related, loose]
+        const second = add('Sketch decision')
+        check(second.position.x === 240 && second.position.y === 252 && box.width === 900 && box.height === 720, 'a sketch with no room on the right uses the gap below without resizing')
+        board.nodes = [box, image, loose]
+        writeSelection('another-board', [image.id])
+        check(add('Unrelated').position.x === loose.position.x, 'a stale reference on another board falls back to normal placement')
+      } finally {
+        if (previous) writeFileSync(selectionPath, previous)
+        else writeSelection(null, [])
+      }
+    }
     // Replay the mix from the 20-session project, starting at the default board size.
     {
       const { place, estimateSize } = await import('../server/place.ts')

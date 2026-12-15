@@ -464,7 +464,12 @@ over: `server/migrate.ts` (`~/.primer` → `~/.pelota`, `~/Primer` → `~/Pelota
 - **Ideas and sources in a board are React Flow child nodes** (`parentId`),
   positioned relative to the board. Agent-added cards are placed by
   `place()` in `server/place.ts`: under the heading asked for (`add_note`'s `heading`) or one named for
-  the card's kind (a saved conversation under "Conversations", `HOME`); otherwise outside all heading columns beside its own kind,
+  the card's kind (a saved conversation under "Conversations", `HOME`). If appending would cross a
+  heading, try an earlier gap in that column. If full, explicit adds and moves return an error.
+  Automatically filed cards fall back to loose placement. For a new decision about a selected image
+  or sketch, pass its id from `get_selection` as `near` to `add_note`. An explicit heading wins.
+  Otherwise try a free spot next to that visual inside the board, outside heading columns.
+  Normal loose placement keeps a card beside its own kind,
   below the newest one or, where the board ends, at the top of a new column next to them, so a group
   fills the board's height before anything grows. Otherwise scan gaps along card edges in reading
   order, favoring nearby cards of the same kind for equally compact placements. When full, prefer growth that keeps the board close to 5:4 and avoids new overlaps with

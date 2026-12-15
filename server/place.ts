@@ -1,5 +1,6 @@
 // Where agent-added cards go inside a board: use the space between cards before growing the board.
 import { childrenOf, headingOf, HEADING_COLUMN, HEADING_H, type Board, type StoredNode } from '../src/model.ts'
+import { PrimerError } from './errors.ts'
 import { byKind, mixedKinds, stack, tidy } from '../src/tidy.ts'
 
 const PAD = 24
@@ -42,29 +43,49 @@ function firstGap(obstacles: Rect[], x: number, y: number, { w, h }: Pick<Rect, 
   return y
 }
 
-/** Under a heading: at the bottom of the cards in its column. */
-export function below(board: Board, boxId: string, heading: StoredNode, node: StoredNode): { x: number; y: number } {
-  const cards = childrenOf(board, boxId).filter((n) => n.id !== node.id)
+/** Append within this section. If the next heading blocks the bottom, try an earlier gap. */
+function sectionSpot(cards: StoredNode[], heading: StoredNode, node: StoredNode) {
   const heads = cards.filter((n) => n.type === 'heading')
-  const under = cards.filter((n) => n.type !== 'heading' && headingOf(heads, n, estimateSize(n).w) === heading)
-  const bottom = under.length ? Math.max(...under.map((n) => n.position.y + estimateSize(n).h)) : heading.position.y + estimateSize(heading).h - 8
-  // A wide document can reach into the next column. Leave its cards in place.
+  const under = cards.filter((n) => n.type !== 'heading' && headingOf(heads, n, estimateSize(n).w)?.id === heading.id)
+  const top = heading.position.y + estimateSize(heading).h + 8
+  const bottom = Math.max(top, ...under.map((n) => n.position.y + estimateSize(n).h + GAP))
+  const size = estimateSize(node)
   const x = heading.position.x
-  const obstacles = cards.filter((n) => n !== heading)
-    .map(rectOf).sort((a, b) => a.y - b.y)
-  return { x, y: firstGap(obstacles, x, bottom + GAP, estimateSize(node)) }
+  const obstacles = cards.filter((n) => n.id !== heading.id).map(rectOf).sort((a, b) => a.y - b.y)
+  for (const start of bottom === top ? [top] : [bottom, top]) {
+    const position = { x, y: firstGap(obstacles, x, start, size) }
+    // Section membership is geometric. Clearing a lower heading can silently
+    // put the new card in Done even though the caller requested Todo.
+    if (headingOf(heads, { position }, size.w)?.id === heading.id) return position
+  }
+}
+
+export function below(board: Board, boxId: string, heading: StoredNode, node: StoredNode) {
+  const spot = sectionSpot(childrenOf(board, boxId).filter((n) => n.id !== node.id), heading, node)
+  if (spot) return spot
+  const name = heading.type === 'heading' ? heading.data.text : 'this heading'
+  throw new PrimerError(`No room under “${name}”. Make space in that section or choose another heading.`)
+}
+
+function beside(k: Rect, size: Pick<Rect, 'w' | 'h'>) {
+  return [
+    { x: k.x + k.w + GAP, y: k.y },
+    { x: k.x, y: k.y + k.h + GAP },
+    { x: k.x - size.w - GAP, y: k.y },
+    { x: k.x, y: k.y - size.h - GAP },
+  ]
 }
 
 /**
  * Where a card an agent adds goes, so a board fills in a way that makes sense:
  * 1. under the heading asked for (`heading`), or one named for its kind ("Conversations");
- * 2. beside its own kind: below the newest card of that kind, or, when the board ends there, at
+ * 2. beside a requested visual when there is space, otherwise beside its own kind: below the newest card of that kind, or, when the board ends there, at
  *    the top of a new column next to them (the highest free spot beside any of them), so a group
  *    fills the board's height before anything grows;
  * 3. with none of its kind yet, or no room beside them, fill gaps in reading order, then grow
  *    the shorter side when possible, keeping clear of neighbouring boards.
  */
-export function place(board: Board, boxId: string, node: StoredNode, heading?: StoredNode): StoredNode {
+export function place(board: Board, boxId: string, node: StoredNode, heading?: StoredNode, near?: string): StoredNode {
   const box = board.nodes.find((n) => n.id === boxId)!
   const size = estimateSize(node)
   const others = childrenOf(board, boxId).filter((n) => n.id !== node.id)
@@ -84,8 +105,19 @@ export function place(board: Board, boxId: string, node: StoredNode, heading?: S
   }
 
   const kind = kindOf(node)
-  const home = heading ?? (HOME[kind] && others.find((n) => n.type === 'heading' && HOME[kind]!.test(String(n.data.text ?? '').trim())))
-  if (home) return put(below(board, boxId, home, node))
+  if (heading) return put(below(board, boxId, heading, node))
+  const home = HOME[kind] && heads.find((n) => HOME[kind]!.test(n.data.text.trim()))
+  // Automatic filing is best effort. A full section must not block a folder read.
+  const spot = home && sectionSpot(others, home, node)
+  if (spot) return put(spot)
+
+  if (near && node.type === 'idea') {
+    const anchor = others.find((n) => n.id === near && (n.type === 'drawing' || (n.type === 'file' && n.data.kind === 'image')))
+    if (anchor) {
+      const adjacent = beside(rectOf(anchor), size).find(({ x, y }) => inside(x, y) && free(x, y))
+      if (adjacent) return put(adjacent)
+    }
+  }
 
   // Its own kind, the newest last (post-its come oldest first; files in the order they were read)
   const kin = others.filter((n) => kindOf(n) === kind && !headingOf(heads, n, estimateSize(n).w)).map(rectOf)
@@ -95,12 +127,7 @@ export function place(board: Board, boxId: string, node: StoredNode, heading?: S
     if (free(under.x, under.y) && inside(under.x, under.y)) return put(under)
     // Beside or below any of them: the highest, then leftmost, free spot inside the board
     const spots = kin
-      .flatMap((k) => [
-        { x: k.x + k.w + GAP, y: k.y },
-        { x: k.x, y: k.y + k.h + GAP },
-        { x: k.x - size.w - GAP, y: k.y },
-        { x: k.x, y: k.y - size.h - GAP },
-      ])
+      .flatMap((k) => beside(k, size))
       .filter((p) => inside(p.x, p.y) && free(p.x, p.y))
       .sort((a, b) => a.y - b.y || a.x - b.x)
     if (spots[0]) return put(spots[0])

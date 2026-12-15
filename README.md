@@ -28,7 +28,7 @@ The agent gets the new percentage from your edit.
 
 Notes, sketches and layouts live in `pelota/` as Markdown, SVG and JSON Canvas files. New boards stay out of Git by default. Uninstall Pelota and your boards stay put.
 
-[Docs](https://www.pelota.dev/docs) · [Privacy and storage](https://www.pelota.dev/privacy) · [Changelog](https://www.pelota.dev/changelog) · [MIT license](LICENSE)
+[Docs](https://www.pelota.dev/docs) · [Privacy and storage](https://www.pelota.dev/privacy) · [Changelog](https://www.pelota.dev/changelog) · [MIT license](LICENSE) · [Trademarks](TRADEMARKS.md)
 
 ## Development
 

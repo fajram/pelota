@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { archivedCards, pathOfCard } from './folders.ts'
+import { selectionOn } from './selection.ts'
 import { below, estimateSize, NOTE, place } from './place.ts'
 import { resolve, sep } from 'node:path'
 import {
@@ -67,7 +68,7 @@ export function findNote(state: PrimerState, id: string) {
 }
 
 /** A post-it by an agent: under `headingRef` (a heading's text or id) when given, otherwise beside the other post-its. */
-export function addNote(state: PrimerState, boxRef: string, text: string, by: string, headingRef?: string) {
+export function addNote(state: PrimerState, boxRef: string, text: string, by: string, headingRef?: string, near?: string) {
   const ref = findBox(state, boxRef)
   const heading = headingRef?.trim() ? findHeading(ref.board, ref.box.id, headingRef) : undefined
   // Retries and simultaneous agents can reach the same conclusion. Preserve the
@@ -76,7 +77,8 @@ export function addNote(state: PrimerState, boxRef: string, text: string, by: st
     n.type === 'idea' && n.data.text.trim() === text.trim() &&
     (!heading || headingOf(headingsIn(ref.board, ref.box.id), n, n.width ?? NOTE)?.id === heading.id))
   if (same) return { ref, id: same.id, heading: heading?.data.text, existed: true }
-  const node = place(ref.board, ref.box.id, { id: randomUUID(), type: 'idea', position: { x: 0, y: 0 }, data: { text: text.trim(), ...stamp(by) } }, heading)
+  const anchor = !heading && near && selectionOn(ref.box.id, 1)?.has(near) ? near : undefined
+  const node = place(ref.board, ref.box.id, { id: randomUUID(), type: 'idea', position: { x: 0, y: 0 }, data: { text: text.trim(), ...stamp(by) } }, heading, anchor)
   ref.board.nodes.push(node)
   return { ref, id: node.id, heading: heading?.data.text }
 }
