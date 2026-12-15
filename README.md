@@ -2,7 +2,7 @@
 
 **Your project remembers.**
 
-Pelota is a local, open-source workspace for people who build. Sketch ideas, mark up screenshots and keep decisions alongside your code. Work on your own or bring in Claude Code and Codex.
+Pelota is a local, open-source workspace for people who build. Think through ideas, make decisions and pick up where you left off. Work on your own or with Claude Code and Codex.
 
 ```sh
 npx pelota
@@ -26,7 +26,7 @@ The agent gets the new percentage from your edit.
 
 ## Yours to keep
 
-Notes, sketches and layouts live in `pelota/` as Markdown, SVG and JSON Canvas files. New boards stay out of Git by default. Uninstall Pelota and your boards stay put.
+Your notes and sketches live alongside your code in `pelota/` as Markdown and SVG files. Board layouts use [JSON Canvas](https://jsoncanvas.org/), an open format originally created for Obsidian. New boards stay out of Git by default. Uninstall Pelota and keep your files.
 
 [Docs](https://www.pelota.dev/docs) · [Privacy and storage](https://www.pelota.dev/privacy) · [Changelog](https://www.pelota.dev/changelog) · [MIT license](LICENSE) · [Trademarks](TRADEMARKS.md)
 
@@ -38,3 +38,5 @@ npm run dev
 npm run build
 npm run smoke
 ```
+
+Built with [React Flow](https://reactflow.dev/) and [JSON Canvas](https://jsoncanvas.org/).
