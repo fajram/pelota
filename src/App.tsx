@@ -1,3 +1,4 @@
+import { useContributors } from './contributors'
 import { FileIcon, HeadingIcon, NoteIcon, PaperclipIcon, PencilIcon, PlugIcon, ProjectIcon, SmileyIcon, XIcon } from '@primer/octicons-react'
 import {
   ReactFlow,
@@ -71,6 +72,7 @@ export default function App() {
 function Board() {
   const nodes = useStore((s) => s.nodes)
   const boardId = useStore((s) => s.boardId)
+  useContributors(boardId)
   // A fresh install (one canvas, nothing on it) shows only its one line; any other canvas has Feedback.
   const fresh = useStore((s) => s.boards.length <= 1) && nodes.length === 0
   const onNodesChange = useStore((s) => s.onNodesChange)

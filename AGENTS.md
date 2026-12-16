@@ -58,7 +58,14 @@ no content (see Storage). It has:
 2. **Post-its** (`type: 'idea'`): `pelota/notes/<slug>.md`, plain text, with
    front matter `by`/`at` when an agent signed one; an edit by the person
    clears it. The file name is chosen once (from the first words) and kept.
-   Project-relative references like `src/App.tsx:42` are clickable in the canvas.
+   Post-its link exact board filenames first. Other paths like `src/App.tsx:42`
+   are clickable only if the file exists inside the project (`/api/links`).
+   While editing, ⌘K inserts a Markdown link to a card, file or website.
+   Card and file links are relative to `pelota/notes/`. Plain HTTP(S) URLs
+   are clickable. GitHub PRs and issues show compact labels on the canvas.
+   Double-click edits a short post-it. If the text overflows, double-click
+   opens a scrollable reading view first, with links and attribution intact.
+   Click text or press Enter to edit there. Escape or clicking outside collapses it.
    The server rechecks the post-it and resolves symlinks before opening a file
    within the project. The folder menu opens the project in the same editor.
 3. **Sources**: links (`pelota/links/*.webloc`, what Safari makes when a URL is
@@ -108,13 +115,13 @@ no content (see Storage). It has:
    truncates both files to the first line and resets the height.
 
 **Git** (`server/git.ts`, `/api/git`): Pelota never stages or commits; sharing a board is the person's own `git add pelota`.
-A board's folder menu has one switch, **Keep out of git**, with a line under it on what its position means (`gitState`,
-asked when the menu opens; no switch for a folder outside git). On (`keepOutOfGit`), it adds one line, `/<path>/pelota/`,
+The top-right **⋯** shows the folder path on hover and opens Board options. This menu has one switch, **Share through Git**, with a line under it on what its position means (`gitState`,
+asked when the menu opens; no switch for a folder outside git). Off (`keepOutOfGit`), it adds one line, `/<path>/pelota/`,
 to the repository's own `info/exclude`, which is never committed, so the project's `.gitignore` and other clones don't
-change; off removes the rule there that names the board's folder, whoever wrote it (`pelota/` typed by hand counts). It
-can't be moved when the board is committed or staged (off), or when the project's own ignore rules keep it out (on).
+change; on removes the rule there that names the board's folder, whoever wrote it (`pelota/` typed by hand counts). It
+can't be moved when the board is committed or staged (on), or when the project's own ignore rules keep it out (off).
 It covers the whole `pelota/` folder. Files already committed stay committed. **Out of git is the default**
-(`keepOutByDefault`): a board new to a git project, made there or moved there, starts with the switch on, so
+(`keepOutByDefault`): a board new to a git project, made there or moved there, starts with the switch off, so
 `git add -A` can't share it by accident; one that's already committed (a cloned repo's) is left alone. The menu is a
 fixed width; the folder's path is cut at the front, whole in a tooltip.
 
@@ -175,8 +182,7 @@ there) takes the board along too and isn't made again, unless git has ever track
 (`tracked` in `server/folders.ts`): then a branch without it may be checked out, so it waits. On a disk that isn't connected (`/Volumes/…`), the board
 shows **Folder missing**, and nothing is written there until it's found; its menu offers **Find the
 folder…** and a red **Delete board**. A board still in
-`~/Pelota` (`data.workspace`) shows `~/Pelota/<name>` on its badge, and while it has no
-cards its header offers **Choose folder…** or **Keep in ~/Pelota**
+`~/Pelota` (`data.workspace`) with no cards offers **Choose folder…** or **Keep in ~/Pelota**
 (remembered in localStorage, `keepInHome`). Choosing moves its files into the
 project and removes the empty workspace folder.
 

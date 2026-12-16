@@ -142,18 +142,23 @@ export async function revealFile(path: string) {
   if (!(await run('open', ['-R', path])).ok) throw new PrimerError(`Couldn't show ${path} in Finder.`)
 }
 
+export function projectFile(root: string, name: string) {
+  try {
+    const target = realpathSync(resolve(root, name))
+    const rel = relative(root, target)
+    if (rel !== '..' && !rel.startsWith('..' + sep) && statSync(target).isFile()) return target
+  } catch {
+    // A missing or unreadable reference stays plain text.
+  }
+}
+
 /** Use the app's bundled CLI so no shell integration or extension is needed. */
 export async function openEditor(folder: string, ref?: { file: string; line?: number }) {
   const root = realpathSync(folder)
   let args = [root]
   if (ref) {
-    const file = resolve(root, ref.file)
-    if (!existsSync(file)) throw new PrimerError(`Can't find ${ref.file} in this project.`)
-    const target = realpathSync(file)
-    const rel = relative(root, target)
-    if (rel === '..' || rel.startsWith('..' + sep) || !statSync(target).isFile()) {
-      throw new PrimerError('Choose a file inside this project.')
-    }
+    const target = projectFile(root, ref.file)
+    if (!target) throw new PrimerError("Can't open this file. Choose a file inside this project.")
     args = ref.line ? ['--goto', `${target}:${ref.line}`] : [target]
   }
 
@@ -330,7 +335,8 @@ export async function findDroppedFolder(name: string, entries: string[]): Promis
   for (const path of await foldersNamed(name)) {
     let have: string[]
     try {
-      have = readdirSync(path).filter((e) => e !== '.DS_Store')
+      // A browser may omit .git from the drop. On a small clone that alone can sink the match.
+      have = readdirSync(path).filter((e) => e !== '.DS_Store' && (e !== '.git' || want.has('.git')))
     } catch {
       continue
     }

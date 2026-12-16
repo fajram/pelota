@@ -3,7 +3,7 @@
 export const WIDTH_KEY = 'pelota.panelWidth'
 const MIN_W = 380
 
-export const width0 = () => Number(localStorage.getItem(WIDTH_KEY)) || 450
+export const width0 = () => Number(localStorage.getItem(WIDTH_KEY)) || MIN_W
 /** At least MIN_W, and always leaving some canvas. */
 export const clampW = (w: number) => Math.round(Math.max(MIN_W, Math.min(w, window.innerWidth - 360)))
 

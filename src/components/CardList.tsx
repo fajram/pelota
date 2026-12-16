@@ -8,7 +8,8 @@ import { useShallow } from 'zustand/react/shallow'
 import { isPinned, useStore } from '../store'
 import { isChanged, lastCard, previousNote } from '../seen'
 import type { AppNode } from '../types'
-import { shortAgent } from '../util'
+import { contributorLabel, useContributor } from '../contributors'
+import { creditRevision } from '../model'
 import { useCanvasMenu } from './canvasMove'
 
 const KIND: Record<string, string> = { text: 'Document', image: 'Image', conversation: 'Conversation', other: 'File' }
@@ -21,9 +22,11 @@ function titleOf(n: AppNode): string {
   if (n.type === 'source') return n.data.kind === 'mcp' ? n.data.name || n.data.url : n.data.url
   return ''
 }
-/** Who wrote it, or what kind of card it is. */
-function metaOf(n: AppNode): string {
-  if (n.type === 'idea') return shortAgent(n.data.by ?? 'You')
+/** Reuse the card signature when known, otherwise keep the kind on file rows. */
+function CardMeta({ node: n }: { node: AppNode }) {
+  const credit = useContributor(n.id, creditRevision(n))
+  if (n.type === 'idea') return contributorLabel(credit, n.data.by)
+  if (credit) return contributorLabel(credit, n.type === 'file' ? n.data.by : undefined)
   if (n.type === 'file') return n.data.guide ? 'Instructions' : (KIND[n.data.kind] ?? 'File')
   if (n.type === 'drawing') return 'Sketch'
   return n.type === 'source' && n.data.kind === 'mcp' ? 'MCP server' : 'Link'
@@ -80,7 +83,7 @@ export function CardList({ box, kind, at, onClose }: { box: string; kind: 'chang
         {before && <p className="previous-note" title={before}>Was “{before}”</p>}
         <span className="archived-meta">
           {n === last && 'Last viewed · '}
-          {metaOf(n)}
+          <CardMeta node={n} />
           {kind === 'changes' && n !== resume && ` · ${seenBox && n.id in seenBox ? 'changed' : 'new'}`}
         </span>
         {kind === 'changes' && n !== resume && (

@@ -2,8 +2,8 @@ import { NodeResizer, type NodeProps } from '@xyflow/react'
 import { openFile } from '../sync'
 import { useStore } from '../store'
 import type { FileNode as FileNodeType } from '../types'
-import { ago, conversationTitle, shortAgent } from '../util'
-import { AgentIcon } from '../components/AgentIcon'
+import { conversationTitle } from '../util'
+import { CardFooter } from '../components/CardFooter'
 import { CardMenu, PinMark } from '../components/CardMenu'
 import { ChangedMark } from '../components/ChangedMark'
 import { Diagram } from '../components/Diagram'
@@ -89,12 +89,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
       </header>
       {data.diagram ? <Diagram code={data.diagram} fallback={text} /> : text}
       {(data.by || !data.guide) && (
-        // An agent's file is signed by it; anything else on the board was put there by the person.
-        <footer title={data.at ? new Date(data.at).toLocaleString() : undefined}>
-          <AgentIcon name={data.by ?? 'You'} tiny />
-          <span className="idea-by">{shortAgent(data.by ?? 'You')}</span>
-          {data.at && <span className="idea-at">{ago(data.at)}</span>}
-        </footer>
+        <CardFooter id={id} agent={data.by} at={data.by ? data.at : undefined} edited={data.at} />
       )}
     </div>
   )

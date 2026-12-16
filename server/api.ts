@@ -30,10 +30,12 @@ import { makeSample } from './sample.ts'
 import { startsAtLogin, takeAutoNotice } from './login.ts'
 import { prepareCopies, pathOf, putFile, readBytes, renameFile, writeText } from './files.ts'
 import { extOf, IMAGE_MIME } from './folders.ts'
-import { codeRefs } from '../src/codeRefs.ts'
+import { noteLinks } from './links.ts'
+import { postItRefs } from '../src/codeRefs.ts'
 import { applyPatch, boardOp, findBox, findNote, PrimerError } from './ops.ts'
 import { closeTerm, followTerm, getTerm, listTerms, termInput, termResize } from './terminal.ts'
 import { bringBack, archivedOn, archiveCards } from './archive.ts'
+import { contributors } from './contributors.ts'
 import { gitState, keepOutOfGit } from './git.ts'
 import { runningAgents } from './running.ts'
 import { writeSelection } from './selection.ts'
@@ -148,6 +150,7 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
     }
     if (req.method === 'GET' && path === '/terms') return send(res, 200, { terms: listTerms() })
     if (req.method === 'GET' && path === '/running') return send(res, 200, { running: await runningAgents() })
+    if (req.method === 'GET' && path === '/contributors') return send(res, 200, await contributors(readState(), param('canvas')))
     if (req.method === 'GET' && path === '/git') {
       const { box } = findBox(readState(), param('box'))
       return send(res, 200, { state: gitState(box.data.folder) })
@@ -259,15 +262,19 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         const op = z.object({ box: z.string(), keepOut: z.boolean() }).parse(body)
         return send(res, 200, { state: keepOutOfGit(findBox(readState(), op.box).box.data.folder, op.keepOut) })
       }
+      if (path === '/links') {
+        const op = z.object({ box: z.string(), files: z.array(z.string().max(4096)).max(4096).optional() }).parse(body)
+        return send(res, 200, await noteLinks(readState(), op.box, op.files))
+      }
       if (path === '/editor') {
         const op = z.union([z.object({ box: z.string() }), z.object({ note: z.string(), value: z.string() })]).parse(body)
         const state = readState()
         if ('box' in op) await openEditor(findBox(state, op.box).box.data.folder)
         else {
           const { node } = findNote(state, op.note)
-          const ref = codeRefs(node.data.text).find((r) => r.value === op.value)
-          if (!node.parentId || !ref) throw new PrimerError('This reference changed. Check the post-it and try again.')
-          await openEditor(findBox(state, node.parentId).box.data.folder, ref)
+          const ref = postItRefs(node.data.text).find((r) => r.value === op.value)
+          if (!node.parentId || !ref?.file) throw new PrimerError('This reference changed. Check the post-it and try again.')
+          await openEditor(findBox(state, node.parentId).box.data.folder, { file: ref.file, line: ref.line })
         }
         return send(res, 200, {})
       }

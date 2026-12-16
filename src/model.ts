@@ -72,7 +72,7 @@ export type FileData = {
 }
 
 /** A pencil sketch: SVG path strings in the node's own coordinates. */
-export type DrawingData = { paths: string[]; pinned?: boolean }
+export type DrawingData = { paths: string[]; edited?: string; pinned?: boolean }
 
 /**
  * A heading: plain text on a board ("Todo", "Done") that holds the cards below it in its column.
@@ -140,6 +140,13 @@ export type StoredNode =
   | (Base & { type: 'file'; data: FileData })
   | (Base & { type: 'drawing'; data: DrawingData })
   | (Base & { type: 'heading'; data: HeadingData })
+
+// Git attribution for card footers and the Changes list.
+export type GitCredit = { name: string; commit: string; date: string; edited: string }
+export function creditRevision(node: StoredNode) {
+  if (node.type === 'idea' || node.type === 'drawing') return node.data.edited
+  if (node.type === 'file' && !node.data.guide) return node.data.at
+}
 
 export type Board = { id: string; name: string; nodes: StoredNode[] }
 

@@ -530,7 +530,7 @@ function readCard(folder: string, rel: string, id: string, layout: Layout | unde
       const svg = readFileSync(abs, 'utf8')
       if (svg.includes('data-pelota-sketch') || svg.includes('data-primer-sketch')) {
         const sk = parseSketch(svg)
-        return { id, type: 'drawing', position: pos, width: layout?.w ?? sk.w, height: layout?.h ?? sk.h, data: { paths: sk.paths } }
+        return { id, type: 'drawing', position: pos, width: layout?.w ?? sk.w, height: layout?.h ?? sk.h, data: { paths: sk.paths, edited: new Date(st.mtimeMs).toISOString() } }
       }
     }
   } catch {
@@ -699,10 +699,18 @@ function readCanvas(folder: string): Canvas | null {
   const c = readJson<Canvas>(join(folder, CANVAS))
   return c && typeof c === 'object' && !Array.isArray(c) ? c : null
 }
+// Local board IDs differ across clones. Pelota writes its group first with the board title.
+// Keep its shared ID (and any edges pointing to it) when this Mac has a different local ID.
+function canvasGroup(nodes: CanvasNode[], boxId: string, title: string) {
+  const first = nodes[0]
+  return nodes.find((n) => n.id === boxId && n.type === 'group') ??
+    (first?.type === 'group' && title && first.label === title ? first : undefined)
+}
+
 /** Where board.canvas puts each card, relative to the board (its group node, if it was moved): by card id, and by file. */
-function canvasPlaces(folder: string, boxId: string) {
+function canvasPlaces(folder: string, boxId: string, title: string) {
   const nodes = (readCanvas(folder)?.nodes ?? []).filter(isCanvasNode)
-  const group = nodes.find((n) => n.id === boxId && n.type === 'group')
+  const group = canvasGroup(nodes, boxId, title)
   const ox = group ? Math.round(group.x) : 0
   const oy = group ? Math.round(group.y) : 0
   type Place = { id: string; x: number; y: number; w?: number; h?: number; text?: string; pelotaHeading?: string }
@@ -722,7 +730,7 @@ function canvasPlaces(folder: string, boxId: string) {
     byId.set(n.id, at(n))
     if (n.type === 'file' && typeof n.file === 'string' && !byFile.has(n.file)) byFile.set(n.file, at(n))
   }
-  return { byId, byFile }
+  return { byId, byFile, group }
 }
 /** Cards whose size is their own (files, sketches); post-its, links and MCP servers have a fixed one. */
 const sizedRel = (rel: string) => !/^pelota\/(notes|links|mcp)\//.test(rel)
@@ -750,6 +758,7 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
   if (there) healMerge(folder)
   const conflict = there && unreadable(folder)
   const meta = readMeta(folder)
+  const firstRead = !cache.boxes[entry.id]?.seen
   const bc = boxCache(cache, entry.id)
   const box: Box = {
     id: entry.id,
@@ -798,7 +807,11 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
 
   // board.canvas wins for where cards sit and how big they are, so moving them in Obsidian (or any
   // JSON Canvas app) moves them here. A file it shows that the board doesn't place yet takes its spot.
-  const { byId, byFile } = canvasPlaces(folder, entry.id)
+  const { byId, byFile, group } = canvasPlaces(folder, entry.id, meta.title)
+  if (firstRead && group && group.id !== entry.id) {
+    if (Number.isFinite(group.width) && group.width > 0) box.width = group.width
+    if (Number.isFinite(group.height) && group.height > 0) box.height = group.height
+  }
   if (!isFile(join(folder, CANVAS)) && isFile(join(folder, META))) dirty = true // a board from before board.canvas: write it
   if (byId.size) {
     const taken = new Set(Object.values(cards).map((l) => l.id))
@@ -1233,7 +1246,7 @@ function writeBox(
   const was = readMeta(folder)
   const before = new Set([...Object.values(was.cards).map((l) => l.id), ...Object.keys(was.headings)])
   writeIfChanged(join(folder, META), metaJson(keepUnknown(folder, { title: box.data.title, cards, headings })))
-  writeCanvas(folder, box, placed, before)
+  writeCanvas(folder, box, placed, before, was.title)
 }
 
 /**
@@ -1241,13 +1254,13 @@ function writeBox(
  * card (its file, or a link node for a link), in drawing order. Nodes and edges another app added
  * are kept; ones for cards that are gone are dropped.
  */
-function writeCanvas(folder: string, box: Box, placed: { kid: Node; rel: string }[], before: Set<string>) {
+function writeCanvas(folder: string, box: Box, placed: { kid: Node; rel: string }[], before: Set<string>, previousTitle: string) {
   const prev = readCanvas(folder)
   const prevNodes = (prev?.nodes ?? []).filter(isCanvasNode)
-  const group = prevNodes.find((n) => n.id === box.id && n.type === 'group')
+  const group = canvasGroup(prevNodes, box.id, previousTitle)
   const ox = group ? Math.round(group.x) : 0
   const oy = group ? Math.round(group.y) : 0
-  const nodes: CanvasNode[] = [{ ...group, id: box.id, type: 'group', x: ox, y: oy, width: Math.round(box.width ?? 420), height: Math.round(box.height ?? 260), label: box.data.title }]
+  const nodes: CanvasNode[] = [{ ...group, id: group?.id ?? box.id, type: 'group', x: ox, y: oy, width: Math.round(box.width ?? 420), height: Math.round(box.height ?? 260), label: box.data.title }]
   for (const { kid, rel } of placed) {
     if (kid.type === 'file' && kid.data.guide && !isFile(join(folder, rel))) continue // a blank AGENTS.md has no file yet
     const size = estimateSize(kid)

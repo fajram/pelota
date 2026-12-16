@@ -1,3 +1,4 @@
+import { MoreIcon } from './MoreIcon'
 // The ⋯ on a card (shown on hover or when selected) and its menu: Edit and Copy text where they
 // apply, Pin, Archive, Delete. With other cards of the board selected too, it acts on all of them.
 // And the small pin a pinned card shows in its corner.
@@ -47,12 +48,7 @@ export function CardMenu({ id, selected, pinned, onEdit, editLabel = 'Edit', cop
           setMenu((m) => (m ? null : { x: r.left, y: r.bottom + 6 }))
         }}
       >
-        {/* The same three dots as the agents' menu in the top bar */}
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-          <circle cx="3.25" cy="8" r="1.5" />
-          <circle cx="8" cy="8" r="1.5" />
-          <circle cx="12.75" cy="8" r="1.5" />
-        </svg>
+        <MoreIcon />
       </button>
       {!menu && tip.tip}
       {menu &&

@@ -112,16 +112,16 @@ export function makeSample(o: { canvas?: string; x: number; y: number }): { box:
     }
     mine('Keep it dependency-free')
     addNote(s, ref.box.id, 'Rounding is in, 4 tests pass. Next: add a default tip of 15%', 'Claude Code')
-    // Saved as Pelota saves Claude Code's conversations, so the card is signed by it
-    const at = new Date(Date.now() - 60 * 60 * 1000)
-    const name = `Claude Code ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`
-    putFile(s, ref.box.id, { name, kind: 'conversation', by: 'Claude Code' }, conversation(at))
     return ref.box.id
   })
   // Then lay it out (its AGENTS.md card exists once the folder has been read back): the post-its
   // together in a row at the top, the file cards in a row below, and centre it where it was asked for.
   mutate((s) => {
     const { board, box } = findBox(s, result)
+    // Save the conversation after the first board save sets up both Git ignore rules.
+    const at = new Date(Date.now() - 60 * 60 * 1000)
+    const name = `Claude Code ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`
+    putFile(s, box.id, { name, kind: 'conversation', by: 'Claude Code' }, conversation(at))
     const kids = childrenOf(board, box.id)
     const row = (nodes: typeof kids, y: number) => {
       let x = PAD

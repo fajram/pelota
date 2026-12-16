@@ -329,7 +329,7 @@ try {
 
   // 6. Folders: an agent moves a board into a repo, the hook loads it there
   await call('link_folder', { board: 'site', folder: REPO })
-  check(await until(() => box('Website relaunch').locator('.folder-badge').textContent().then((t) => t === 'primer-site')), 'a folder set by an agent shows on the box')
+  check(await until(() => box('Website relaunch').locator('.folder-badge').getAttribute('aria-description').then((t) => t?.endsWith('/primer-site'))), 'a folder set by an agent shows on the box')
   check(existsSync(join(REPO, 'pelota', 'notes', 'next-set-up-analytics.md')) && existsSync(join(REPO, 'AGENTS.md')) && !existsSync(join(WORKSPACES, 'Website relaunch', 'pelota')), "the board's files move into the repo (pelota/ and AGENTS.md)")
   const hook = spawnSync('node', ['server/hook.ts'], { env, input: JSON.stringify({ cwd: `${REPO}/src/pages` }), encoding: 'utf8' })
   const ctxText = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext
@@ -858,7 +858,7 @@ try {
   else writeFileSync(KNOWN, knownSaved)
   const WS = join(FAKE_HOME, 'Pelota', 'Mobile app')
   check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`terminal ${WS} :: PELOTA_BOX='app' claude`)), "dropping Claude Code on a box opens Claude in the box's folder, with the box")
-  check(await until(() => box('Mobile app').locator('.folder-badge').textContent().then((t) => t === '~/Pelota/Mobile app')), 'a box in ~/Pelota shows that folder')
+  check(await until(() => box('Mobile app').locator('.folder-badge').getAttribute('aria-description').then((t) => t?.endsWith('/Mobile app'))), 'a box in ~/Pelota shows that folder')
   // Dropped plainly, Claude Code runs in the panel beside the canvas, in a real terminal (the fake one exits at once)
   const panelLogAt = readFileSync(LAUNCH_LOG, 'utf8').length
   await dragTo('Claude Code', 'Mobile app', { panel: true })
@@ -1108,16 +1108,18 @@ try {
     mkdirSync(join(REPO, 'src'), { recursive: true })
     writeFileSync(source, '// Checkout\n')
     symlinkSync(LAUNCH_LOG, join(REPO, 'outside.ts'))
-    const body = 'See src/Checkout.tsx:42. Also `src/My Card.tsx`, outside.ts and https://example.org/test.ts'
+    const body = 'See src/Checkout.tsx:42. Also `src/My Card.tsx`, outside.ts, missing.md and https://example.org/test.ts [Docs](https://example.org/docs).'
     const res = await call('add_note', { board: 'site', text: body })
     const note = res.text.match(/id ([\w-]+)/)[1]
     const refs = page.locator(`.react-flow__node[data-id="${note}"] .code-ref`)
-    await refs.first().waitFor({ state: 'attached' })
-    check((await refs.allTextContents()).join('|') === 'src/Checkout.tsx:42|src/My Card.tsx|outside.ts', 'post-its link code references while preserving punctuation and ignoring web URLs')
+    check(await until(async () => (await refs.allTextContents()).join('|') === 'src/Checkout.tsx:42|https://example.org/test.ts|Docs'), 'only existing safe files, web URLs and Markdown links are clickable')
+    check(await refs.last().getAttribute('href') === 'https://example.org/docs', 'Markdown links keep the destination behind their label')
     await refs.first().evaluate((el) => el.click())
     check(await until(() => launched('cursor', '--goto', source + ':42')), 'a post-it opens the referenced line in Cursor')
     stub('Visual Studio Code', 'code')
     writeFileSync(join(REPO, 'src', 'My Card.tsx'), '')
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    check(await until(async () => (await refs.allTextContents())[1] === 'src/My Card.tsx'), 'a new project file becomes clickable on focus')
     await refs.nth(1).evaluate((el) => el.click())
     check(await until(() => launched('code', join(REPO, 'src', 'My Card.tsx'))), 'VS Code opens a quoted path with spaces as one argument')
     const status = (value) => page.evaluate(async (body) => (await fetch('/api/editor', {
@@ -1125,11 +1127,28 @@ try {
     })).status, { note, value })
     check(await status('outside.ts') === 409 && await status('../other.js') === 409 && await status('README.md') === 409, 'editor requests refuse escaping symlinks and references absent from the post-it')
     check(diskNodes().find((n) => n.id === note).data.text === body, 'editor links keep the original Markdown intact')
+    const post = page.locator(`.react-flow__node[data-id="${note}"] .idea`)
+    await post.dispatchEvent('dblclick')
+    const editor = post.locator('textarea')
+    await editor.fill('Read this')
+    await editor.evaluate(el => el.setSelectionRange(5, 9))
+    await editor.press('Meta+k')
+    const destination = page.getByLabel('Link destination')
+    await destination.press('Escape')
+    check(await until(() => editor.evaluate(el => document.activeElement === el && el.selectionStart === 5 && el.selectionEnd === 9)), 'cancel linking restores the post-it selection')
+    await editor.press('Meta+k')
+    await destination.fill('My Card.tsx')
+    await page.locator('.link-picker button', { hasText: 'src/My Card.tsx' }).click()
+    check(await editor.inputValue() === 'Read [this](../../src/My%20Card.tsx)', 'linking a selection to a project file writes relative Markdown')
+    await editor.press('Escape')
+    check(await until(async () => (await refs.allTextContents()).join('|') === 'this'), 'the project link shows its selected label')
+    await refs.first().evaluate(el => el.click())
+    check(await until(() => diskNodes().find(n => n.id === note)?.data.text.includes('My%20Card')), 'the link survives a save')
     await call('remove_note', { id: note })
   }
   await box('Mobile app').locator('.folder-badge').click()
   await page.locator('.folder-menu button', { hasText: 'Change folder' }).click()
-  check(await until(() => box('Mobile app').locator('.folder-badge').textContent().then((t) => t === 'mobile-app')), 'Change folder switches the box to your repo')
+  check(await until(() => box('Mobile app').locator('.folder-badge').getAttribute('aria-description').then((t) => t?.endsWith('/mobile-app'))), 'Change folder switches the box to your repo')
   check(diskBox('app').data.folder === PICKED && existsSync(join(PICKED, 'pelota', 'notes')) && !existsSync(join(WS, 'pelota')), 'and its files move there')
   await page.locator('.react-flow__pane').click({ position: { x: 1300, y: 700 } })
   await page.locator('.dock-agent', { hasText: 'Claude Code' }).click()
@@ -1601,10 +1620,29 @@ try {
 
   // 20. Drag a folder from Finder onto the canvas → a board for it, showing what's already there
   const LANDING = join(HOME, 'code', 'landing')
-  mkdirSync(join(LANDING, 'src'), { recursive: true })
-  mkdirSync(join(LANDING, 'pelota', 'notes'), { recursive: true })
-  writeFileSync(join(LANDING, 'README.md'), '# Landing\n')
-  writeFileSync(join(LANDING, 'pelota', 'notes', 'hello.md'), 'Hello from the folder\n')
+  const seed = join(HOME, 'landing-seed')
+  mkdirSync(join(seed, 'pelota', 'notes'), { recursive: true })
+  mkdirSync(join(seed, 'pelota', 'sketches'))
+  writeFileSync(join(seed, 'README.md'), '# Landing\n')
+  writeFileSync(join(seed, 'pelota/notes/hello.md'), 'Hello from the folder\n')
+  writeFileSync(join(seed, 'pelota/sketches/page.svg'), '<svg data-pelota-sketch="1" width="96" height="80"><path d="M1 1 L40 40"/></svg>')
+  writeFileSync(join(seed, 'pelota/.board.json'), JSON.stringify({ title: 'landing', cards: {
+    'pelota/notes/hello.md': { id: 'landing-note', x: 300, y: 90 },
+    'pelota/sketches/page.svg': { id: 'landing-sketch', x: 500, y: 90, w: 96, h: 80 },
+  } }))
+  // Materialize both layout files just as Pelota would on the first machine.
+  const { assemble, persist, locsOf } = await import('../server/folders.ts')
+  const index = { format: 2, version: 1, canvases: [{ id: 'seed', name: 'Seed', boxes: [{ id: 'original', folder: seed, x: 0, y: 0, w: 780, h: 420 }] }] }
+  const cache = { boxes: {} }
+  const { state } = assemble(index, cache)
+  persist({ boards: state.boards, locs: locsOf(state) }, state, index, cache)
+  const seedGit = (...args) => execFileSync('git', args, { cwd: seed })
+  seedGit('init', '-q')
+  seedGit('add', '-A')
+  seedGit('-c', 'user.email=sarah@example.test', '-c', 'user.name=Sarah Lee', 'commit', '-qm', 'Share landing board')
+  seedGit('clone', '-q', seed, LANDING)
+  mkdirSync(join(LANDING, 'src'))
+  execFileSync('git', ['config', 'user.email', 'me@example.test'], { cwd: LANDING })
   mkdirSync(join(HOME, 'elsewhere', 'landing'), { recursive: true }) // same name, other contents
   writeFileSync(join(HOME, 'elsewhere', 'landing', 'notes.txt'), 'not this one')
   const dropFolderAt = (name, entries, x, y) =>
@@ -1630,6 +1668,16 @@ try {
   const landing = disk().boards.flatMap((b) => b.nodes).find((n) => n.type === 'primer' && n.data.title === 'landing')
   check(landing?.data.folder === LANDING, 'the right folder is found by its name and contents (not the other "landing")')
   check(await until(() => page.locator('.idea', { hasText: 'Hello from the folder' }).count().then((c) => c === 1)), "and it shows the post-its already in the folder's pelota/")
+  // A later save must not insert a second group under this clone's local board ID.
+  await page.evaluate(async box => {
+    const { api } = await import('/src/sync.ts')
+    const { boardId, nodes } = window.primerStore.getState()
+    const card = nodes.find(n => n.id === box)
+    await api('/patch', { boardId, upserts: [{ ...card, position: { x: card.position.x + 1, y: card.position.y } }], removes: [] })
+  }, landing.id)
+  check(await until(() => page.locator('.react-flow__node[data-id="landing-note"] .idea-by').allTextContents().then(t => t[0] === 'Sarah Lee')) &&
+    diskBox('landing-note')?.position.x === 300 && diskBox('landing-sketch')?.position.x === 500 &&
+    !execFileSync('git', ['diff', '--name-only'], { cwd: LANDING }).length, 'dropping a clone preserves its note, sketch, layout and contributor without changing tracked files')
   await dropFolderAt('landing', ['README.md', 'src', 'pelota'], spot.x, spot.y)
   check(await until(() => page.locator('.toast', { hasText: 'already a board' }).count().then((c) => c === 1)), 'dropping it again says it is already a board')
   check(disk().boards.flatMap((b) => b.nodes).filter((n) => n.type === 'primer' && n.data.folder === LANDING).length === 1, 'and makes no second board')
@@ -1692,7 +1740,7 @@ try {
   mkdirSync(FRESH, { recursive: true })
   writeFileSync(join(HOME, 'pick.txt'), FRESH)
   await box('Fresh').locator('.board-where button', { hasText: 'Choose folder' }).click()
-  check(await until(() => box('Fresh').locator('.folder-badge').textContent().then((t) => t === 'fresh')), 'choosing the project folder puts the board there')
+  check(await until(() => box('Fresh').locator('.folder-badge').getAttribute('aria-description').then((t) => t?.endsWith('/fresh'))), 'choosing the project folder puts the board there')
   const fresh = disk().boards.flatMap((b) => b.nodes).find((n) => n.type === 'primer' && n.data.title === 'Fresh')
   check(fresh?.data.folder === FRESH && !fresh.data.workspace && existsSync(join(FRESH, 'pelota')) && !existsSync(join(WORKSPACES, 'Fresh')), 'its files move into the project, and the empty ~/Pelota folder goes away')
   check((await box('Fresh').locator('.board-where').count()) === 0, 'and it stops asking')
@@ -1822,7 +1870,7 @@ try {
   await page.keyboard.type('Sandbox')
   await page.keyboard.press('Enter')
   await box('Sandbox').locator('.board-where button', { hasText: 'Keep in' }).click()
-  check((await box('Sandbox').locator('.board-where').count()) === 0 && (await until(() => box('Sandbox').locator('.folder-badge').textContent().then((t) => t === '~/Pelota/Sandbox'))), 'Keep in ~/Pelota stops asking (the badge shows the folder)')
+  check((await box('Sandbox').locator('.board-where').count()) === 0 && (await until(() => box('Sandbox').locator('.folder-badge').getAttribute('aria-description').then((t) => t?.endsWith('/Sandbox')))), 'Keep in ~/Pelota stops asking (the menu button describes the folder)')
   await page.reload()
   await page.waitForSelector('.react-flow__node')
   check((await box('Sandbox').locator('.board-where').count()) === 0, 'and stays quiet after a reload')
@@ -2345,23 +2393,86 @@ try {
 
   {
     const names = ['Positioning.md', 'Headline ideas.md']
+    const pr = 'https://github.com/team/checkout/pull/142/files'
+    const issue = 'https://github.com/team/checkout/issues/38#issuecomment-7'
+    const body = `See Positioning.md and Headline ideas.md. Review ${pr} (${issue}).`
     for (const name of [...names, 'ideas.md']) await call('write_file', { board: shown, name, content: '# Test' })
-    const res = await call('add_note', { board: shown, text: 'See Positioning.md and Headline ideas.md.' })
+    const res = await call('add_note', { board: shown, text: body })
     const note = res.text.match(/id ([\w-]+)/)[1]
-    const links = page.locator(`.react-flow__node[data-id="${note}"] .code-ref`)
+    const card = page.locator(`.react-flow__node[data-id="${note}"] .idea`)
+    const links = card.locator('button.code-ref')
+    const github = card.locator('a.github-ref')
+    check(await until(async () => (await github.allTextContents()).join('|') === 'PR #142|Issue #38'), 'GitHub links on post-its show compact PR and issue numbers')
+    check(await github.evaluateAll((els, urls) => els.every((a, i) => a.href === urls[i] && a.target === '_blank' && a.querySelector('svg')), [pr, issue]), 'GitHub links keep the file view and comment anchor and open in a new tab')
+    check(await card.locator('p').textContent() === 'See Positioning.md and Headline ideas.md. Review PR #142 (Issue #38).', 'compact links preserve punctuation alongside board links')
+    await card.evaluate(el => el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+    check(await card.locator('textarea').inputValue() === body, 'editing shows the original GitHub URLs')
+    await card.locator('textarea').press('Escape')
     check(await until(async () => (await links.allTextContents()).join('|') === names.join('|')), 'whole board filenames take priority over shorter code links')
     for (const [i, name] of names.entries()) {
       await links.nth(i).evaluate(el => el.click())
       const target = diskNodes().find(n => n.type === 'file' && n.data.name === name)
       check(await until(async () => await page.locator(`.react-flow__node.selected[data-id="${target.id}"]`).count() === 1), 'a post-it jumps to ' + name)
     }
+    await card.dispatchEvent('dblclick')
+    const edit = card.locator('textarea')
+    await edit.fill('Open the plan')
+    await edit.evaluate(el => el.setSelectionRange(9, 13))
+    await edit.press('Meta+k')
+    const input = page.getByLabel('Link destination')
+    await input.fill('Headline ideas')
+    await page.locator('.link-picker button', { hasText: 'Headline ideas.md' }).waitFor()
+    await input.press('Enter')
+    await edit.press('Escape')
+    check(await until(async () => (await links.allTextContents()).join('|') === 'plan'), 'the card picker inserts a labeled link')
+    await links.first().evaluate(el => el.click())
+    const plan = diskNodes().find(n => n.type === 'file' && n.data.name === 'Headline ideas.md')
+    check(await until(() => page.locator(`.react-flow__node.selected[data-id="${plan.id}"]`).count().then(c => c === 1)), 'the labeled link jumps to its card')
+    const longText = 'Review the details before shipping.\n'.repeat(160) + 'Positioning.md'
+    await card.dispatchEvent('dblclick')
+    check(await edit.isVisible(), 'short post-its still open directly in edit mode')
+    await edit.fill(longText)
+    await edit.press('Escape')
+    const compact = await card.boundingBox()
+    const reader = page.locator('.expanded-note')
+    const openReader = async () => {
+      await card.dispatchEvent('dblclick')
+      await reader.locator('p').waitFor()
+    }
+    await openReader()
+    const expanded = await reader.boundingBox()
+    check(Math.abs(expanded.width - compact.width) < 1 && expanded.height > compact.height, 'the reader extends the note vertically at its original width')
+    check(await reader.locator('p').evaluate(el => el.scrollHeight > el.clientHeight && document.activeElement === el)
+      && await reader.locator('footer').count() === 1, 'an overflowing post-it opens for reading with scrollable text and attribution')
+    await reader.getByRole('button', { name: 'Positioning.md' }).click()
+    const destination = diskNodes().find(n => n.type === 'file' && n.data.name === 'Positioning.md')
+    check(await until(async () => !(await reader.count()) && await page.locator(`.react-flow__node.selected[data-id="${destination.id}"]`).count() === 1), 'a link below the cutoff goes to its card and closes the reader')
+    await page.waitForTimeout(350)
+    await openReader()
+    await page.keyboard.press('Escape')
+    check(await until(() => card.isVisible()), 'Escape closes the reader')
+    await openReader()
+    await page.keyboard.press('Enter')
+    check(await reader.locator('textarea').inputValue() === longText, 'Enter edits the full text at the expanded size')
+    await page.keyboard.press('Escape')
+    await openReader()
+    await reader.locator('p').click({ position: { x: 5, y: 6 } })
+    check(await reader.locator('textarea').isVisible(), 'clicking expanded text edits it')
+    await page.mouse.click(8, 110)
+    check(await until(() => card.isVisible()) && await card.locator('p').textContent() === longText, 'clicking outside collapses the post-it without losing text')
     await page.waitForTimeout(350)
   }
 
   // 18. When saving fails, the message sits centered under the top bar and the agents are grayed out
   await page.route('**/api/patch', (r) => r.abort('connectionrefused'))
+  // Following a post-it link may have moved the board's corner offscreen.
   const ob = await box(shown).boundingBox()
-  await page.mouse.move(ob.x + ob.width - 120, ob.y + 70)
+  await page.evaluate(({ x, y, width }) => {
+    const view = window.primerView.getViewport()
+    return window.primerView.setViewport({ ...view, x: view.x + 600 - x - width, y: view.y + 150 - y })
+  }, ob)
+  const visibleBox = await box(shown).boundingBox()
+  await page.mouse.move(visibleBox.x + visibleBox.width - 120, visibleBox.y + 70)
   await page.keyboard.press('n')
   await page.waitForSelector('.idea textarea:focus')
   await page.keyboard.type('Saved later')
@@ -2429,7 +2540,9 @@ try {
       await page.mouse.click(at.x - 40, at.y + 100)
     }
     const SAMPLE = join(WORKSPACES, 'Tip calculator')
+    check(spawnSync('git', ['check-ignore', '-q', 'pelota/.board.json'], { cwd: SAMPLE }).status === 0, 'the sample board starts with Share through Git off')
     check(await until(() => page.locator('.idea .idea-by', { hasText: 'Claude' }).count().then((c) => c >= 1)) && (await page.locator('.idea', { hasText: 'Keep it dependency-free' }).count()) === 1 && (await page.locator('.file-card', { hasText: 'Claude Code' }).count()) >= 1 && (await page.locator('.idea', { hasText: 'Next: add a default tip of 15%' }).count()) === 1 && (await page.locator('.idea').count()) === 2 && !existsSync(join(SAMPLE, 'pelota', 'images')), "with the person's post-it, Claude Code's next step (a number to change) and the conversation that left it")
+    check(readFileSync(join(SAMPLE, 'pelota', '.gitignore'), 'utf8').split('\n').includes('conversations/'), 'the sample keeps conversations ignored when shared')
     // What to try is a banner above the sample board: closed with its ×, or once an agent is opened on the board
     const tip = page.locator('.sample-tip')
     check((await tip.count()) === 1 && (await tip.textContent()).includes('Change 15% on Claude Code’s post-it') && !readdirSync(join(SAMPLE, 'pelota', 'notes')).some((f) => f.startsWith('try-')), 'the sample board says what to try in a banner, not a post-it')
@@ -2746,7 +2859,7 @@ try {
       const menu = page.locator('.folder-menu')
       const status = () => spawnSync('git', ['status', '--short', '--untracked-files=all'], { cwd: INGIT, encoding: 'utf8' }).stdout
       await gitBox.locator('.folder-badge').hover()
-      check(await until(() => page.locator('.tip.is-floating', { hasText: 'Click for folder and git options' }).filter({ hasText: INGIT }).count().then((c) => c === 1)), "hovering a board's folder shows its path and that there are options behind it")
+      check(await until(() => page.locator('.tip.is-floating', { hasText: 'Board options' }).filter({ hasText: INGIT }).count().then((c) => c === 1)), "hovering a board's folder shows its path and that there are options behind it")
       // The menu opens whole: the switch is in it the moment it appears, not a moment later
       await page.evaluate(() => {
         window.__gitFirst = null
@@ -2757,10 +2870,14 @@ try {
       })
       await gitBox.locator('.folder-badge').click()
       await until(() => menu.count().then((c) => c === 1))
+      check((await gitBox.getByRole('button', { name: 'Board options' }).locator('svg circle').count()) === 3 &&
+        (await menu.getByRole('menuitem').allTextContents()).join('|') === 'Open in Editor|Show in Finder|Change folder…' &&
+        await menu.getByRole('separator').count() === 0, 'board options uses the three dots and groups folder actions above Git sharing')
       check(await page.evaluate(() => window.__gitFirst === true), 'the folder menu opens with its git switch already there')
       check(
-        (await until(() => menu.locator('.git-switch[aria-checked="true"]').count().then((c) => c === 1))) &&
-          (await menu.locator('.git-note', { hasText: 'Hidden from git on this Mac' }).count()) === 1 &&
+        (await until(() => menu.locator('.git-switch[aria-checked="false"]').count().then((c) => c === 1))) &&
+          (await menu.locator('.git-note', { hasText: 'Git ignores this board on this Mac' }).count()) === 1 &&
+          (await menu.locator('.git-switch-label').innerText()) === 'Share through Git' &&
           !status().includes('pelota/') &&
           readFileSync(join(INGIT, '.git', 'info', 'exclude'), 'utf8').split('\n').includes('/pelota/') &&
           !existsSync(join(INGIT, '.gitignore')),
@@ -2769,33 +2886,36 @@ try {
       check((await menu.evaluate((e) => e.getBoundingClientRect().width)) === 264 && (await menu.locator('.menu-path').evaluate((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis')), "the folder menu is a fixed width, and a long path is cut short")
       await menu.locator('.menu-path').hover()
       check(await until(() => page.locator('.tip.is-floating.is-above', { hasText: INGIT }).count().then((c) => c === 1)) && (await page.locator('.tip.is-floating', { hasText: 'Click for folder' }).count()) === 0, 'the whole path shows in a tooltip, and the badge\'s own tooltip is gone once the menu is open')
-      await menu.locator('.git-switch[aria-checked="true"]').click()
-      check((await until(() => menu.locator('.git-note', { hasText: 'Git can see this board' }).count().then((c) => c === 1))) && status().includes('pelota/'), 'switching Keep out of git off lets git see the board')
       await menu.locator('.git-switch[aria-checked="false"]').click()
-      check((await until(() => menu.locator('.git-note', { hasText: 'Hidden from git on this Mac' }).count().then((c) => c === 1))) && !status().includes('pelota/'), 'and switching it on hides it again')
+      check((await until(() => menu.locator('.git-note', { hasText: 'Commit and push pelota/ to share' }).count().then((c) => c === 1))) && status().includes('pelota/'), 'turning on Share through Git makes the board available to stage')
+      mkdirSync(join(INGIT, 'pelota/conversations'), { recursive: true })
+      writeFileSync(join(INGIT, 'pelota/conversations/private.md'), 'Private session')
+      check(!status().includes('private.md') && !execFileSync('git', ['ls-files', 'pelota'], { cwd: INGIT }).length, 'enabling sharing ignores conversations by default and stages nothing')
       await menu.locator('.git-switch[aria-checked="true"]').click()
-      await until(() => menu.locator('.git-switch[aria-checked="false"]').count().then((c) => c === 1))
+      check((await until(() => menu.locator('.git-note', { hasText: 'Git ignores this board on this Mac' }).count().then((c) => c === 1))) && !status().includes('pelota/'), 'and switching it off hides it again')
+      await menu.locator('.git-switch[aria-checked="false"]').click()
+      await until(() => menu.locator('.git-switch[aria-checked="true"]').count().then((c) => c === 1))
       // A rule typed by hand into the same file (`pelota/`, no leading slash) is the same state, and Allow removes it too
       appendFileSync(join(INGIT, '.git', 'info', 'exclude'), 'pelota/\n')
       if (await menu.count()) await gitBox.locator('.folder-badge').click()
       await until(() => menu.count().then((c) => c === 0))
       await gitBox.locator('.folder-badge').click()
-      await until(() => menu.locator('.git-switch[aria-checked="true"]').count().then((c) => c === 1))
-      await menu.locator('.git-switch[aria-checked="true"]').click()
+      await until(() => menu.locator('.git-switch[aria-checked="false"]').count().then((c) => c === 1))
+      await menu.locator('.git-switch[aria-checked="false"]').click()
       check(
-        (await until(() => menu.locator('.git-note', { hasText: 'Git can see this board' }).count().then((c) => c === 1))) && status().includes('pelota/') && !readFileSync(join(INGIT, '.git', 'info', 'exclude'), 'utf8').split('\n').includes('pelota/'),
-        'switching it off also removes an exclude rule for the board that was typed by hand',
+        (await until(() => menu.locator('.git-note', { hasText: 'Commit and push pelota/ to share' }).count().then((c) => c === 1))) && status().includes('pelota/') && !readFileSync(join(INGIT, '.git', 'info', 'exclude'), 'utf8').split('\n').includes('pelota/'),
+        'switching it on also removes an exclude rule for the board that was typed by hand',
       )
       spawnSync('git', ['add', 'pelota'], { cwd: INGIT })
       // Close the menu and open it again: the state is asked for each time it opens
       if (await menu.count()) await gitBox.locator('.folder-badge').click()
       await until(() => menu.count().then((c) => c === 0))
       await gitBox.locator('.folder-badge').click()
-      const inGit = await until(() => menu.locator('.git-note', { hasText: 'Already committed' }).count().then((c) => c === 1))
+      const inGit = await until(() => menu.locator('.git-note', { hasText: 'Board files are staged or tracked' }).count().then((c) => c === 1))
       if (!inGit) console.log('DEBUG git menu', await menu.count(), JSON.stringify(await menu.allInnerTexts()), spawnSync('git', ['ls-files'], { cwd: INGIT, encoding: 'utf8' }).stdout)
       check(
-        inGit && (await menu.locator('.git-switch:disabled[aria-checked="false"]').count()) === 1,
-        'a board that is committed or staged says so, and its switch is off and can\'t be moved',
+        inGit && (await menu.locator('.git-switch:disabled[aria-checked="true"]').count()) === 1,
+        'a board that is committed or staged says so, and its switch is on and can\'t be moved',
       )
       if (await menu.count()) await gitBox.locator('.folder-badge').click()
       // Pelota never stages anything itself: only what the test added is in the index
@@ -2859,13 +2979,104 @@ try {
     for (const git of [false, true]) {
       const P = join(HOME, 'code', git ? 'tracked-board' : 'untracked-board')
       mkdirSync(P, { recursive: true })
+      const remote = join(HOME, 'shared.git')
+      if (git) {
+        execFileSync('git', ['init', '-q', '--bare', remote])
+        execFileSync('git', ['clone', '-q', remote, P], { stdio: 'pipe' })
+      }
       writeFileSync(join(P, 'README.md'), '# Project\n')
       const title = git ? 'Tracked board' : 'Untracked board'
       await call('create_board', { title, canvas: 'Try it' })
       await call('link_folder', { board: title, folder: P })
-      await call('add_note', { board: git ? 'tracked-board' : 'untracked-board', text: 'A note to lose' })
-      if (git) execFileSync('sh', ['-c', 'git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm board'], { cwd: P })
       const id = disk().boards.flatMap((bd) => bd.nodes).find((n) => n.type === 'primer' && n.data.folder === P).id
+      await call('add_note', { board: id, text: 'A note to lose' })
+      if (git) {
+        const run = (...args) => execFileSync('git', args, { cwd: P })
+        run('config', 'user.email', 'me@example.test')
+        run('config', 'user.name', 'Me')
+        const shared = join(P, 'pelota/notes/shared.md')
+        writeFileSync(shared, 'Shared navigation')
+        mkdirSync(join(P, 'pelota/documents'), { recursive: true })
+        writeFileSync(join(P, 'pelota/documents/Layout.md'), 'Shared layout')
+        mkdirSync(join(P, 'pelota/sketches'), { recursive: true })
+        writeFileSync(join(P, 'pelota/sketches/navigation.svg'), '<svg data-pelota-sketch="1" width="96" height="80"><path d="M1 1 L40 40"/></svg>')
+        await page.evaluate(async box => (await import('/src/sync.ts')).keepOutOfGit(box, false), id)
+        run('add', 'pelota')
+        run('commit', '-qm', 'shared', '--author=Sarah Lee <sarah@example.test>')
+        const own = join(P, 'pelota/notes/mine.md')
+        writeFileSync(own, 'My local contribution')
+        run('add', own)
+        run('commit', '-qm', 'mine')
+        const footer = text => page.locator('.idea', { hasText: text }).locator('.idea-by')
+        const credited = (text, label) => footer(text).allTextContents().then(labels => labels.length === 1 && labels[0] === label)
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        check(await until(() => credited('Shared navigation', 'Sarah Lee'), 8000), 'a shared post-it names the Git author')
+        const authorDot = page.locator('.idea', { hasText: 'Shared navigation' }).locator('.card-author .avatar')
+        check(await authorDot.evaluate(el => !el.textContent && el.offsetWidth === 10 && el.offsetHeight === 10 && getComputedStyle(el).backgroundColor === 'rgb(136, 141, 145)'), 'a teammate has a gray dot without initials')
+        check(await until(() => credited('A note to lose', 'Sarah · Claude')), 'a Git contributor appears alongside the agent signature')
+        check(await until(() => credited('My local contribution', 'You')), 'a local commit still says You')
+        const signed = page.locator('.idea', { hasText: 'A note to lose' })
+        const tip = page.locator('.tip.is-floating')
+        const hover = locator => locator.evaluate(el => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })))
+        const leave = locator => locator.evaluate(el => el.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })))
+        await hover(signed.locator('.idea-by'))
+        check(await until(() => tip.filter({ hasText: 'Sarah Lee' }).count().then(c => c === 1)), 'hovering a post-it name shows the full Git author')
+        await leave(signed.locator('.idea-by'))
+        await hover(signed.locator('.idea-at'))
+        check(await until(() => tip.allTextContents().then(t => t.length === 1 && /\d+:\d+/.test(t[0]))), 'the timestamp has its own date tooltip')
+        await leave(signed.locator('.idea-at'))
+        const documentCard = page.locator('.file-card', { hasText: 'Shared layout' })
+        check(await until(() => documentCard.locator('.idea-by').allTextContents().then(t => t[0] === 'Sarah Lee')), 'a tracked document shows its Git author')
+        await hover(documentCard.locator('.idea-by'))
+        check(await until(() => tip.filter({ hasText: 'Sarah Lee' }).count().then(c => c === 1)), 'a file card has the same author tooltip')
+        await leave(documentCard.locator('.idea-by'))
+        await hover(documentCard.locator('.idea-at'))
+        check(await until(() => tip.allTextContents().then(t => t.length === 1 && /\d+:\d+/.test(t[0]))), 'a file card has a separate date tooltip')
+        await leave(documentCard.locator('.idea-at'))
+        if (process.env.PELOTA_CREDIT_SHOTS) {
+          for (const colorScheme of ['dark', 'light']) {
+            await page.emulateMedia({ colorScheme })
+            await page.waitForTimeout(300)
+            await signed.screenshot({ path: process.env.PELOTA_CREDIT_SHOTS + '-' + colorScheme + '.png' })
+          }
+        }
+        // A teammate pulls the sketch, revises a note and adds an agent-signed decision.
+        const peer = join(HOME, 'peer')
+        run('push', '-q', 'origin', 'HEAD')
+        run('clone', '-q', remote, peer)
+        const other = (...args) => execFileSync('git', args, { cwd: peer })
+        other('config', 'user.email', 'james@example.test')
+        other('config', 'user.name', 'James Park')
+        const sketch = 'pelota/sketches/navigation.svg'
+        check(readFileSync(join(peer, sketch), 'utf8').includes('M1 1'), 'the shared sketch reaches the second clone')
+        const placed = () => disk().boards.flatMap(b => b.nodes).filter(n => n.parentId === id).map(n => [n.id, n.position])
+        const beforePull = placed()
+        await page.evaluate(boxId => window.primerStore.getState().markSeen(boxId), id)
+        writeFileSync(join(peer, 'pelota/notes/shared.md'), 'Use a side rail')
+        writeFileSync(join(peer, 'pelota/notes/decision.md'), '---\nby: Claude Code\n---\nKeep labels visible')
+        writeFileSync(join(peer, 'pelota/documents/Layout.md'), 'Navigation layout')
+        writeFileSync(join(peer, sketch), readFileSync(join(peer, sketch), 'utf8').replace('M1 1', 'M2 2'))
+        other('add', 'pelota')
+        other('commit', '-qm', 'Revise navigation')
+        other('push', '-q', 'origin', 'HEAD')
+        run('pull', '-q', '--ff-only')
+        check(await until(() => credited('Use a side rail', 'James Park'), 8000), 'a fast-forward pull updates attribution without a reload')
+        const afterPull = new Map(placed())
+        check(beforePull.every(([key, pos]) => pos.x === afterPull.get(key)?.x && pos.y === afterPull.get(key)?.y), 'existing cards keep their positions through the pull')
+        const book = page.locator(`.react-flow__node[data-id="${id}"] [data-kind="changes"]`)
+        await book.evaluate(el => el.click())
+        const changes = page.locator('.card-list.is-changes')
+        const row = text => changes.locator('.archived-note', { hasText: text })
+        const listed = (text, label) => row(text).locator('.archived-meta').allTextContents().then(t => t[0]?.includes(label))
+        check(await until(() => listed('Use a side rail', 'James Park · changed')) &&
+          (await row('Use a side rail').locator('.previous-note').allTextContents())[0] === 'Was “Shared navigation”', 'Changes keeps previous wording alongside the Git contributor')
+        check(await until(() => listed('Keep labels visible', 'James · Claude · new')), 'a new decision names both the contributor and agent')
+        check(await listed('Layout.md', 'James Park · changed') && await listed('Sketch', 'James Park · changed'), 'Changes identifies who updated a document and sketch')
+        await changes.getByText('Clear all', { exact: true }).evaluate(el => el.click())
+        writeFileSync(shared, 'Locally revised navigation')
+        run('add', shared)
+        check(await until(() => credited('Locally revised navigation', 'You')), 'a staged local edit drops the previous contributor')
+      }
       renameSync(join(P, 'pelota'), join(TRASH, `${git ? "tracked" : "untracked"} pelota`))
       if (git) {
         await new Promise((r) => setTimeout(r, 3000))

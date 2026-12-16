@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { homedir, tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 
 // node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
@@ -4100,7 +4101,7 @@ const formatContributor = (ranges) => (agg, def) => {
 	narrowMin(agg, "minimum", minimum);
 	narrowMax(agg, "maximum", maximum);
 };
-const contributors = {
+const contributors$1 = {
 	greater_than: (agg, def) => narrowMin(agg, def.inclusive ? "minimum" : "exclusiveMinimum", def.value),
 	less_than: (agg, def) => narrowMax(agg, def.inclusive ? "maximum" : "exclusiveMaximum", def.value),
 	multiple_of: (agg, def) => addDivisor(agg, def.value),
@@ -4124,7 +4125,7 @@ function aggregateChecks(schema) {
 	const agg = {};
 	const def = schema._zod.def;
 	const list = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
-	for (const ch of list) contributors[ch._zod.def.check]?.(agg, ch._zod.def);
+	for (const ch of list) contributors$1[ch._zod.def.check]?.(agg, ch._zod.def);
 	const bag = schema._zod.bag;
 	if (bag.minimum !== void 0) narrowMin(agg, "minimum", bag.minimum);
 	if (bag.exclusiveMinimum !== void 0) narrowMin(agg, "exclusiveMinimum", bag.exclusiveMinimum);
@@ -5387,16 +5388,84 @@ function codeRefs(text) {
 	return refs;
 }
 const codeReferenceGuide = "When a code link clarifies an implementation decision, include one verified project-relative file and line (src/app.ts:42) on that post-it. Use backticks for paths with spaces. Never create a post-it just for a link.";
+function webUrl(value) {
+	return /^https?:\/\/[^\s]+$/i.test(value) && URL.canParse(value);
+}
+function markdownFile(target) {
+	try {
+		const path = decodeURIComponent(target);
+		const file = path.startsWith("../../") ? path.slice(6) : path.startsWith("../") ? "pelota/" + path.slice(3) : path.replace(/^\.\//, "");
+		if (!file || /[:\\\0]/.test(file) || file.split("/").some((p) => !p || p === ".." || p === ".")) return;
+		return file;
+	} catch {
+		return;
+	}
+}
+function postItRefs(text, files = []) {
+	const refs = [];
+	for (const match of text.matchAll(/\[((?:\\.|[^\]\\\n])+)\]\(((?:[^\s()]|\([^()\s]*\))+)\)/gu)) {
+		const target = match[2];
+		const label = match[1].replace(/\\([\\[\]])/g, "$1");
+		const ref = {
+			start: match.index,
+			value: match[0],
+			label
+		};
+		refs.push(webUrl(target) ? {
+			...ref,
+			url: target
+		} : {
+			...ref,
+			file: markdownFile(target)
+		});
+	}
+	for (const match of text.matchAll(/(?:^|[\s([{"'“‘`<])(https?:\/\/[^\s<>"'”’`]+)/giu)) {
+		let value = match[1].replace(/[.,;:!?\]}]+$/, "");
+		if (!value.includes("(")) value = value.replace(/\)+$/, "");
+		if (!webUrl(value)) continue;
+		const ref = {
+			start: match.index + match[0].indexOf(value),
+			value,
+			url: value
+		};
+		const path = /^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/(pull|issues)\/([1-9]\d*)(?:[/?#]|$)/i.exec(value);
+		if (path) {
+			ref.github = path[1].toLowerCase() === "pull" ? "pull" : "issues";
+			ref.label = (ref.github === "pull" ? "PR" : "Issue") + " #" + path[2];
+		}
+		refs.push(ref);
+	}
+	for (const { name, id } of files) {
+		if (!name) continue;
+		for (let start = text.indexOf(name); start >= 0; start = text.indexOf(name, start + name.length)) {
+			if (start && !/[\s([{"'“‘`]/u.test(text[start - 1])) continue;
+			if (!/^(?:$|[\s)\]},"'”’`!?;]|[.:](?=\s|$))/u.test(text.slice(start + name.length))) continue;
+			refs.push({
+				start,
+				value: name,
+				card: id
+			});
+		}
+	}
+	refs.push(...codeRefs(text));
+	refs.sort((a, b) => a.start - b.start || b.value.length - a.value.length);
+	let end = 0;
+	return refs.filter(({ start, value }) => {
+		if (start < end) return false;
+		end = start + value.length;
+		return true;
+	});
+}
 
 // server/connect.ts
 const ROOT$3 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const RUN$1 = join(ROOT$3, "plugin/server/run.sh");
 const MCP$1 = join(ROOT$3, "plugin/server/pelota-mcp.mjs");
-const run$2 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e4 }, (err, stdout, stderr) => resolve({
+const run$3 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e4 }, (err, stdout, stderr) => resolve({
 	ok: !err,
 	out: `${stdout}${stderr}`
 })));
-const has$1 = async (bin) => (await run$2("sh", ["-c", `command -v ${bin}`])).ok;
+const has$1 = async (bin) => (await run$3("sh", ["-c", `command -v ${bin}`])).ok;
 const codexDir = () => join(homedir(), ".codex");
 const codexConfig = () => join(codexDir(), "config.toml");
 const codexAgentsMd = () => join(codexDir(), "AGENTS.md");
@@ -5571,25 +5640,25 @@ async function agentStatuses() {
 async function connectAgent(id) {
 	if (id === "claude-code") {
 		await retirePrimerPlugin();
-		const add = await run$2("claude", [
+		const add = await run$3("claude", [
 			"plugin",
 			"marketplace",
 			"add",
 			ROOT$3
 		]);
-		let r = add.ok || /already/i.test(add.out) ? await run$2("claude", [
+		let r = add.ok || /already/i.test(add.out) ? await run$3("claude", [
 			"plugin",
 			"install",
 			"pelota@pelota"
 		]) : add;
 		if (!r.ok && !/already/i.test(r.out) && /not found in marketplace|out of date/i.test(r.out)) {
-			await run$2("claude", [
+			await run$3("claude", [
 				"plugin",
 				"marketplace",
 				"update",
 				"pelota"
 			]);
-			r = await run$2("claude", [
+			r = await run$3("claude", [
 				"plugin",
 				"install",
 				"pelota@pelota"
@@ -5630,7 +5699,7 @@ async function connectAgent(id) {
 * own folder, not a copy.
 */
 async function listedPlugin() {
-	const list = await run$2("claude", [
+	const list = await run$3("claude", [
 		"plugin",
 		"list",
 		"--json"
@@ -5681,12 +5750,12 @@ const primerMarketplace = () => {
 };
 /** Remove Primer's plugin and marketplace from Claude Code: Pelota's plugin replaces them. */
 async function retirePrimerPlugin() {
-	if (primerPluginInstalled()) await run$2("claude", [
+	if (primerPluginInstalled()) await run$3("claude", [
 		"plugin",
 		"uninstall",
 		"primer@primer"
 	]);
-	if (primerMarketplace()) await run$2("claude", [
+	if (primerMarketplace()) await run$3("claude", [
 		"plugin",
 		"marketplace",
 		"remove",
@@ -5737,12 +5806,12 @@ function refreshClaudePlugin() {
 		if (!moved && sameFiles(join(ROOT$3, "plugin"), copy)) return false;
 		const from = (await listedPlugin())?.readFromFolder;
 		if (!moved && from && samePath(from, join(ROOT$3, "plugin"))) return false;
-		await run$2("claude", [
+		await run$3("claude", [
 			"plugin",
 			"uninstall",
 			"pelota@pelota"
 		]);
-		if (moved) await run$2("claude", [
+		if (moved) await run$3("claude", [
 			"plugin",
 			"marketplace",
 			"remove",
@@ -5757,7 +5826,7 @@ function refreshClaudePlugin() {
 			"plugin",
 			"install",
 			"pelota@pelota"
-		]]) await run$2("claude", args);
+		]]) await run$3("claude", args);
 		if (!pluginCopy()) problems.set("claude-code", "Pelota's plugin couldn't be updated in Claude Code. Drag it onto a board to try again.");
 		else problems.delete("claude-code");
 		return true;
@@ -5766,7 +5835,7 @@ function refreshClaudePlugin() {
 }
 async function disconnectAgent(id) {
 	if (id === "claude-code") {
-		const r = await run$2("claude", [
+		const r = await run$3("claude", [
 			"plugin",
 			"uninstall",
 			"pelota@pelota"
@@ -5913,6 +5982,10 @@ function headingOf(headings, card, cardW) {
 }
 /** The file every box has: standing instructions agents read first. */
 const AGENTS_MD = "AGENTS.md";
+function creditRevision(node) {
+	if (node.type === "idea" || node.type === "drawing") return node.data.edited;
+	if (node.type === "file" && !node.data.guide) return node.data.at;
+}
 const boxesOf = (b) => b.nodes.filter((n) => n.type === "primer");
 function allBoxes(state) {
 	return state.boards.flatMap((board) => boxesOf(board).map((box) => ({
@@ -6843,7 +6916,10 @@ function readCard(folder, rel, id, layout, st, guide) {
 					position: pos,
 					width: layout?.w ?? sk.w,
 					height: layout?.h ?? sk.h,
-					data: { paths: sk.paths }
+					data: {
+						paths: sk.paths,
+						edited: new Date(st.mtimeMs).toISOString()
+					}
 				};
 			}
 		}
@@ -7059,10 +7135,14 @@ function readCanvas(folder) {
 	const c = readJson$1(join(folder, CANVAS));
 	return c && typeof c === "object" && !Array.isArray(c) ? c : null;
 }
+function canvasGroup(nodes, boxId, title) {
+	const first = nodes[0];
+	return nodes.find((n) => n.id === boxId && n.type === "group") ?? (first?.type === "group" && title && first.label === title ? first : void 0);
+}
 /** Where board.canvas puts each card, relative to the board (its group node, if it was moved): by card id, and by file. */
-function canvasPlaces(folder, boxId) {
+function canvasPlaces(folder, boxId, title) {
 	const nodes = (readCanvas(folder)?.nodes ?? []).filter(isCanvasNode);
-	const group = nodes.find((n) => n.id === boxId && n.type === "group");
+	const group = canvasGroup(nodes, boxId, title);
 	const ox = group ? Math.round(group.x) : 0;
 	const oy = group ? Math.round(group.y) : 0;
 	const at = (n) => ({
@@ -7083,7 +7163,8 @@ function canvasPlaces(folder, boxId) {
 	}
 	return {
 		byId,
-		byFile
+		byFile,
+		group
 	};
 }
 /** Cards whose size is their own (files, sketches); post-its, links and MCP servers have a fixed one. */
@@ -7129,6 +7210,7 @@ function readBox(entry, cache, now) {
 	if (there) healMerge(folder);
 	const conflict = there && unreadable(folder);
 	const meta = readMeta(folder);
+	const firstRead = !cache.boxes[entry.id]?.seen;
 	const bc = boxCache(cache, entry.id);
 	const box = {
 		id: entry.id,
@@ -7191,7 +7273,11 @@ function readBox(entry, cache, now) {
 		cards[guideRel] = cards[g];
 		delete cards[g];
 	}
-	const { byId, byFile } = canvasPlaces(folder, entry.id);
+	const { byId, byFile, group } = canvasPlaces(folder, entry.id, meta.title);
+	if (firstRead && group && group.id !== entry.id) {
+		if (Number.isFinite(group.width) && group.width > 0) box.width = group.width;
+		if (Number.isFinite(group.height) && group.height > 0) box.height = group.height;
+	}
 	if (!isFile(join(folder, CANVAS)) && isFile(join(folder, META))) dirty = true;
 	if (byId.size) {
 		const taken = new Set(Object.values(cards).map((l) => l.id));
@@ -7757,22 +7843,22 @@ function writeBox(box, board, o) {
 		cards,
 		headings
 	})));
-	writeCanvas(folder, box, placed, before);
+	writeCanvas(folder, box, placed, before, was.title);
 }
 /**
 * The board as JSON Canvas, in pelota/board.canvas: a group for the board, and a node for each
 * card (its file, or a link node for a link), in drawing order. Nodes and edges another app added
 * are kept; ones for cards that are gone are dropped.
 */
-function writeCanvas(folder, box, placed, before) {
+function writeCanvas(folder, box, placed, before, previousTitle) {
 	const prev = readCanvas(folder);
 	const prevNodes = (prev?.nodes ?? []).filter(isCanvasNode);
-	const group = prevNodes.find((n) => n.id === box.id && n.type === "group");
+	const group = canvasGroup(prevNodes, box.id, previousTitle);
 	const ox = group ? Math.round(group.x) : 0;
 	const oy = group ? Math.round(group.y) : 0;
 	const nodes = [{
 		...group,
-		id: box.id,
+		id: group?.id ?? box.id,
 		type: "group",
 		x: ox,
 		y: oy,
@@ -8654,11 +8740,11 @@ const ROOT$2 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const RUN = join(ROOT$2, "plugin/server/run.sh");
 const MCP = join(ROOT$2, "plugin/server/pelota-mcp.mjs");
 const IMPORTER = join(ROOT$2, "plugin/server/pelota-codex-import.mjs");
-const run$1 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e5 }, (err, stdout) => resolve({
+const run$2 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e5 }, (err, stdout) => resolve({
 	ok: !err,
 	out: stdout.trim()
 })));
-const has = async (bin) => (await run$1("sh", ["-c", `command -v ${bin}`])).ok;
+const has = async (bin) => (await run$2("sh", ["-c", `command -v ${bin}`])).ok;
 /** The two agents, and whether each is installed. */
 async function dockAgents() {
 	const [claude, codex] = await Promise.all([has("claude"), has("codex")]);
@@ -8723,7 +8809,7 @@ async function pickFolder(title, ask) {
 		return process.env.PELOTA_PICK_FOLDER ?? null;
 	}
 	const prompt = (ask ?? `Choose the folder for “${title || "Untitled"}”`).replace(/"/g, "\\\"");
-	const r = await run$1("osascript", ["-e", `POSIX path of (choose folder with prompt "${prompt}")`]);
+	const r = await run$2("osascript", ["-e", `POSIX path of (choose folder with prompt "${prompt}")`]);
 	return r.ok && r.out ? r.out.replace(/\/$/, "") : null;
 }
 /** Run an agent's command in the panel, or in a new Terminal window. */
@@ -8747,7 +8833,7 @@ async function inTerminal(folder, command) {
 	const file = join(tmpdir(), `pelota-${Date.now()}.command`);
 	writeFileSync(file, script);
 	chmodSync(file, 493);
-	if (!(await run$1("open", [file])).ok) throw new PrimerError("Couldn't open Terminal.");
+	if (!(await run$2("open", [file])).ok) throw new PrimerError("Couldn't open Terminal.");
 }
 /**
 * Give a box a folder the person picks: one that already has a board is shown as it is, otherwise
@@ -8764,27 +8850,31 @@ async function chooseFolder(boxId) {
 /** Open a file in its own app (a PDF in Preview, …). */
 async function openFile(path) {
 	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `open ${path}\n`);
-	if (!(await run$1("open", [path])).ok) throw new PrimerError(`Couldn't open ${path}.`);
+	if (!(await run$2("open", [path])).ok) throw new PrimerError(`Couldn't open ${path}.`);
 }
 /** Bring Terminal to the front (where agents opened outside the panel run). */
 async function showTerminal() {
 	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, "show Terminal\n");
-	if (!(await run$1("open", ["-a", "Terminal"])).ok) throw new PrimerError("Couldn't open Terminal.");
+	if (!(await run$2("open", ["-a", "Terminal"])).ok) throw new PrimerError("Couldn't open Terminal.");
 }
 async function revealFile(path) {
 	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `select ${path}\n`);
-	if (!(await run$1("open", ["-R", path])).ok) throw new PrimerError(`Couldn't show ${path} in Finder.`);
+	if (!(await run$2("open", ["-R", path])).ok) throw new PrimerError(`Couldn't show ${path} in Finder.`);
+}
+function projectFile(root, name) {
+	try {
+		const target = realpathSync(resolve(root, name));
+		const rel = relative(root, target);
+		if (rel !== ".." && !rel.startsWith(".." + sep) && statSync(target).isFile()) return target;
+	} catch {}
 }
 /** Use the app's bundled CLI so no shell integration or extension is needed. */
 async function openEditor(folder, ref) {
 	const root = realpathSync(folder);
 	let args = [root];
 	if (ref) {
-		const file = resolve(root, ref.file);
-		if (!existsSync(file)) throw new PrimerError(`Can't find ${ref.file} in this project.`);
-		const target = realpathSync(file);
-		const rel = relative(root, target);
-		if (rel === ".." || rel.startsWith(".." + sep) || !statSync(target).isFile()) throw new PrimerError("Choose a file inside this project.");
+		const target = projectFile(root, ref.file);
+		if (!target) throw new PrimerError("Can't open this file. Choose a file inside this project.");
 		args = ref.line ? ["--goto", `${target}:${ref.line}`] : [target];
 	}
 	const apps = [["Visual Studio Code", "code"], ["Cursor", "cursor"]];
@@ -8795,7 +8885,7 @@ async function openEditor(folder, ref) {
 		const cli = join(dir, app + ".app", "Contents/Resources/app/bin", bin);
 		if (!existsSync(cli)) continue;
 		if (log) return appendFileSync(log, `editor ${JSON.stringify([bin, ...args])}\n`);
-		if ((await run$1(cli, args)).ok) return;
+		if ((await run$2(cli, args)).ok) return;
 		throw new PrimerError(`Couldn't open ${app}. Try opening it from Applications.`);
 	}
 	throw new PrimerError("Install VS Code or Cursor in Applications to open this in an editor.");
@@ -8803,7 +8893,7 @@ async function openEditor(folder, ref) {
 /** Show a folder in Finder. */
 async function revealFolder(folder) {
 	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `reveal ${folder}\n`);
-	if (!(await run$1("open", [folder])).ok) throw new PrimerError(`Couldn't open ${folder}.`);
+	if (!(await run$2("open", [folder])).ok) throw new PrimerError(`Couldn't open ${folder}.`);
 }
 /** Open a local agent on a box. A box with no folder gets its own workspace folder first. */
 /** Remember that an agent was opened on a board, so its header shows it right away (not only once it signs a card). */
@@ -8964,7 +9054,7 @@ async function findDroppedFolder(name, entries) {
 	for (const path of await foldersNamed(name)) {
 		let have;
 		try {
-			have = readdirSync(path).filter((e) => e !== ".DS_Store");
+			have = readdirSync(path).filter((e) => e !== ".DS_Store" && (e !== ".git" || want.has(".git")));
 		} catch {
 			continue;
 		}
@@ -9285,17 +9375,17 @@ function makeSample(o) {
 		};
 		mine("Keep it dependency-free");
 		addNote(s, ref.box.id, "Rounding is in, 4 tests pass. Next: add a default tip of 15%", "Claude Code");
-		const at = /* @__PURE__ */ new Date(Date.now() - 36e5);
-		const name = `Claude Code ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`;
-		putFile(s, ref.box.id, {
-			name,
-			kind: "conversation",
-			by: "Claude Code"
-		}, conversation(at));
 		return ref.box.id;
 	});
 	mutate((s) => {
 		const { board, box } = findBox(s, result);
+		const at = /* @__PURE__ */ new Date(Date.now() - 36e5);
+		const name = `Claude Code ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`;
+		putFile(s, box.id, {
+			name,
+			kind: "conversation",
+			by: "Claude Code"
+		}, conversation(at));
 		const kids = childrenOf(board, box.id);
 		const row = (nodes, y) => {
 			let x = PAD;
@@ -9623,6 +9713,69 @@ async function handOffToLoginItem(url) {
 	return false;
 }
 
+// server/links.ts
+async function projectPaths(root) {
+	try {
+		const { stdout } = await promisify(execFile)("git", [
+			"ls-files",
+			"-z",
+			"--cached",
+			"--others",
+			"--exclude-standard",
+			"--",
+			"."
+		], {
+			cwd: root,
+			timeout: 2500,
+			maxBuffer: 4e6
+		});
+		return stdout.split("\0").filter((p) => p && !p.startsWith("pelota/"));
+	} catch {
+		const paths = [];
+		const queue = [""];
+		for (let i = 0; i < queue.length && i < 500 && paths.length < 1e4; i++) {
+			const dir = queue[i];
+			const entries = await readdir(join(root, dir), { withFileTypes: true }).catch(() => []);
+			for (const e of entries) {
+				if (e.name.startsWith(".") || [
+					"node_modules",
+					"pelota",
+					"dist",
+					"build"
+				].includes(e.name)) continue;
+				const path = join(dir, e.name);
+				if (e.isDirectory()) queue.push(path);
+				else if (e.isFile()) paths.push(path);
+			}
+		}
+		return paths;
+	}
+}
+async function noteLinks(state, boxId, files) {
+	const { box, board } = findBox(state, boxId);
+	const root = realpathSync(box.data.folder);
+	const cards = /* @__PURE__ */ new Map();
+	for (const [id, loc] of locsOf(state)) if (loc.box === box.id) cards.set(loc.rel, id);
+	if (files) return files.flatMap((file) => {
+		if (!file || file.startsWith("/") || file.split("/").includes("..")) return [];
+		const target = projectFile(root, file);
+		return target ? [{
+			file,
+			card: cards.get(relative(root, target))
+		}] : [];
+	});
+	return [...childrenOf(board, box.id).flatMap((n) => {
+		const file = locsOf(state).get(n.id)?.rel;
+		if (!file) return [];
+		const title = n.type === "idea" ? n.data.text.split("\n")[0] : n.type === "file" ? n.data.name : void 0;
+		return [{
+			file,
+			card: n.id,
+			label: title?.trim().slice(0, 80) || file.split("/").pop()
+		}];
+	}), ...(await projectPaths(root)).filter((file) => !cards.has(file)).map((file) => ({ file }))];
+}
+
 // server/archive.ts
 /** Told to an agent that tries to archive or remove a pinned post-it. */
 const PINNED = "The person pinned that post-it, so it stays on the board. If it's finished or wrong, tell them and let them unpin it.";
@@ -9674,6 +9827,75 @@ function bringBack(box, file) {
 }
 /** A board's archived cards, the latest first. */
 const archivedOn = (box) => archivedCards(findBox(readState(), box).box.data.folder);
+
+// server/contributors.ts
+const run$1 = promisify(execFile);
+const paths = [
+	"notes",
+	"documents",
+	"conversations",
+	"images",
+	"files",
+	"sketches"
+].map((dir) => DIR + "/" + dir);
+async function credits(folder, cards) {
+	const git = async (...args) => (await run$1("git", [
+		"--no-optional-locks",
+		"-C",
+		folder,
+		...args
+	], { timeout: 4e3 })).stdout;
+	const result = [];
+	try {
+		const tracked = new Set((await git("ls-files", "-z", "--", ...paths)).split("\0"));
+		if (![...cards.keys()].some((path) => tracked.has(path))) return result;
+		const head = (await git("rev-parse", "--verify", "HEAD")).trim();
+		const [email, changes, log] = await Promise.all([
+			git("config", "--get", "user.email").catch(() => ""),
+			git("diff", "--no-ext-diff", "--no-textconv", "--relative", "--name-only", "-z", head, "--", ...paths),
+			git("log", "--relative", "--no-renames", "--name-only", "-z", "--format=%x00%an%x00%ae%x00%h%x00%aI", head, "--", ...paths)
+		]);
+		const dirty = new Set(changes.split("\0"));
+		for (const entry of log.slice(1).split("\0\0")) {
+			const [name, author, commit, date, ...files] = entry.split("\0");
+			if (!name || !commit || !date) continue;
+			for (const path of files) {
+				const rel = path.replace(/^\n/, "");
+				const card = cards.get(rel);
+				if (!card || !tracked.delete(rel) || dirty.has(rel)) continue;
+				if (author && author.toLowerCase() === email.trim().toLowerCase()) continue;
+				result.push([card.id, {
+					name,
+					commit,
+					date,
+					edited: card.edited
+				}]);
+			}
+		}
+	} catch {}
+	return result;
+}
+async function contributors(state, canvas) {
+	const nodes = state.boards.find((b) => b.id === canvas)?.nodes ?? [];
+	const locs = locsOf(state);
+	const result = [];
+	for (const box of nodes) {
+		if (box.type !== "primer" || !box.data.folder || box.data.missing) continue;
+		const cards = /* @__PURE__ */ new Map();
+		for (const node of nodes) {
+			if (node.parentId !== box.id) continue;
+			const edited = creditRevision(node);
+			if (!edited) continue;
+			const loc = locs.get(node.id);
+			if (loc) cards.set(loc.rel, {
+				id: node.id,
+				edited
+			});
+		}
+		if (cards.size) result.push(credits(box.data.folder, cards));
+	}
+	return Object.fromEntries((await Promise.all(result)).flat());
+}
 
 // server/conversations.ts
 const MAX_CHARS = 4e5;
@@ -10303,6 +10525,7 @@ const handler = async (req, res, next) => {
 		}
 		if (req.method === "GET" && path === "/terms") return send(res, 200, { terms: listTerms() });
 		if (req.method === "GET" && path === "/running") return send(res, 200, { running: await runningAgents() });
+		if (req.method === "GET" && path === "/contributors") return send(res, 200, await contributors(readState(), param("canvas")));
 		if (req.method === "GET" && path === "/git") {
 			const { box } = findBox(readState(), param("box"));
 			return send(res, 200, { state: gitState(box.data.folder) });
@@ -10473,6 +10696,13 @@ const handler = async (req, res, next) => {
 				}).parse(body);
 				return send(res, 200, { state: keepOutOfGit(findBox(readState(), op.box).box.data.folder, op.keepOut) });
 			}
+			if (path === "/links") {
+				const op = object({
+					box: string(),
+					files: array(string().max(4096)).max(4096).optional()
+				}).parse(body);
+				return send(res, 200, await noteLinks(readState(), op.box, op.files));
+			}
 			if (path === "/editor") {
 				const op = union([object({ box: string() }), object({
 					note: string(),
@@ -10482,9 +10712,12 @@ const handler = async (req, res, next) => {
 				if ("box" in op) await openEditor(findBox(state, op.box).box.data.folder);
 				else {
 					const { node } = findNote(state, op.note);
-					const ref = codeRefs(node.data.text).find((r) => r.value === op.value);
-					if (!node.parentId || !ref) throw new PrimerError("This reference changed. Check the post-it and try again.");
-					await openEditor(findBox(state, node.parentId).box.data.folder, ref);
+					const ref = postItRefs(node.data.text).find((r) => r.value === op.value);
+					if (!node.parentId || !ref?.file) throw new PrimerError("This reference changed. Check the post-it and try again.");
+					await openEditor(findBox(state, node.parentId).box.data.folder, {
+						file: ref.file,
+						line: ref.line
+					});
 				}
 				return send(res, 200, {});
 			}

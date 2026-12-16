@@ -10,7 +10,7 @@ npx pelota
 
 Free on macOS with Node.js 22 or later. No Pelota account required.
 
-[![A Pelota checkout board with sketches and post-its, the same notes in Finder, and Claude Code handing off to Codex](docs/pelota-board-v2.png)](https://www.pelota.dev/)
+[![Emily Li’s checkout post-it on a shared board, the files in Finder, and Claude Code handing off to Codex](docs/pelota-board-v3.png)](https://www.pelota.dev/)
 
 ## Try it
 
@@ -27,6 +27,8 @@ The agent gets the new percentage from your edit.
 ## Yours to keep
 
 Your notes and sketches live alongside your code in `pelota/` as Markdown and SVG files. Board layouts use [JSON Canvas](https://jsoncanvas.org/), an open format originally created for Obsidian. New boards stay out of Git by default. Uninstall Pelota and keep your files.
+
+Working with others? [Share your board through Git](https://www.pelota.dev/docs#sharing) so teammates get the sketches and decisions behind the code.
 
 [Docs](https://www.pelota.dev/docs) · [Privacy and storage](https://www.pelota.dev/privacy) · [Changelog](https://www.pelota.dev/changelog) · [MIT license](LICENSE) · [Trademarks](TRADEMARKS.md)
 

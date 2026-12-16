@@ -23253,7 +23253,10 @@ function readCard(folder, rel, id, layout, st, guide) {
 					position: pos,
 					width: layout?.w ?? sk.w,
 					height: layout?.h ?? sk.h,
-					data: { paths: sk.paths }
+					data: {
+						paths: sk.paths,
+						edited: new Date(st.mtimeMs).toISOString()
+					}
 				};
 			}
 		}
@@ -23469,10 +23472,14 @@ function readCanvas(folder) {
 	const c = readJson$1(join(folder, CANVAS));
 	return c && typeof c === "object" && !Array.isArray(c) ? c : null;
 }
+function canvasGroup(nodes, boxId, title) {
+	const first = nodes[0];
+	return nodes.find((n) => n.id === boxId && n.type === "group") ?? (first?.type === "group" && title && first.label === title ? first : void 0);
+}
 /** Where board.canvas puts each card, relative to the board (its group node, if it was moved): by card id, and by file. */
-function canvasPlaces(folder, boxId) {
+function canvasPlaces(folder, boxId, title) {
 	const nodes = (readCanvas(folder)?.nodes ?? []).filter(isCanvasNode);
-	const group = nodes.find((n) => n.id === boxId && n.type === "group");
+	const group = canvasGroup(nodes, boxId, title);
 	const ox = group ? Math.round(group.x) : 0;
 	const oy = group ? Math.round(group.y) : 0;
 	const at = (n) => ({
@@ -23493,7 +23500,8 @@ function canvasPlaces(folder, boxId) {
 	}
 	return {
 		byId,
-		byFile
+		byFile,
+		group
 	};
 }
 /** Cards whose size is their own (files, sketches); post-its, links and MCP servers have a fixed one. */
@@ -23539,6 +23547,7 @@ function readBox(entry, cache, now) {
 	if (there) healMerge(folder);
 	const conflict = there && unreadable(folder);
 	const meta = readMeta(folder);
+	const firstRead = !cache.boxes[entry.id]?.seen;
 	const bc = boxCache(cache, entry.id);
 	const box = {
 		id: entry.id,
@@ -23601,7 +23610,11 @@ function readBox(entry, cache, now) {
 		cards[guideRel] = cards[g];
 		delete cards[g];
 	}
-	const { byId, byFile } = canvasPlaces(folder, entry.id);
+	const { byId, byFile, group } = canvasPlaces(folder, entry.id, meta.title);
+	if (firstRead && group && group.id !== entry.id) {
+		if (Number.isFinite(group.width) && group.width > 0) box.width = group.width;
+		if (Number.isFinite(group.height) && group.height > 0) box.height = group.height;
+	}
 	if (!isFile(join(folder, CANVAS)) && isFile(join(folder, META))) dirty = true;
 	if (byId.size) {
 		const taken = new Set(Object.values(cards).map((l) => l.id));
@@ -24151,22 +24164,22 @@ function writeBox(box, board, o) {
 		cards,
 		headings
 	})));
-	writeCanvas(folder, box, placed, before);
+	writeCanvas(folder, box, placed, before, was.title);
 }
 /**
 * The board as JSON Canvas, in pelota/board.canvas: a group for the board, and a node for each
 * card (its file, or a link node for a link), in drawing order. Nodes and edges another app added
 * are kept; ones for cards that are gone are dropped.
 */
-function writeCanvas(folder, box, placed, before) {
+function writeCanvas(folder, box, placed, before, previousTitle) {
 	const prev = readCanvas(folder);
 	const prevNodes = (prev?.nodes ?? []).filter(isCanvasNode);
-	const group = prevNodes.find((n) => n.id === box.id && n.type === "group");
+	const group = canvasGroup(prevNodes, box.id, previousTitle);
 	const ox = group ? Math.round(group.x) : 0;
 	const oy = group ? Math.round(group.y) : 0;
 	const nodes = [{
 		...group,
-		id: box.id,
+		id: group?.id ?? box.id,
 		type: "group",
 		x: ox,
 		y: oy,
@@ -25167,7 +25180,7 @@ function workingHere(folder, self, now = Date.now()) {
 // server/mcp.ts
 const server = new McpServer({
 	name: "pelota",
-	version: "0.1.27"
+	version: "0.1.28"
 }, { instructions: [
 	selectionGuide,
 	codeReferenceGuide,

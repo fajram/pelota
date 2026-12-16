@@ -1,5 +1,5 @@
 import { Annotate } from './Annotate'
-import { BookIcon, TerminalIcon, XIcon } from '@primer/octicons-react'
+import { EyeIcon, TerminalIcon, XIcon } from '@primer/octicons-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { readFileText, renameFile, saveFileText } from '../sync'
@@ -110,7 +110,7 @@ function Viewer({ file }: { file: FileNode }) {
                 <TerminalIcon size={16} /><span className="tip">Source</span>
               </button>
               <button className="icon-button" aria-label="Preview" aria-pressed={showingPreview} disabled={!text} onClick={() => switchView(true)}>
-                <BookIcon size={16} /><span className="tip">Preview</span>
+                <EyeIcon size={16} /><span className="tip">Preview</span>
               </button>
             </div>
           )}

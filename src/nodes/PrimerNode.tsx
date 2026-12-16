@@ -1,3 +1,4 @@
+import { useBoardLinks } from '../noteLinks'
 import { XIcon } from '@primer/octicons-react'
 import { NodeResizer, useReactFlow, type NodeProps } from '@xyflow/react'
 import { useCanvasMenu } from '../components/canvasMove'
@@ -10,6 +11,7 @@ import { BoardMore } from '../components/BoardMore'
 import { changedLine, useRunning } from '../running'
 import { boardGit, chooseFolder, keepOutOfGit, openEditor, revealFolder, type GitState } from '../sync'
 import { closeSampleTip, endStartTip, folderName, keepInHome, keptInHome, sampleTipClosed, startTipDone } from '../util'
+import { MoreIcon } from '../components/MoreIcon'
 import { AgentIcon } from '../components/AgentIcon'
 import { useFloatingTip } from '../components/FloatingTip'
 
@@ -21,13 +23,14 @@ import { useFloatingTip } from '../components/FloatingTip'
 /** Where the board stands with git. Pelota never commits it: sharing is the person's own `git add`. */
 const GIT_NOTE: Record<GitState, string> = {
   none: '',
-  untracked: 'Git can see this board.\nIt’s shared once you commit pelota/.',
-  excluded: 'Hidden from git on this Mac.',
-  tracked: 'Already committed with the project.',
-  ignored: 'The project’s ignore rules keep it out.',
+  untracked: 'Commit and push pelota/ to share.\nGit ignores conversations by default.',
+  excluded: 'Git ignores this board on this Mac.',
+  tracked: 'Board files are staged or tracked.\nGit ignores conversations by default.',
+  ignored: 'This project’s Git rules ignore the board.',
 }
 
 export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
+  useBoardLinks(id, data.folder)
   const editing = useStore((s) => s.editingId === id)
   const isDropTarget = useStore((s) => s.dropTargetId === id)
   // Agents that have worked here: those opened on it from the dock, and the names signed on its
@@ -41,9 +44,9 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   const agentsTip = useFloatingTip(
     [...running.map((r) => `${r.agent} is working here${changedLine(r) ? `: ${changedLine(r)}` : ''}`), ...(signers ? [`Worked on by ${signers.split('\n').join(', ')}`] : [])].join('\n'),
   )
-  // What the folder badge opens: a problem's explanation, or the path and that there's more behind it
+  const warning = data.missing ? 'Folder missing' : data.conflict ? 'Layout in conflict' : data.newer ? 'Needs a newer Pelota' : null
   const badgeTip = useFloatingTip(
-    data.missing ? `${data.folder} isn't there anymore` : data.conflict ? `pelota/.board.json or board.canvas in ${data.folder} can't be read, usually a git merge conflict. Fix it in your editor and the board's layout comes back. Nothing is written over it.` : data.newer ? `This board was saved by a newer Pelota. Update (npx pelota@latest) and its layout is saved again; until then, moving cards here isn't kept.` : `${data.folder}\nClick for folder and git options`,
+    data.missing ? `${data.folder} isn't there anymore` : data.conflict ? `pelota/.board.json or board.canvas in ${data.folder} can't be read, usually a git merge conflict. Fix it in your editor and the board's layout comes back. Nothing is written over it.` : data.newer ? `This board was saved by a newer Pelota. Update (npx pelota@latest) and its layout is saved again; until then, moving cards here isn't kept.` : `Board options\n${data.folder}`,
   )
   const pathTip = useFloatingTip(data.folder ?? '', true) // above the path, clear of the menu's items
   // The smallest the box can be: its content must always fit (a string, so it's stable).
@@ -99,7 +102,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   const menuRef = useCanvasMenu(() => setFolderMenu(null), { open: menuOpen, trigger: badgeRef, escape: false })
   const toggleMenu = () => {
     const r = badgeRef.current?.getBoundingClientRect()
-    setFolderMenu((m) => (m || !r ? null : { x: r.left, y: r.bottom + 6 }))
+    setFolderMenu((m) => (m || !r ? null : { x: Math.max(8, Math.min(r.right - 264, window.innerWidth - 272)), y: r.bottom + 6 }))
   }
   const fail = (e: Error) => showToast(e.message, { tone: 'error' })
   const pick = () => {
@@ -222,24 +225,27 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
             <span className="folder-wrap">
               <button
                 ref={badgeRef}
-                className={`nodrag folder-badge${data.missing || data.conflict || data.newer ? ' is-missing' : ''}`}
+                className={`nodrag folder-badge${warning ? ' is-missing' : ''}`}
                 {...(folderMenu ? {} : badgeTip.props)}
                 onPointerEnter={(e) => {
                   askGit()
                   if (!folderMenu) badgeTip.props.onPointerEnter(e)
                 }}
+                aria-label={warning ?? 'Board options'}
+                aria-description={data.folder}
+                aria-haspopup="menu"
                 aria-expanded={!!folderMenu}
                 onClick={() => {
                   badgeTip.hide()
                   toggleMenu()
                 }}
               >
-                {data.missing ? 'Folder missing' : data.conflict ? 'Layout in conflict' : data.newer ? 'Needs a newer Pelota' : unplaced ? `~/Pelota/${folderName(data.folder) || 'Untitled'}` : folderName(data.folder)}
+                {warning ?? <MoreIcon />}
               </button>
               {!folderMenu && badgeTip.tip}
               {folderMenu &&
                 createPortal(
-                  <div ref={menuRef} className="menu folder-menu" role="menu" style={{ left: folderMenu.x, top: folderMenu.y }}>
+                  <div ref={menuRef} className="menu folder-menu" role="menu" aria-label="Board options" style={{ left: folderMenu.x, top: folderMenu.y }}>
                     {data.folder && (
                       // The end of the path is what tells folders apart: cut it at the front, the whole of it on hover
                       <span className="menu-path" {...pathTip.props}>
@@ -247,9 +253,6 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
                         {pathTip.tip}
                       </span>
                     )}
-                    <button role="menuitem" onClick={pick}>
-                      {data.missing ? 'Find the folder…' : 'Change folder…'}
-                    </button>
                     {!data.missing && data.folder && (
                       <button role="menuitem" onClick={() => {
                         setFolderMenu(null)
@@ -269,17 +272,20 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
                         Show in Finder
                       </button>
                     )}
+                    <button role="menuitem" onClick={pick}>
+                      {data.missing ? 'Find the folder…' : 'Change folder…'}
+                    </button>
                     {!data.missing && git !== 'none' && (
                       // One switch, with a line under it on what its position means. It can't be moved when
                       // the board is committed, or when the project's own ignore rules keep it out.
                       <button
                         role="menuitemcheckbox"
                         className="git-switch"
-                        aria-checked={git === 'excluded' || git === 'ignored'}
+                        aria-checked={git === 'untracked' || git === 'tracked'}
                         disabled={git === 'tracked' || git === 'ignored'}
                         onClick={() => keepOutOfGit(id, git === 'untracked').then(setGit).catch(fail)}
                       >
-                        <span className="git-switch-label">Keep out of git</span>
+                        <span className="git-switch-label">Share through Git</span>
                         <span className="switch" aria-hidden="true" />
                         <span className="git-note">{GIT_NOTE[git]}</span>
                       </button>
