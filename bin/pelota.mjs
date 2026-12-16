@@ -9554,6 +9554,7 @@ async function autoStartAtLogin() {
 			autoOn: yes === null,
 			announced: false
 		});
+		if (yes) console.log("Want Pelota in your Dock? See https://www.pelota.dev/docs#dock");
 		return true;
 	} catch {
 		return false;
@@ -10851,6 +10852,7 @@ const TYPES = {
 	".woff2": "font/woff2",
 	".woff": "font/woff",
 	".json": "application/json",
+	".webmanifest": "application/manifest+json",
 	".ico": "image/x-icon"
 };
 const openBrowser = () => {

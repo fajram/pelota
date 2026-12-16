@@ -138,6 +138,7 @@ export async function autoStartAtLogin(): Promise<boolean> {
   try {
     await setStartsAtLogin(true)
     saveSettings({ autoOn: yes === null, announced: false })
+    if (yes) console.log('Want Pelota in your Dock? See https://www.pelota.dev/docs#dock')
     return true
   } catch {
     return false

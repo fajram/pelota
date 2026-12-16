@@ -70,7 +70,7 @@ no content (see Storage). It has:
    within the project. The folder menu opens the project in the same editor.
 3. **Sources**: links (`pelota/links/*.webloc`, what Safari makes when a URL is
    dragged into Finder; `.url` and binary plists read too) and MCP servers
-   (`pelota/mcp/<name>.json`). Tokens are `$NAME` references only
+   (`pelota/mcp/<name>.json`). Add a server from the board’s **⋯** menu or press **S**. Tokens are `$NAME` references only
    (`isTokenRef` in `src/model.ts`): anything else may be the secret itself, so the canvas doesn't send it
    (`storedFields`), `applyPatch` drops it, it's never written or read from a file, and the MCP server refuses it.
 4. **Files** (`type: 'file'`, `kind: text | image | conversation | other`):

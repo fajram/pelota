@@ -1,5 +1,5 @@
 import { useContributors } from './contributors'
-import { FileIcon, HeadingIcon, NoteIcon, PaperclipIcon, PencilIcon, PlugIcon, ProjectIcon, SmileyIcon, XIcon } from '@primer/octicons-react'
+import { FileIcon, HeadingIcon, NoteIcon, PaperclipIcon, PencilIcon, ProjectIcon, SmileyIcon, XIcon } from '@primer/octicons-react'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -254,9 +254,6 @@ function Toolbar() {
       />
       <ToolButton label="Heading" keys="H" onClick={() => window.dispatchEvent(new CustomEvent('primer:new-card', { detail: 'heading' }))}>
         <HeadingIcon size={16} />
-      </ToolButton>
-      <ToolButton label="MCP server" keys="S" onClick={() => window.dispatchEvent(new CustomEvent('primer:new-card', { detail: 'source' }))}>
-        <PlugIcon size={16} />
       </ToolButton>
     </div>
   )

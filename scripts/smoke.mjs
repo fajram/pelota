@@ -1302,7 +1302,8 @@ try {
   await clickEmpty()
   // MCP: add GitHub to a box; agents opened on it start with GitHub connected
   await clickVisible(box('Mobile app').locator('header'))
-  await page.locator('.toolbar button[aria-label="MCP server"]').click()
+  await box('Mobile app').locator('.folder-badge').click()
+  await page.getByRole('menuitem', { name: 'Add MCP server…' }).click()
   await page.waitForSelector('.source input:focus')
   await page.locator('.source input[placeholder="Name"]').fill('GitHub')
   await page.locator('.source input[placeholder="https://…/mcp"]').fill('https://api.githubcopilot.com/mcp/')
@@ -1316,7 +1317,7 @@ try {
   await page.locator('.source button[type="submit"]').click()
   check(
     await until(() => diskNodes().some((n) => n.type === 'source' && n.data.kind === 'mcp' && n.data.name === 'GitHub' && n.data.token === '$GITHUB_TOKEN' && n.parentId === 'app')),
-    "the toolbar adds an MCP server to the selected board",
+    "board options adds an MCP server to its own board",
   )
   check(
     await until(() =>
@@ -1364,7 +1365,7 @@ try {
   // A new text file from the toolbar
   await card(agentsFile('site').id).click()
   const toolOrder = await page.locator('.toolbar button').evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label')))
-  check(toolOrder.join(',') === 'Board,Post-it,Pencil,Text file,Add files,Heading,MCP server', 'the toolbar groups sketching with post-its and keeps MCP last')
+  check(toolOrder.join(',') === 'Board,Post-it,Pencil,Text file,Add files,Heading', 'the toolbar holds the six creation tools')
   check(await page.locator('.toolbar button[aria-label="Add files"] .octicon-paperclip').count() === 1, 'Add files uses a paperclip')
   await page.locator('.toolbar button[aria-label="Board"]').hover()
   check(await until(() => page.locator('.toolbar button[aria-label="Board"] .tip').evaluate((t) => getComputedStyle(t).opacity === '1' && t.textContent === 'BoardB')), 'toolbar buttons are icons only, with a tooltip naming them and their key on hover')
@@ -1908,6 +1909,15 @@ try {
   mkdirSync(LOGIN_AGENTS, { recursive: true })
   writeFileSync(join(LOGIN_AGENTS, 'dev.primer.server.plist'), '<plist/>')
   let primer = await serve()
+  const manifestResponse = await fetch('http://127.0.0.1:4598/manifest.webmanifest')
+  const manifest = await manifestResponse.json()
+  check(manifestResponse.headers.get('content-type') === 'application/manifest+json' && manifest.display === 'standalone' && manifest.start_url === '/', 'The installed app opens the local canvas in its own window')
+  for (const size of [192, 512]) {
+    const icon = manifest.icons.find((entry) => entry.sizes === `${size}x${size}`)
+    const response = await fetch(new globalThis.URL(icon.src, manifestResponse.url))
+    const png = Buffer.from(await response.arrayBuffer())
+    check(response.headers.get('content-type') === 'image/png' && png.readUInt32BE(16) === size && png.readUInt32BE(20) === size, `The app serves its ${size}px icon`)
+  }
   check(!existsSync(join(LOGIN_AGENTS, 'dev.primer.server.plist')) && readFileSync(join(LOGIN_HOME, 'launches.txt'), 'utf8').includes('/dev.primer.server'), "Primer's old login item is stopped and removed")
   check(
     existsSync(PLIST) && readFileSync(join(LOGIN_HOME, 'launches.txt'), 'utf8').includes('launchctl bootstrap gui/') &&
@@ -1985,6 +1995,7 @@ try {
   const no = await asked('n')
   check(no.out.includes('Start Pelota when you log in') && !no.plist && no.settings.startAtLogin === false, 'run in a Terminal, the first run asks whether to start at login, and a "no" is remembered')
   const yes = await asked('')
+  check(yes.out.includes('pelota.dev/docs#dock') && !no.out.includes('pelota.dev/docs#dock'), 'only accepting start at login suggests adding Pelota to the Dock')
   check(yes.plist && yes.settings.startAtLogin === true && !yes.auto, 'Enter means yes, and the canvas doesn\'t announce what the person chose')
 
   // Pelota was called Primer: its data, and what it set up in the agents, move over once.
@@ -2871,7 +2882,7 @@ try {
       await gitBox.locator('.folder-badge').click()
       await until(() => menu.count().then((c) => c === 1))
       check((await gitBox.getByRole('button', { name: 'Board options' }).locator('svg circle').count()) === 3 &&
-        (await menu.getByRole('menuitem').allTextContents()).join('|') === 'Open in Editor|Show in Finder|Change folder…' &&
+        (await menu.getByRole('menuitem').allTextContents()).join('|') === 'Open in Editor|Show in Finder|Change folder…|Add MCP server…' &&
         await menu.getByRole('separator').count() === 0, 'board options uses the three dots and groups folder actions above Git sharing')
       check(await page.evaluate(() => window.__gitFirst === true), 'the folder menu opens with its git switch already there')
       check(

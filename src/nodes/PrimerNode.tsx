@@ -275,6 +275,16 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
                     <button role="menuitem" onClick={pick}>
                       {data.missing ? 'Find the folder…' : 'Change folder…'}
                     </button>
+                    {!data.missing && (
+                      <button role="menuitem" aria-keyshortcuts="S" onClick={() => {
+                        setFolderMenu(null)
+                        const width = getInternalNode(id)?.measured.width ?? 0
+                        const x = Math.max(CARD_PAD, width - CARD_PAD - DEFAULT_SIZE.source.w)
+                        useStore.getState().addSource({ x, y: BOX_HEADER }, id)
+                      }}>
+                        Add MCP server…
+                      </button>
+                    )}
                     {!data.missing && git !== 'none' && (
                       // One switch, with a line under it on what its position means. It can't be moved when
                       // the board is committed, or when the project's own ignore rules keep it out.
