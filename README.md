@@ -8,7 +8,7 @@ Your code lives in Git. The thinking behind it lives in Pelota. It’s a local, 
 npx pelota
 ```
 
-Free on macOS with Node.js 22 or later. No Pelota account required. [Watch the demo](https://www.pelota.dev/demo.mp4).
+Free on macOS with Node.js 22 or later. No Pelota account required.
 
 [![Emily Li’s checkout post-it on a shared board, the files in Finder, and Claude Code handing off to Codex](docs/pelota-board-v3.png)](https://www.pelota.dev/)
 
