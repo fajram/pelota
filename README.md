@@ -1,8 +1,8 @@
 # Pelota
 
-**Your project remembers.**
+**The other half of your project.**
 
-Pelota is a local, open-source workspace for people who build. Think through ideas, make decisions and pick up where you left off. Work on your own or with Claude Code and Codex.
+Your code lives in Git. The thinking behind it lives in Pelota. It’s a local, open-source canvas for sketches, decisions and what’s next. Work on your own or with Claude Code and Codex. Plain files in your project folder.
 
 ```sh
 npx pelota
