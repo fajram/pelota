@@ -10,7 +10,7 @@ npx pelota
 
 Free on macOS with Node.js 22 or later. No Pelota account required.
 
-[![A Pelota checkout board with sketches and post-its, the same notes in Finder, and Claude Code handing off to Codex](docs/pelota-board.png)](https://www.pelota.dev/)
+[![A Pelota checkout board with sketches and post-its, the same notes in Finder, and Claude Code handing off to Codex](docs/pelota-board.png?v=01ad410)](https://www.pelota.dev/)
 
 ## Try it
 
