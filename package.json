@@ -1,6 +1,6 @@
 {
   "name": "pelota",
-  "version": "0.1.29",
+  "version": "0.1.30",
   "homepage": "https://www.pelota.dev",
   "repository": {
     "type": "git",
@@ -49,13 +49,14 @@
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
-  "description": "A local, open-source workspace for macOS. Sketch ideas and keep decisions alongside your code, on your own or with Claude Code and Codex.",
+  "description": "A local, open-source workspace for macOS. Sketch ideas and keep decisions alongside your code, on your own or with Claude Code, Codex or OpenCode.",
   "keywords": [
     "local-first",
     "sketches",
     "project-workspace",
     "claude-code",
     "codex",
+    "opencode",
     "mcp",
     "agents",
     "ai-agents",

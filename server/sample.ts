@@ -1,5 +1,5 @@
 // "Try a sample board": a tiny project whose board has one decision left open, so a new person can
-// correct a post-it, drag Claude Code or Codex onto the board and watch it build from their version,
+// correct a post-it, choose Claude Code or Codex from Agents and watch it build from their version,
 // before linking a project of their own.
 //
 // ~/Pelota/Tip calculator: plain JavaScript (no dependencies, `node --test`, works offline), an

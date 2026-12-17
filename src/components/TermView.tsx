@@ -123,7 +123,7 @@ function solidBlocks() {
     })
 }
 
-export default function TermView({ id, active, codex, onExit }: { id: string; active: boolean; codex: boolean; onExit: () => void }) {
+export default function TermView({ id, active, claude, onExit }: { id: string; active: boolean; claude: boolean; onExit: () => void }) {
   const host = useRef<HTMLDivElement>(null)
   const fitRef = useRef<(() => void) | null>(null)
   const termRef = useRef<Terminal | null>(null)
@@ -199,9 +199,9 @@ export default function TermView({ id, active, codex, onExit }: { id: string; ac
     stream.onmessage = (e) => {
       const ev = JSON.parse(e.data) as { data?: string; exited?: boolean }
       // Codex is shown as it draws itself, its grey input box included.
-      if (ev.data) term.write(codex ? ev.data : blocks(plainBackgrounds(ev.data, darkScheme.matches)))
+      if (ev.data) term.write(claude ? blocks(plainBackgrounds(ev.data, darkScheme.matches)) : ev.data)
       if (ev.exited) {
-        term.write('\r\n\x1b[2m[The agent has finished. Close this tab, or drag it onto a board again.]\x1b[0m\r\n')
+        term.write('\r\n\x1b[2m[The agent has finished. Close this tab, or reopen it from the board’s Agents menu.]\x1b[0m\r\n')
         stream.close()
         exitRef.current()
       }
@@ -263,7 +263,7 @@ export default function TermView({ id, active, codex, onExit }: { id: string; ac
       termRef.current = null
       term.dispose()
     }
-  }, [id, codex, takeInput])
+  }, [id, claude, takeInput])
 
   // Shown again: fit to the panel and take the keyboard.
   useLayoutEffect(() => {

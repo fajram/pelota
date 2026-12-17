@@ -122,7 +122,7 @@ export const panelPids = (): number[] => [...terms.values()].filter((t) => !t.ex
 
 export function getTerm(id: string): Term {
   const t = terms.get(id)
-  if (!t) throw new Error('That terminal is gone. Drag the agent onto the board again.')
+  if (!t) throw new Error('That terminal is gone. Open it again from the board’s Agents menu.')
   return t
 }
 

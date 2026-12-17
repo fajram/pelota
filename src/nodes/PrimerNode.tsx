@@ -1,3 +1,4 @@
+import { useBoardAgents } from '../installedAgents'
 import { useBoardLinks } from '../noteLinks'
 import { XIcon } from '@primer/octicons-react'
 import { NodeResizer, useReactFlow, type NodeProps } from '@xyflow/react'
@@ -7,6 +8,7 @@ import { createPortal } from 'react-dom'
 import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, useStore } from '../store'
 import type { PrimerNode as PrimerNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
+import { BoardAgents } from '../components/BoardAgents'
 import { BoardMore } from '../components/BoardMore'
 import { changedLine, useRunning } from '../running'
 import { boardGit, chooseFolder, keepOutOfGit, openEditor, revealFolder, type GitState } from '../sync'
@@ -33,7 +35,8 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   useBoardLinks(id, data.folder)
   const editing = useStore((s) => s.editingId === id)
   const isDropTarget = useStore((s) => s.dropTargetId === id)
-  // Agents that have worked here: those opened on it from the dock, and the names signed on its
+  const choices = useBoardAgents()
+  // Agents that have worked here: those opened on it from this board, and the names signed on its
   // cards (a string, so it's stable).
   const signers = useStore((s) =>
     [...new Set([...(data.agents ?? []), ...s.nodes.flatMap((n) => (n.parentId === id && (n.type === 'idea' || n.type === 'file') && n.data.by ? [n.data.by] : []))])].join('\n'),
@@ -59,7 +62,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   // The sample board says what to try, until an agent has been opened on it or the person closes that.
   const [tipClosed, setTipClosed] = useState(sampleTipClosed)
   const sampleTip = !!data.sample && !data.agents?.length && !tipClosed
-  // A new board says what comes next, once: drag an agent onto it. Shown while the board has no
+  // A new board says what comes next, once: start with the canvas. Shown while the board has no
   // post-its and no agent has worked anywhere on this canvas; closed for good by its ×, or by the
   // first agent (opened, running, or having signed a card).
   const [startDone, setStartDone] = useState(startTipDone)
@@ -99,7 +102,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
     if (hasFolder) boardGit(id).then(setGit).catch(() => undefined)
   }, [id, hasFolder, data.folder, menuOpen])
   const badgeRef = useRef<HTMLButtonElement>(null)
-  const menuRef = useCanvasMenu(() => setFolderMenu(null), { open: menuOpen, trigger: badgeRef, escape: false })
+  const menuRef = useCanvasMenu(() => setFolderMenu(null), { open: menuOpen, trigger: badgeRef })
   const toggleMenu = () => {
     const r = badgeRef.current?.getBoundingClientRect()
     setFolderMenu((m) => (m || !r ? null : { x: Math.max(8, Math.min(r.right - 264, window.innerWidth - 272)), y: r.bottom + 6 }))
@@ -134,7 +137,8 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
           <p>
             <b>A sample project:</b> a tiny tip calculator in ~/Pelota/{folderName(data.folder)}.
             <br />
-            Change 15% on Claude Code’s post-it to what you’d tip, then drag an agent onto the board and tell it to build the next step.
+            Change 15% on Claude Code’s post-it to what you’d tip.
+            {choices.some((a) => a.installed) ? ' Choose an agent under ⋯ → Agents and ask it to build the next step.' : ' Double-click the board to add your own post-it.'}
           </p>
           <button
             className="sample-tip-close"
@@ -150,7 +154,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
       )}
       {startTip && (
         <div className="sample-tip start-tip nodrag" role="note">
-          <p>Drag Claude Code or Codex here to bring your board to life.</p>
+          <p>Sketch an idea, drop a screenshot or double-click to write a post-it.</p>
           <button
             className="sample-tip-close"
             aria-label="Close"
@@ -252,6 +256,9 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
                         <bdi>{data.folder}</bdi>
                         {pathTip.tip}
                       </span>
+                    )}
+                    {!data.missing && data.folder && (
+                      <BoardAgents boxId={id} agents={choices} close={() => setFolderMenu(null)} />
                     )}
                     {!data.missing && data.folder && (
                       <button role="menuitem" onClick={() => {

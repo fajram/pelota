@@ -1,3 +1,4 @@
+import { useAgentDiscovery } from './installedAgents'
 import { useContributors } from './contributors'
 import { FileIcon, HeadingIcon, NoteIcon, PaperclipIcon, PencilIcon, ProjectIcon, SmileyIcon, XIcon } from '@primer/octicons-react'
 import {
@@ -9,7 +10,6 @@ import {
   type NodeTypes,
 } from '@xyflow/react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AgentDock } from './components/AgentDock'
 import { BoardBar } from './components/BoardBar'
 import { FileViewer } from './components/FileViewer'
 import { ZoomControl } from './components/ZoomControl'
@@ -34,10 +34,11 @@ import type { AppNode } from './types'
 const nodeTypes: NodeTypes = { idea: IdeaNode, source: SourceNode, primer: PrimerNode, file: FileNode, drawing: DrawingNode, heading: HeadingNode }
 const TOAST_MS = 5000
 
-/** Where the top bar (canvas switcher, toolbar, agents) ends, with a little air below it. */
+/** Where the top bar (canvas switcher and toolbar) ends, with a little air below it. */
 const TOP_BAR = 76
 
 export default function App() {
+  useAgentDiscovery()
   const loaded = useStore((s) => s.loaded)
   const offline = useStore((s) => s.offline)
   const [error, setError] = useState('')
@@ -58,7 +59,6 @@ export default function App() {
       <div className="topbar">
         <BoardBar />
         <Toolbar />
-        <AgentDock />
       </div>
       {offline && <p className="offline">Not saving: Pelota isn't running</p>}
       <ZoomControl />

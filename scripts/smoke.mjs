@@ -77,6 +77,7 @@ writeFileSync(join(FAKE_HOME, '.codex', 'hooks.json'), JSON.stringify({ hooks: {
 mkdirSync(BIN)
 writeFileSync(join(BIN, 'codex'), '#!/bin/sh\nexit 0\n')
 chmodSync(join(BIN, 'codex'), 0o755)
+writeFileSync(join(BIN, 'opencode'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
 writeFileSync(
   join(BIN, 'claude'),
   // With claude-fail present, installing the plugin fails the way a broken marketplace does.
@@ -127,7 +128,7 @@ try {
   const sq = await page.locator('.idea', { hasText: 'Keep the old URLs' }).boundingBox()
   check(Math.round(sq.width) === Math.round(sq.height), 'post-its are square')
 
-    // A new board says what comes next, once: drag an agent onto it. Checked first, before the suite
+    // A new board says what comes next, once: start with the canvas. Checked first, before the suite
     // opens any agent: one running anywhere ends the banner for good.
     {
       const canvasesBefore = disk().boards.length
@@ -151,8 +152,8 @@ try {
       check((await startTip.count()) === 0, 'a board still asking where it lives has no banner yet')
       await bannerBox.locator('button', { hasText: 'Keep in ~/Pelota' }).click()
       check(
-        (await until(() => startTip.count().then((c) => c === 1))) && (await startTip.locator('p').textContent()) === 'Drag Claude Code or Codex here to bring your board to life.',
-        'a new board with no agent yet says what comes next: drag an agent onto it',
+        (await until(() => startTip.count().then((c) => c === 1))) && (await startTip.locator('p').textContent()) === 'Sketch an idea, drop a screenshot or double-click to write a post-it.',
+        'a new board with no agent yet says what comes next: start with the canvas',
       )
       await startTip.locator('.sample-tip-close').click()
       check((await startTip.count()) === 0 && (await p2.evaluate(() => localStorage.getItem('pelota.startTipDone'))) === '1', 'its × closes it for good')
@@ -741,8 +742,7 @@ try {
   await page.locator('.board-menu button', { hasText: 'Side projects' }).click()
   await page.waitForSelector('.primer', { hasText: 'Website relaunch' })
 
-  // 12. Connecting agents (the welcome screen and first drags use this): Claude Code and Codex
-  check((await page.locator('.dock-connect').count()) === 0, 'the agents panel holds only the agents (no Connect button)')
+  // 12. Connecting agents (first launches use this): Claude Code and Codex
   await page.locator('.board-switch').click()
   check((await page.locator('.board-menu', { hasText: 'Agents' }).count()) === 0, 'the canvas menu has no Agents item')
   await page.keyboard.press('Escape')
@@ -787,32 +787,37 @@ try {
   check(!toml2.includes('pelota') && toml2.includes('[mcp_servers.other]') && !guide2.includes('pelota') && guide2.includes('British'), 'and removes only what Pelota added')
   await agentsApi({ id: 'codex' })
 
-  // 13. Drag an agent onto a box to open it there
-  const dockNames = await page.locator('.dock-agent').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
-  check(dockNames.join(',') === 'Claude Code,Codex', 'the agents are Claude Code and Codex')
-  check(await page.locator('.dock').evaluate((d) => { const t = document.querySelector('.toolbar').getBoundingClientRect(), r = d.getBoundingClientRect(); return r.left >= t.right && Math.abs(r.top - t.top) < 4 }), 'they sit to the right of the toolbar')
-  check(await page.locator('.brand').evaluate((e) => { const r = e.getBoundingClientRect(), b = document.querySelector('.board-bar').getBoundingClientRect(), m = e.querySelector('svg.brand-mark'), c = m?.querySelector('circle')?.getBoundingClientRect(), p = m?.querySelector('path')?.getBoundingClientRect(); return !!c && !!p && m.getAttribute('aria-label').startsWith('Pelota') && e.textContent.trim() === '' && e.tagName === 'A' && e.href === 'https://www.pelota.dev/' && e.target === '_blank' && document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2)?.closest('a') === e && m.getBoundingClientRect().height > 24 && r.left < 40 && r.right < b.left && Math.abs((Math.min(c.top, p.top) + Math.max(c.bottom, p.bottom)) / 2 - (b.top + b.bottom) / 2) < 1.5 }), 'the Pelota logo alone, a bouncing ball with no word beside it, sits top left, level with the top bar, and pressing it opens pelota.dev in a new tab')
-  check((await page.locator('.dock-name').count()) === 0, 'as icons only, without names')
-  // Holding ⌥ opens the agent in a Terminal window (logged as "terminal …"); { panel: true } drops
-  // it plainly, into the panel beside the canvas.
-  const dragTo = async (agent, title, { panel = false } = {}) => {
-    const a = await page.locator('.dock-agent', { hasText: agent }).first().boundingBox()
-    const t = await box(title).boundingBox()
-    await page.mouse.move(a.x + a.width / 2, a.y + 20)
-    await page.mouse.down()
-    await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 12 })
-    const highlighted = await box(title).evaluate((el) => el.classList.contains('is-drop-target'))
-    if (!panel) await page.keyboard.down('Alt')
-    await page.mouse.up()
-    if (!panel) await page.keyboard.up('Alt')
-    return highlighted
+  // 13. Launch an agent from a specific board, with no agent controls in the creation toolbar.
+  const agentsMenu = page.locator('.agent-menu')
+  const showAgents = async (title = 'Mobile app') => {
+    await box(title).locator('.folder-badge').click()
+    await page.locator('.folder-menu .board-agents').click()
+    await agentsMenu.locator('[role="menuitem"]').first().waitFor()
   }
-  // Claude Code without the plugin: dragging it onto a board installs it first.
+  await box('Mobile app').locator('.folder-badge').click()
+  await page.locator('.board-agents').hover()
+  await agentsMenu.getByText('Codex', { exact: true }).hover()
+  check(await agentsMenu.isVisible(), 'hovering Agents opens a reachable submenu')
+  await page.locator('.board-agents').press('ArrowRight')
+  check(await until(() => agentsMenu.locator('button:focus').count()), 'right arrow focuses an agent')
+  await page.keyboard.press('ArrowLeft')
+  check(!await agentsMenu.count(), 'left arrow returns to board options')
+  await page.locator('.board-agents').click()
+  check((await agentsMenu.locator('[role="menuitem"]').allTextContents()).join(',') === 'Claude Code,Codex,OpenCode', 'the board offers Claude Code, Codex and OpenCode')
+  check((await page.locator('.topbar .dock, .topbar .board-agents').count()) === 0, 'the creation toolbar has no agent group')
+  check(await agentsMenu.locator('[aria-checked=true]').innerText() === 'Terminal', 'Terminal is the default on a new install')
+  await page.keyboard.press('Escape')
+  check(await page.locator('.brand').evaluate((e) => { const r = e.getBoundingClientRect(), b = document.querySelector('.board-bar').getBoundingClientRect(), m = e.querySelector('svg.brand-mark'), c = m?.querySelector('circle')?.getBoundingClientRect(), p = m?.querySelector('path')?.getBoundingClientRect(); return !!c && !!p && m.getAttribute('aria-label').startsWith('Pelota') && e.textContent.trim() === '' && e.tagName === 'A' && e.href === 'https://www.pelota.dev/' && e.target === '_blank' && document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2)?.closest('a') === e && m.getBoundingClientRect().height > 24 && r.left < 40 && r.right < b.left && Math.abs((Math.min(c.top, p.top) + Math.max(c.bottom, p.bottom)) / 2 - (b.top + b.bottom) / 2) < 1.5 }), 'the Pelota logo alone, a bouncing ball with no word beside it, sits top left, level with the top bar, and pressing it opens pelota.dev in a new tab')
+  const launchAgent = async (agent, title, { panel = false } = {}) => {
+    await showAgents(title)
+    const usePanel = await agentsMenu.locator('[aria-checked=true]').innerText() === 'Side panel'
+    await agentsMenu.locator('[role="menuitem"]', { hasText: agent }).click({ modifiers: panel === usePanel ? [] : ['Alt'] })
+  }
   const installs = () => readFileSync(CLAUDE_LOG, 'utf8').split('plugin install pelota@pelota').length - 1
   const installedBefore = installs()
   const headerDots = () => box('Mobile app').locator('.box-agents .avatar').evaluateAll((els) => els.map((e) => e.getAttribute('title')))
-  await dragTo('Claude Code', 'Mobile app')
-  check(await until(() => page.locator('.toast', { hasText: 'Connected Claude Code to Pelota' }).count().then((c) => c === 1)) && installs() === installedBefore + 1, 'dragging Claude Code without the plugin installs it first, and says so')
+  await launchAgent('Claude Code', 'Mobile app')
+  check(await until(() => page.locator('.toast', { hasText: 'Connected Claude Code to Pelota' }).count().then((c) => c === 1)) && installs() === installedBefore + 1, 'opening Claude Code without the plugin installs it first, and says so')
   // Claude Code's own copy of the plugin is stale (Pelota changed since it was installed).
   const STALE = join(FAKE_HOME, '.claude', 'plugins', 'cache', 'pelota', 'pelota', '0.1.0')
   mkdirSync(join(STALE, 'server'), { recursive: true })
@@ -820,24 +825,24 @@ try {
   writeFileSync(join(FAKE_HOME, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'pelota@pelota': [{ scope: 'user', installPath: STALE, version: '0.1.0' }] } }))
   const uninstalls = () => readFileSync(CLAUDE_LOG, 'utf8').split('plugin uninstall pelota@pelota').length - 1
   const uninstalledBefore = uninstalls()
-  check(await dragTo('Claude Code', 'Mobile app'), 'the box lights up while an agent is dragged over it')
+  await launchAgent('Claude Code', 'Mobile app')
   check(await until(() => uninstalls() === uninstalledBefore + 1 && readFileSync(CLAUDE_LOG, 'utf8').trimEnd().endsWith('plugin install pelota@pelota')), "opening Claude Code refreshes its stale copy of the plugin first")
-  // While that refresh runs, the plugin is uninstalled for a moment: the dock still says connected.
+  // While that refresh runs, the plugin is uninstalled for a moment: the agent still says connected.
   writeFileSync(join(STALE, 'server', 'pelota-mcp.mjs'), '// an old build\n')
   writeFileSync(join(HOME, 'claude-slow'), '')
   const slowBefore = uninstalls()
-  await dragTo('Claude Code', 'Mobile app')
+  await launchAgent('Claude Code', 'Mobile app')
   await until(() => !existsSync(join(HOME, 'claude-installed')))
   const during = await page.evaluate(() => fetch('/api/agents').then((r) => r.json()))
   rmSync(join(HOME, 'claude-slow'))
-  check(uninstalls() === slowBefore + 1 && during.agents.find((a) => a.id === 'claude-code')?.status === 'connected', "the dock doesn't say Claude Code lost the plugin while Pelota refreshes it")
+  check(uninstalls() === slowBefore + 1 && during.agents.find((a) => a.id === 'claude-code')?.status === 'connected', "the connection check doesn't say Claude Code lost the plugin while Pelota refreshes it")
   // Newer Claude Code runs the plugin from Pelota's own folder: nothing to reinstall, even with a stale copy.
   await until(() => existsSync(join(HOME, 'claude-installed')))
   writeFileSync(join(STALE, 'server', 'pelota-mcp.mjs'), '// an old build\n')
   writeFileSync(join(HOME, 'claude-folder'), `,"readFromFolder":${JSON.stringify(join(process.cwd(), 'plugin'))}`)
   const folderBefore = uninstalls()
   const launchLogAt = readFileSync(LAUNCH_LOG, 'utf8').length
-  await dragTo('Claude Code', 'Mobile app')
+  await launchAgent('Claude Code', 'Mobile app')
   check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').length > launchLogAt) && uninstalls() === folderBefore, 'Claude Code reading the plugin from its folder is opened without a reinstall')
   rmSync(join(HOME, 'claude-folder'))
   // Pelota's folder moved (the repo was renamed): Claude Code's marketplace still points at the old one.
@@ -846,23 +851,25 @@ try {
   const knownSaved = existsSync(KNOWN) ? readFileSync(KNOWN, 'utf8') : null
   writeFileSync(KNOWN, JSON.stringify({ pelota: { source: { source: 'directory', path: join(HOME, 'old', 'primer') }, installLocation: join(HOME, 'old', 'primer') } }))
   const logBefore = readFileSync(CLAUDE_LOG, 'utf8').length
-  await dragTo('Claude Code', 'Mobile app')
+  await launchAgent('Claude Code', 'Mobile app')
   const since = () => readFileSync(CLAUDE_LOG, 'utf8').slice(logBefore)
   check(await until(() => /plugin marketplace remove pelota[\s\S]*plugin marketplace add [\s\S]*plugin install pelota@pelota/.test(since())) && since().includes(`plugin marketplace add ${process.cwd()}`), "when Pelota's folder moved, opening Claude Code points its plugin at the new folder")
   writeFileSync(KNOWN, JSON.stringify({ pelota: { source: { source: 'directory', path: process.cwd() } } }))
   const logNow = readFileSync(CLAUDE_LOG, 'utf8').length
-  await dragTo('Claude Code', 'Mobile app')
+  await launchAgent('Claude Code', 'Mobile app')
   await page.waitForTimeout(800)
   check(!readFileSync(CLAUDE_LOG, 'utf8').slice(logNow).includes('plugin uninstall'), 'and leaves it alone when the folder and copy are right')
   if (knownSaved === null) rmSync(KNOWN, { force: true })
   else writeFileSync(KNOWN, knownSaved)
   const WS = join(FAKE_HOME, 'Pelota', 'Mobile app')
-  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`terminal ${WS} :: PELOTA_BOX='app' claude`)), "dropping Claude Code on a box opens Claude in the box's folder, with the box")
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`terminal ${WS} :: PELOTA_BOX='app' claude`)), "opening Claude Code on a box opens Claude in the box's folder, with the box")
   check(await until(() => box('Mobile app').locator('.folder-badge').getAttribute('aria-description').then((t) => t?.endsWith('/Mobile app'))), 'a box in ~/Pelota shows that folder')
-  // Dropped plainly, Claude Code runs in the panel beside the canvas, in a real terminal (the fake one exits at once)
+  await launchAgent('OpenCode', 'Mobile app')
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').split('\n').some(l => l.includes(`terminal ${WS} :: PELOTA_BOX='app' OPENCODE_CONFIG_CONTENT=`) && l.includes('pelota-mcp.mjs') && l.includes('opencode --prompt') && l.includes('pelota_get_board'))), 'OpenCode opens in the project with a session-local Pelota MCP connection')
+  // With Option held, Claude Code runs in the panel beside the canvas, in a real terminal (the fake one exits at once)
   const panelLogAt = readFileSync(LAUNCH_LOG, 'utf8').length
-  await dragTo('Claude Code', 'Mobile app', { panel: true })
-  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').slice(panelLogAt).includes(`panel ${WS} :: PELOTA_BOX='app' claude`)), 'dropping an agent plainly opens it in the panel beside the canvas, in the board\'s folder')
+  await launchAgent('Claude Code', 'Mobile app', { panel: true })
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').slice(panelLogAt).includes(`panel ${WS} :: PELOTA_BOX='app' claude`)), 'opening an agent plainly opens it in the panel beside the canvas, in the board\'s folder')
   check(await until(() => page.locator('.term-panel .term-tab', { hasText: 'Claude Code' }).count().then((c) => c === 1)) && (await page.locator('.term-tab-board').first().textContent()) === 'Mobile app', 'the panel has a tab for it, with the board\'s name')
   check(await until(() => page.locator('.term-tab.is-exited').count().then((c) => c === 1)), 'when the agent finishes, its tab says so')
   const replay = await page.evaluate(async () => {
@@ -896,33 +903,18 @@ try {
   await until(() => page.locator('.term-tab-board').first().textContent().then((t) => t === 'Mobile app'))
   const boardRight = (await page.locator('.board').boundingBox()).width
   check(boardRight < 1440 && Math.abs(boardRight + (await page.locator('.term-panel').boundingBox()).width - 1440) < 2, 'the canvas makes room for the panel')
-  // The drag label says where the agent will open, and ⌥ changes it before you let go
-  {
-    const a = await page.locator('.dock-agent', { hasText: 'Claude Code' }).first().boundingBox()
-    await page.mouse.move(a.x + a.width / 2, a.y + 20)
-    await page.mouse.down()
-    await page.mouse.move(a.x + 120, a.y + 300, { steps: 6 })
-    const plain = await page.locator('.ghost-label').innerText()
-    await page.keyboard.down('Alt')
-    const withAlt = await page.locator('.ghost-label').innerText()
-    await page.keyboard.up('Alt')
-    await page.mouse.move(a.x + a.width / 2, a.y + 20, { steps: 4 })
-    await page.mouse.up()
-    check(plain.includes('Open Claude Code here') && plain.includes('⌥ to open it in Terminal') && withAlt.includes('Open Claude Code in Terminal'), 'while dragging, the label says where the agent opens, and ⌥ switches it to Terminal')
-  }
-  // ⋯ beside the agents: open them in the side panel or Terminal (remembered); ⌥ then opens the other
-  await page.locator('.dock-more').click()
-  check((await page.locator('.dock-menu [role="menuitemradio"][aria-checked="true"]').innerText()) === 'Side panel', 'the agents\' ⋯ menu shows they open in the side panel')
-  await page.locator('.dock-menu [role="menuitemradio"]', { hasText: 'Terminal' }).click()
-  check(await until(() => page.evaluate(() => localStorage.getItem('pelota.agentsIn') === 'terminal')) && (await page.locator('.dock-menu').count()) === 0, 'choosing Terminal there makes it the default, and remembers it')
-  await page.locator('.term-hide').click() // the panel covers part of the board
+  await page.locator('.term-hide').click()
   check(await until(() => page.locator('.panel-reopen').isVisible()) && (await page.locator('.term-panel').count()) === 0, 'hiding the panel leaves a button to bring it back')
+  await showAgents()
+  await agentsMenu.getByText('Side panel', { exact: true }).click()
+  check(await until(() => page.evaluate(() => localStorage.getItem('pelota.agentsIn') === 'panel')), 'the side panel can be made the default')
   const whereLogAt = readFileSync(LAUNCH_LOG, 'utf8').length
-  await dragTo('Claude Code', 'Mobile app', { panel: true }) // a plain drop
-  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').slice(whereLogAt).includes(`terminal ${WS} :: PELOTA_BOX='app' claude`)), 'with Terminal as the default, a plain drop opens Terminal')
-  await page.locator('.dock-more').click()
-  await page.locator('.dock-menu [role="menuitemradio"]', { hasText: 'Side panel' }).click()
-  check(await until(() => page.evaluate(() => localStorage.getItem('pelota.agentsIn') === 'panel')), 'and the side panel can be made the default again')
+  await launchAgent('Claude Code', 'Mobile app')
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').slice(whereLogAt).includes(`terminal ${WS} :: PELOTA_BOX='app' claude`)), 'Option overrides the saved panel preference for one launch')
+  await showAgents()
+  check(await agentsMenu.locator('[aria-checked=true]').innerText() === 'Side panel', 'the override keeps the saved preference')
+  await agentsMenu.getByText('Terminal', { exact: true }).click()
+  check(await until(() => page.evaluate(() => localStorage.getItem('pelota.agentsIn') === 'terminal')), 'Terminal can be restored as default')
   await page.locator('.panel-reopen').click()
   await page.locator('.term-tab-close').first().click()
   check(await until(() => page.locator('.term-panel').count().then((c) => c === 0)) && (await page.evaluate(() => fetch('/api/terms').then((r) => r.json()))).terms.length === 0, 'closing its tab ends it, and the panel goes')
@@ -946,20 +938,20 @@ try {
   check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').slice(showAt).includes('show Terminal')), 'pressing it brings Terminal forward')
   fakeAgent.kill()
   check(await until(() => page.locator('.panel-reopen').count().then((c) => c === 0), 8000), 'and it goes when the agent stops')
-  // Codex not connected (or its config reset): dragging it connects it, keeping its other settings.
+  // Codex not connected (or its config reset): opening it connects it, keeping its other settings.
   writeFileSync(join(FAKE_HOME, '.codex', 'config.toml'), '[tui]\nscreen_reader_detection_done = true\n')
   rmSync(join(FAKE_HOME, '.codex', 'AGENTS.md'))
   const dotsBefore = await headerDots()
-  await dragTo('Codex', 'Mobile app')
-  check(!dotsBefore.includes('Codex') && (await until(() => headerDots().then((d) => d.includes('Codex')))) && diskBox('app').data.agents?.includes('Codex'), "dropping an agent on a board shows its dot in the board's header right away, before it signs anything")
-  check(await until(() => page.locator('.toast', { hasText: 'Connected Codex to Pelota' }).count().then((c) => c === 1)), 'dragging an unconnected Codex onto a board connects it, and says so')
+  await launchAgent('Codex', 'Mobile app')
+  check(!dotsBefore.includes('Codex') && (await until(() => headerDots().then((d) => d.includes('Codex')))) && diskBox('app').data.agents?.includes('Codex'), "opening an agent on a board shows its dot in the board's header right away, before it signs anything")
+  check(await until(() => page.locator('.toast', { hasText: 'Connected Codex to Pelota' }).count().then((c) => c === 1)), 'opening an unconnected Codex onto a board connects it, and says so')
   check(readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8').includes('[mcp_servers.pelota]') && readFileSync(join(FAKE_HOME, '.codex', 'config.toml'), 'utf8').includes('[tui]') && readFileSync(join(FAKE_HOME, '.codex', 'AGENTS.md'), 'utf8').includes('get_board'), "so Codex sessions started outside Pelota load boards too, keeping Codex's settings")
-  check(await until(() => /PELOTA_BOX='app' codex -c 'mcp_servers\.pelota\.command="sh"' -c 'mcp_servers\.pelota\.args=\["[^"]+run\.sh","[^"]+pelota-mcp\.mjs"\]' -c 'developer_instructions="This session was opened from Pelota.*get_board.*what changed since your last session.*wait for the person.*' 'Load the Pelota board “Mobile app”\.'/.test(readFileSync(LAUNCH_LOG, 'utf8'))), 'dropping Codex opens it in the same folder with Pelota connected, told to load the board and wait')
+  check(await until(() => /PELOTA_BOX='app' codex -c 'mcp_servers\.pelota\.command="sh"' -c 'mcp_servers\.pelota\.args=\["[^"]+run\.sh","[^"]+pelota-mcp\.mjs"\]' -c 'developer_instructions="This session was opened from Pelota.*get_board.*what changed since your last session.*wait for the person.*' 'Load the Pelota board “Mobile app”\.'/.test(readFileSync(LAUNCH_LOG, 'utf8'))), 'opening Codex opens it in the same folder with Pelota connected, told to load the board and wait')
   check(!/codex .*tui\.show_tooltips/.test(readFileSync(LAUNCH_LOG, 'utf8')), "in Terminal, Codex's screen is left as the person set it")
   // Once Codex trusts Pelota's session hook, it starts quietly (the hook loads the board); in the panel without tips or animations
   appendFileSync(join(FAKE_HOME, '.codex', 'config.toml'), `\n[hooks.state.${JSON.stringify(`${join(FAKE_HOME, '.codex', 'hooks.json')}:session_start:0:0`)}]\ntrusted_hash = "sha256:test"\n`)
   const quietAt = readFileSync(LAUNCH_LOG, 'utf8').length
-  await dragTo('Codex', 'Mobile app', { panel: true })
+  await launchAgent('Codex', 'Mobile app', { panel: true })
   const quietLog = () => readFileSync(LAUNCH_LOG, 'utf8').slice(quietAt)
   check(await until(() => /^panel .*\n.*codex .*session hook.* -c 'tui\.show_tooltips=false' -c 'tui\.animations=false' -c 'check_for_update_on_startup=false'\n/m.test(quietLog())) && !quietLog().includes('Load the Pelota board'), 'with its session hook trusted, Codex starts quietly, and in the panel without tips, animations or update notices')
   // Close its tab, so the panel is out of the way again
@@ -972,24 +964,28 @@ try {
   rmSync(PLUGINS)
   writeFileSync(join(HOME, 'claude-fail'), '')
   const launchesBefore = readFileSync(LAUNCH_LOG, 'utf8')
-  await page.locator('.toast .link[aria-label="Dismiss"]').click().catch(() => {})
-  await dragTo('Claude Code', 'Mobile app')
+  await page.locator('.toast .link[aria-label="Dismiss"]').click({ timeout: 500 }).catch(() => {})
+  await launchAgent('Claude Code', 'Mobile app')
   check(
-    await until(() => page.locator('.toast.is-error', { hasText: `Claude Code couldn't install Pelota's plugin (Marketplace "pelota" not found). Drag it onto a board to try again.` }).count().then((c) => c === 1)),
+    await until(() => page.locator('.toast.is-error', { hasText: `Claude Code couldn't install Pelota's plugin (Marketplace "pelota" not found). Try again from the board’s Agents menu.` }).count().then((c) => c === 1)),
     "when Claude Code can't install the plugin, the error says why and what to do",
   )
   check(readFileSync(LAUNCH_LOG, 'utf8') === launchesBefore, "and Claude Code doesn't open without it")
-  const claudeIcon = page.locator('.dock-agent[aria-label="Claude Code"]')
-  check(await until(() => claudeIcon.evaluate((b) => b.classList.contains('has-problem') && b.querySelector('.tip').textContent.includes("couldn't install"))), 'its dock icon shows the problem until it works')
+  await showAgents()
+  const claudeIcon = agentsMenu.locator('[role="menuitem"]', { hasText: 'Claude Code' })
+  check(await until(async () => (await claudeIcon.getAttribute('title'))?.includes("couldn't install")), 'the menu shows the setup problem until it works')
   rmSync(join(HOME, 'claude-fail'))
-  await dragTo('Claude Code', 'Mobile app')
-  check(await until(() => claudeIcon.evaluate((b) => !b.classList.contains('has-problem'))), 'once installing works, the problem goes')
+  await claudeIcon.click()
+  await until(() => readFileSync(LAUNCH_LOG, 'utf8') !== launchesBefore)
+  await showAgents()
+  check(await until(async () => !(await claudeIcon.getAttribute('title'))), 'once installing works, the problem goes')
+  await page.keyboard.press('Escape')
   writeFileSync(PLUGINS, plugins)
   const CODEX_TOML = join(FAKE_HOME, '.codex', 'config.toml')
   const codexToml = readFileSync(CODEX_TOML, 'utf8')
   writeFileSync(CODEX_TOML, '[tui]\n')
   chmodSync(CODEX_TOML, 0o444)
-  await dragTo('Codex', 'Mobile app')
+  await launchAgent('Codex', 'Mobile app')
   check(
     await until(() => page.locator('.toast.is-error', { hasText: "Couldn't connect Codex: ~/.codex/config.toml can't be changed (Pelota isn't allowed to change it)." }).count().then((c) => c === 1)),
     "when Codex's settings can't be changed, the error names the file and why",
@@ -997,10 +993,10 @@ try {
   chmodSync(CODEX_TOML, 0o644)
   writeFileSync(CODEX_TOML, codexToml)
   await page.route('**/api/launch', (r) => r.abort('connectionrefused'))
-  await dragTo('Codex', 'Mobile app')
+  await launchAgent('Codex', 'Mobile app')
   check(await until(() => page.locator('.toast.is-error', { hasText: "Pelota isn't running. Start it again with npx pelota" }).count().then((c) => c === 1)), "when Pelota's server is gone, the canvas says so and how to start it")
   await page.unroute('**/api/launch')
-  await page.locator('.toast .link[aria-label="Dismiss"]').click().catch(() => {})
+  await page.locator('.toast .link[aria-label="Dismiss"]').click({ timeout: 500 }).catch(() => {})
   // Tidying: a post-it unchanged for a week fades, and agents are told and shown how to clean up.
   const OLD_NOTE = join(WS, 'pelota', 'notes', 'use-stripe-checkout.md')
   writeFileSync(OLD_NOTE, 'Use Stripe Checkout, not Elements\n')
@@ -1151,8 +1147,6 @@ try {
   check(await until(() => box('Mobile app').locator('.folder-badge').getAttribute('aria-description').then((t) => t?.endsWith('/mobile-app'))), 'Change folder switches the box to your repo')
   check(diskBox('app').data.folder === PICKED && existsSync(join(PICKED, 'pelota', 'notes')) && !existsSync(join(WS, 'pelota')), 'and its files move there')
   await page.locator('.react-flow__pane').click({ position: { x: 1300, y: 700 } })
-  await page.locator('.dock-agent', { hasText: 'Claude Code' }).click()
-  check(await until(() => page.locator('.dock-agent[aria-label="Claude Code"] .tip').evaluate((t) => getComputedStyle(t).opacity === '1' && t.textContent.includes('Drag onto a board'))), 'clicking an agent with no box selected shows the same tooltip as hovering')
   check((await box('Website relaunch').locator('.box-agents .avatar').count()) >= 1, 'a box shows which agents have worked in it')
 
   // 16. Files, images and sketches: the box is a desktop
@@ -1337,16 +1331,20 @@ try {
   )
   await page.mouse.move(5, 500)
   check((await call('get_board', { board: 'app' })).text.includes('## MCP servers for this project'), 'agents see the MCP servers in the box')
-  await dragTo('Claude Code', 'Mobile app')
+  await launchAgent('Claude Code', 'Mobile app')
   check(
     await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`claude --mcp-config '{"mcpServers":{"github":{"type":"http","url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer \${GITHUB_TOKEN}"}}}}'`)),
     "Claude Code opens with the box's GitHub connected, token read from the environment",
   )
-  await dragTo('Codex', 'Mobile app')
+  await launchAgent('Codex', 'Mobile app')
   check(
     await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(`keep the board'\\''s post-its current."' -c 'mcp_servers.github.url="https://api.githubcopilot.com/mcp/"' -c 'mcp_servers.github.bearer_token_env_var="GITHUB_TOKEN"'`)),
     'and so does Codex',
   )
+  await launchAgent('OpenCode', 'Mobile app')
+  check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').split('\n').some(line =>
+    line.includes('pelota-opencode.mjs') && line.includes('"github":{"type":"remote","url":"https://api.githubcopilot.com/mcp/"') &&
+    line.includes('"Authorization":"Bearer {env:GITHUB_TOKEN}"'))), 'OpenCode receives the session plugin and board MCP servers with token references')
   check(readFileSync(LAUNCH_LOG, 'utf8').includes(`[ -z "\${GITHUB_TOKEN:-}" ]`), 'with a warning if the token is missing')
   check(await box('Website relaunch').evaluate((el) => !/rgba\(.*, 0(\.\d+)?\)$/.test(getComputedStyle(el).backgroundColor)), 'boxes are opaque')
   // A box can't be made smaller than its content
@@ -1369,8 +1367,6 @@ try {
   check(await page.locator('.toolbar button[aria-label="Add files"] .octicon-paperclip').count() === 1, 'Add files uses a paperclip')
   await page.locator('.toolbar button[aria-label="Board"]').hover()
   check(await until(() => page.locator('.toolbar button[aria-label="Board"] .tip').evaluate((t) => getComputedStyle(t).opacity === '1' && t.textContent === 'BoardB')), 'toolbar buttons are icons only, with a tooltip naming them and their key on hover')
-  await page.locator('.dock-agent[aria-label="Codex"]').hover()
-  check(await until(() => page.locator('.dock-agent[aria-label="Codex"] .tip').evaluate((t) => getComputedStyle(t).opacity === '1' && t.getBoundingClientRect().top > t.parentElement.getBoundingClientRect().bottom)), 'the agents have the same tooltip, below them')
   check((await page.locator('.toolbar button').evaluateAll((bs) => bs.every((b) => b.getBoundingClientRect().width <= 44))), 'no labels in the toolbar: every button is a square icon')
   await page.locator('.toolbar button[aria-label="Text file"]').click()
   await page.waitForSelector('.file-title')
@@ -1543,6 +1539,43 @@ try {
   writeFileSync(live, [...liveLines, { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Make it bigger' }] } }].map((l) => JSON.stringify(l)).join('\n'))
   const codexBefore = convFiles().length
   check(await until(() => convText().includes('Make it bigger'), 8000) && convFiles().length === codexBefore, 'and updated as the session goes on, in the same file')
+  {
+    const { Pelota } = await import('../plugin/server/pelota-opencode.mjs')
+    const directory = diskBox('app').data.folder
+    const dir = join(directory, 'pelota', 'conversations')
+    const files = () => readdirSync(dir).filter(f => f.startsWith('OpenCode '))
+    const session = { directory, time: { created: Date.now() } }
+    const messages = [
+      { info: { role: 'user' }, parts: [{ type: 'text', text: 'Use pelota_get_board for the current folder. Wait.' }] },
+      { info: { role: 'assistant' }, parts: [{ type: 'text', text: 'Automatic introduction' }] },
+    ]
+    const previous = process.env.PELOTA_BOX
+    process.env.PELOTA_BOX = 'app'
+    const plugin = await Pelota({ client: { session: { get: () => ({ data: session }), messages: () => ({ data: messages }) } } })
+    if (previous === undefined) delete process.env.PELOTA_BOX
+    else process.env.PELOTA_BOX = previous
+    const idle = () => plugin.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_pelota' } } })
+    await idle()
+    check(!files().length, 'opening OpenCode alone creates no conversation card')
+    messages.push({ info: { role: 'user', summary: {} }, parts: [{ type: 'text', text: 'Which branch?' }] })
+    session.parentID = 'parent'
+    await idle()
+    delete session.parentID
+    session.directory = HOME
+    await idle()
+    check(!files().length, 'OpenCode excludes subagents and sessions in other folders')
+    session.directory = directory
+    await idle()
+    const file = files()[0]
+    messages.push({ info: { role: 'assistant' }, parts: [
+      { type: 'reasoning', text: 'Hidden' }, { type: 'tool', text: 'Hidden' }, { type: 'text', synthetic: true, text: 'Hidden' },
+      { type: 'text', text: 'Main branch.' },
+    ] })
+    await idle()
+    const text = file && readFileSync(join(dir, file), 'utf8')
+    check(files().length === 1 && text?.includes('**You:** Which branch?') && text.includes('**OpenCode:** Main branch.') &&
+      !/Hidden|Automatic|pelota_get_board/.test(text), 'OpenCode updates one conversation with only the visible exchange')
+  }
   // The layout is committed with a shared board: it keeps a session's id, never its path (a home folder, a user name)
   const appLayout = join(diskBox('app').data.folder, 'pelota', '.board.json')
   const sessionsIn = () => Object.values(JSON.parse(readFileSync(appLayout, 'utf8')).cards).map((c) => c.session).filter(Boolean)
@@ -2494,7 +2527,9 @@ try {
   const [ofr, tbr] = await Promise.all([offMsg.boundingBox(), page.locator('.topbar').boundingBox()])
   check(ofr && Math.abs(ofr.x + ofr.width / 2 - (tbr.x + tbr.width / 2)) < 2 && ofr.y > tbr.y + tbr.height && ofr.y < tbr.y + tbr.height + 24 && (await page.locator('.board-bar .offline').count()) === 0, 'centered right below the top bar, not inside it')
   // Only saving is cut off here, so the live stream reconnecting can clear the message for a moment: read both together, and wait
-  check(await until(() => page.evaluate(() => { const d = document.querySelector('.dock.is-offline'); return !!document.querySelector('.offline') && !!d && getComputedStyle(d).pointerEvents === 'none' }), 8000), 'and the agents stay in the dock, grayed out')
+  await page.locator('.primer .folder-badge').first().click()
+  check(await until(() => page.evaluate(() => !!document.querySelector('.offline') && !!document.querySelector('.board-agents:disabled')), 8000), 'agents cannot launch offline')
+  await page.keyboard.press('Escape')
   await page.unroute('**/api/patch')
   check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`)
 
@@ -2558,6 +2593,22 @@ try {
     const tip = page.locator('.sample-tip')
     check((await tip.count()) === 1 && (await tip.textContent()).includes('Change 15% on Claude Code’s post-it') && !readdirSync(join(SAMPLE, 'pelota', 'notes')).some((f) => f.startsWith('try-')), 'the sample board says what to try in a banner, not a post-it')
     check((await tip.textContent()).includes('a tiny tip calculator in ~/Pelota/Tip calculator'), 'it names the project and its folder')
+    // A signed card is history, not proof that the CLI exists on this machine.
+    const tools = [{ id: 'claude-code', name: 'Claude Code', installed: false }, { id: 'codex', name: 'Codex', installed: false }, { id: 'opencode', name: 'OpenCode', installed: false }]
+    await page.route('**/api/dock', (r) => r.fulfill({ json: { agents: tools } }))
+    const refocus = () => page.evaluate(() => { window.dispatchEvent(new Event('focus')) })
+    await refocus()
+    check(await until(async () => (await tip.innerText()).includes('add your own post-it')), 'without installed agents the sample suggests a solo step')
+    await showAgents('Tip calculator')
+    check(await agentsMenu.locator('small').count() === 3 && !await agentsMenu.locator('[role=menuitemradio]').count(), 'all three install links remain discoverable without launch preferences')
+    await page.keyboard.press('Escape')
+    tools[1].installed = true
+    await refocus()
+    await showAgents('Tip calculator')
+    check((await agentsMenu.locator('[role="menuitem"]').allTextContents()).join() === 'Claude CodeInstall ↗,Codex,OpenCodeInstall ↗', 'on returning from Terminal the installed CLI is ready to open')
+    await page.keyboard.press('Escape')
+    await page.unroute('**/api/dock')
+    await refocus()
     await tip.locator('.sample-tip-close').click()
     await page.reload()
     await sampleBox.waitFor()
@@ -2566,7 +2617,7 @@ try {
     await page.reload()
     await sampleBox.waitFor()
     await tip.waitFor()
-    await dragTo('Claude Code', 'Tip calculator', { panel: true })
+    await launchAgent('Claude Code', 'Tip calculator', { panel: true })
     check(await until(() => tip.count().then((c) => c === 0), 8000), 'and it goes once an agent is opened on the board')
     await page.locator('.term-tab-close').first().click().catch(() => {})
     await until(() => page.locator('.term-panel').count().then((c) => c === 0))
@@ -2882,7 +2933,7 @@ try {
       await gitBox.locator('.folder-badge').click()
       await until(() => menu.count().then((c) => c === 1))
       check((await gitBox.getByRole('button', { name: 'Board options' }).locator('svg circle').count()) === 3 &&
-        (await menu.getByRole('menuitem').allTextContents()).join('|') === 'Open in Editor|Show in Finder|Change folder…|Add MCP server…' &&
+        (await menu.locator(':scope > [role="menuitem"], :scope > div > .board-agents').allTextContents()).map((t) => t.trim()).join('|') === 'Agents|Open in Editor|Show in Finder|Change folder…|Add MCP server…' &&
         await menu.getByRole('separator').count() === 0, 'board options uses the three dots and groups folder actions above Git sharing')
       check(await page.evaluate(() => window.__gitFirst === true), 'the folder menu opens with its git switch already there')
       check(

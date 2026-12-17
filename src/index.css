@@ -598,8 +598,6 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 /* ---------- Board bar extras ---------- */
 /* Pelota's server isn't reachable: said under the top bar, and the agents can't be opened. */
 .offline { position: fixed; top: 72px; left: calc((100% - var(--panel-w, 0px)) / 2); translate: -50% 0; margin: 0; z-index: 15; font-size: 12px; color: #e5484d; white-space: nowrap; pointer-events: none; }
-.dock.is-offline { pointer-events: none; }
-.dock.is-offline .dock-agent { filter: grayscale(1); opacity: 0.35; }
 .loading { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; color: var(--ink-3); }
 
 .button.primary { border-color: var(--accent); background: var(--accent); color: white; min-width: 92px; }
@@ -608,51 +606,19 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .modal-bar .icon-button { margin-left: auto; align-self: center; }
 .icon-button svg { display: block; }
 
-/* ---------- Agent dock ---------- */
-.dock {
-  position: relative;
-  display: flex;
-  align-items: center;
-  padding: 4px;
-  background: var(--card);
-  box-shadow: var(--shadow-lg);
-}
-.dock-agent {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 0;
-  border-radius: 12px;
-  background: none;
-  cursor: grab;
-  touch-action: none;
-}
-.dock-agent:hover { background: var(--hover); }
-.dock-more-wrap { display: flex; } /* the menu hangs from the dock itself, like the Canvas menu from its bar */
-.dock-more { position: relative; display: grid; place-items: center; width: 30px; height: 30px; margin: auto 2px; padding: 0; border: 0; border-radius: var(--r-button); background: none; color: var(--ink-3); } /* the Canvas menu's caret: same size, same square */
-.dock-more:hover, .dock-more[aria-expanded='true'] { background: var(--hover); color: var(--ink); }
-.menu.dock-menu { top: calc(100% + 8px); bottom: auto; left: auto; right: 0; min-width: 200px; z-index: 40; }
+/* Board agents */
+.board-agents svg { margin-left: auto; color: var(--ink-3); }
+.folder-menu > div:hover > .board-agents[aria-expanded="true"] { background: var(--hover); }
+.board-agents:disabled { opacity: .4; cursor: default; }
+.menu.agent-menu { position: fixed; width: 196px; bottom: auto; z-index: 40; max-height: calc(100vh - 16px); overflow: auto; }
+.agent-menu [role="menuitem"] { gap: 5px; }
+.agent-menu [aria-hidden] { display: flex; }
+.agent-menu small { margin-left: auto; color: var(--ink-3); }
+.agent-menu .agent-problem { color: #e5484d; }
+.agent-menu button + .menu-heading { border-top: 1px solid var(--line); padding-top: 8px; }
 .menu-heading { margin: 4px 8px 4px; font-size: 11.5px; font-weight: 600; color: var(--ink-3); }
 .menu .menu-check { margin-left: auto; color: var(--accent); }
 .menu-note { margin: 6px 8px 4px; font-size: 11.5px; color: var(--ink-3); }
-.dock-agent.is-dragging { opacity: 0.4; }
-.dock-agent .avatar { position: relative; width: 30px; height: 30px; font-size: 12px; }
-.agent-ghost {
-  position: fixed;
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  translate: -17px -17px;
-  pointer-events: none;
-}
-.agent-ghost .avatar { width: 34px; height: 34px; font-size: 12px; box-shadow: var(--shadow-lg); }
-.ghost-label { display: grid; padding: 4px 10px 5px; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: 12px; font-weight: 600; line-height: 1.3; }
-.ghost-label small { font-size: 10.5px; font-weight: 500; opacity: 0.65; }
-
 /* Who has worked in a box (from signed post-its) */
 .box-agents { display: flex; flex: none; }
 .box-agent { display: flex; position: relative; }
@@ -661,11 +627,6 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 /* Running in the board's folder right now: a small green dot on its icon */
 .box-agent.is-running { margin-right: 3px; }
 .box-agent.is-running::after { content: ''; position: absolute; right: -3px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%; background: #30a46c; box-shadow: 0 0 0 1.5px var(--card); }
-
-.dock-agent.is-missing .avatar { filter: grayscale(1); opacity: 0.35; }
-/* Setting it up went wrong: a small red dot; the tooltip says what and how to fix it */
-.dock-agent.has-problem::after { content: ''; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 2px var(--card); }
-.dock-agent.has-problem .tip { white-space: normal; width: 240px; text-align: left; }
 
 /* ---------- Files (text, AGENTS.md, conversations, images) ---------- */
 .react-flow__node-file, .react-flow__node-drawing { border-radius: 12px; }
@@ -826,11 +787,11 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 
 /* ---------- tldraw look: radii, shadows, type ---------- */
 /* Panels: rounded rectangles (11px), tldraw's panel shadow, no border */
-.board-bar, .toolbar, .dock, .zoom { border-radius: var(--r-panel); border: 0; background: var(--card); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: var(--shadow-lg); }
+.board-bar, .toolbar, .zoom { border-radius: var(--r-panel); border: 0; background: var(--card); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: var(--shadow-lg); }
 .toolbar, .zoom { padding: 4px; gap: 0; }
 .toolbar button, .zoom button, .board-name, .board-switch { border-radius: var(--r-button); }
 .toolbar button { position: relative; width: 40px; height: 40px; padding: 0; justify-content: center; color: var(--ink); }
-/* Tooltips: black, after a short pause (tldraw style), below the toolbar and the agents. */
+/* Tooltips: black, after a short pause (tldraw style), below the toolbar. */
 .tip {
   position: absolute; left: 50%; transform: translate(-50%, 0);
   display: flex; align-items: center; gap: 8px; white-space: nowrap;
@@ -842,15 +803,13 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 }
 .tip kbd { font: inherit; font-size: 11px; color: rgba(255, 255, 255, 0.55); }
 /* One tooltip everywhere in the chrome: below the top bar, its menu and the hint; above the zoom (right-aligned, at the screen's edge). */
-:is(.toolbar, .dock, .board-bar) .tip { top: calc(100% + 8px); transform: translate(-50%, -2px); }
-:is(.toolbar, .dock, .board-bar) button:is(:hover, :focus-visible) > .tip,
+:is(.toolbar, .board-bar) .tip { top: calc(100% + 8px); transform: translate(-50%, -2px); }
+:is(.toolbar, .board-bar) button:is(:hover, :focus-visible) > .tip,
 .board-name-wrap:has(> button:is(:hover, :focus-visible)) > .tip { opacity: 1; transform: translate(-50%, 0); transition-delay: 250ms; }
 .zoom .tip { top: auto; bottom: calc(100% + 10px); left: auto; right: 0; transform: translate(0, 2px); }
 .zoom button:is(:hover, :focus-visible) > .tip { opacity: 1; transform: translate(0, 0); transition-delay: 250ms; }
 .board-name-wrap { position: relative; display: flex; min-width: 0; }
 :is(.board-switch, .zoom button) { position: relative; }
-.dock-agent.show-tip .tip { opacity: 1; transform: translate(-50%, 0); }
-.dock-agent.is-dragging .tip { display: none; }
 /* A link's full address, below its card, like the chrome's tooltips (the hovered card is lifted so it isn't covered). */
 .source { position: relative; }
 .source > .tip { display: block; top: calc(100% + 8px); max-width: 360px; overflow: hidden; text-overflow: ellipsis; transform: translate(-50%, -2px); }
@@ -863,9 +822,6 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .board-name { font-size: 13px; font-weight: 600; }
 .zoom button { height: 32px; min-width: 32px; }
 .zoom .zoom-pct { font-size: 12px; font-weight: 500; }
-.dock { border-radius: var(--r-panel); }
-.dock-agent { border-radius: var(--r-button); }
-.dock-agent:hover { background: var(--hover); }
 /* Notifications float on their own: tldraw's menu shadow without its inset outline (it shows as a white edge on the dark toast) */
 .toast { border-radius: var(--r-menu); border: 0; box-shadow: 0px 1px 2px hsl(0, 0%, 0%, 28%), 0px 2px 6px hsl(0, 0%, 0%, 14%); }
 .toast.is-error { border-radius: var(--r-menu); }

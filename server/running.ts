@@ -10,9 +10,9 @@ import { sessionsIn } from './session.ts'
 import { panelPids } from './terminal.ts'
 
 /** `changed`: the files its session's turns changed, from the session hooks (most recent session of that agent there). */
-export type Running = { box: string; title: string; agent: 'Claude Code' | 'Codex'; inPanel: boolean; changed: string[] }
+export type Running = { box: string; title: string; agent: 'Claude Code' | 'Codex' | 'OpenCode'; inPanel: boolean; changed: string[] }
 
-const AGENTS: Record<string, Running['agent']> = { claude: 'Claude Code', codex: 'Codex' }
+const AGENTS: Record<string, Running['agent']> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' }
 
 const output = (cmd: string, args: string[]) =>
   new Promise<string>((done) => execFile(cmd, args, { timeout: 3000, maxBuffer: 4_000_000 }, (_e, out) => done(String(out ?? ''))))

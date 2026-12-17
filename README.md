@@ -2,7 +2,7 @@
 
 **The other half of your project.**
 
-Your code lives in Git. The thinking behind it lives in Pelota. It’s a local, open-source canvas for sketches, decisions and what’s next. Work on your own or with Claude Code and Codex. Plain files in your project folder.
+Your code lives in Git. The thinking behind it lives in Pelota. It’s a local, open-source canvas for sketches, decisions and what’s next. Work on your own or with Claude Code, Codex or OpenCode. Plain files in your project folder.
 
 ```sh
 npx pelota
@@ -16,10 +16,10 @@ Free on macOS with Node.js 22 or later. No Pelota account required.
 
 Drop a project folder onto the canvas. Double-click inside the board to write a post-it or press **P** to sketch. Come back later to see what changed.
 
-To try a handoff, choose **Try a sample board** on an empty canvas.
+To try a handoff with [an agent installed](https://www.pelota.dev/docs#agents), choose **Try a sample board** on an empty canvas.
 
 1. Edit the post-it proposing a **15%** tip. Make it **20%**.
-2. Drag Claude Code or Codex onto the board.
+2. Choose Claude Code, Codex or OpenCode from **⋯ → Agents** on the board.
 3. Select the post-it and ask **“Build this and run the tests.”**
 
 The agent gets the new percentage from your edit.

@@ -4,7 +4,7 @@
 keeps sketches, files, decisions and next steps alongside the code. It should
 be useful from the first post-it, even if the person never connects an agent.
 
-**Claude Code and Codex are optional.** Both use MCP to read and update the
+**Claude Code, Codex and OpenCode are optional.** All three use MCP to read and update the
 same board. People can correct a decision, switch agents and keep working
 without repeating the project history. Keep the canvas central. There is no
 in-app chat. Don’t add one.
@@ -12,11 +12,11 @@ in-app chat. Don’t add one.
 **First run.** A fresh install has one empty canvas and no welcome screen or
 tips: one line in the middle (`.board-empty`) says to drop a project folder or
 double-click for a board, ending with **Try a sample board** (`server/sample.ts`, `/api/sample`: `~/Pelota/Tip calculator`,
-a tiny tested project in git with your post-it, Claude Code's next step (a default tip of 15%) and the conversation behind it, so a new person corrects a post-it and sees the agent build from their version; each canvas gets its own numbered project folder, reused only on that canvas. A banner above the sample board, `.sample-tip`, says what to try: the one exception to no tips, shown only there (`data.sample`), closed with its × (`pelota.sampleTipClosed`) or once an agent is opened on the board), and dragging an agent onto a board connects it.
-A new board has the same kind of banner, `.start-tip`, with one line on what comes next (drag Claude Code or Codex onto it): only
+a tiny tested project in git with your post-it, Claude Code's next step (a default tip of 15%) and the conversation behind it, so a new person corrects a post-it and sees the agent build from their version; each canvas gets its own numbered project folder, reused only on that canvas. A banner above the sample board, `.sample-tip`, says what to try: the one exception to no tips, shown only there (`data.sample`), closed with its × (`pelota.sampleTipClosed`) or once an agent is opened on the board), and opening an agent from a board connects it.
+A new board has the same kind of banner, `.start-tip`, with one line on what comes next (sketch, drop a screenshot or write a post-it): only
 while the board has no post-its and no agent has worked on the canvas, never on the sample board or one still asking where it lives,
 and gone for good (`pelota.startTipDone`) with its × or the first agent that's opened, running or has signed a card.
-On the first dock launch on a blank board in a nonempty project folder,
+On the first agent launch on a blank board in a nonempty project folder,
 both agents get the same short prompt asking them to offer an overview and wait
 (`offerSetup` in `server/launch.ts`, `data.agents` records launches).
 The board context keeps overview guidance while only the guide and conversations are present.
@@ -259,16 +259,13 @@ in a board's folder has a green dot on its header icon, its files in the tooltip
 `changed`; `src/running.ts`). Old files with
 a `log` are migrated to signed post-its (`migrateLogs`).
 
-**Drag an agent onto a board to open it there** (`AgentDock`, `server/launch.ts`): it runs in
+**⋯ → Agents** in the board header (`BoardAgents`, `server/launch.ts`) opens Claude Code, Codex or OpenCode in that board’s folder. OpenCode gets Pelota and board MCP servers plus a session plugin via OPENCODE_CONFIG_CONTENT. On session.idle, server/opencode.ts saves the visible conversation in the linked folder, skipping the automatic welcome, subagents, reasoning and tool output. Terminal is the default. A saved choice (`pelota.agentsIn` in localStorage) applies across boards. Hold ⌥ when choosing an agent to use the other destination once. Selecting Side panel runs the agent in
 the **agents panel** beside the canvas (`TerminalPanel`, `TermView`: xterm.js, loaded only when a
 panel opens), a tab per agent, in a real terminal from macOS's own `script` (`server/terminal.ts`;
 no compiled dependency: `cat` feeds it through a pipe, and resizing is `stty` on its tty, which the
 session writes to a file). The server keeps sessions running and their recent output, so a reload
 reattaches (`/api/terms`, `/api/term/stream`); closing a tab ends the agent, and so does Pelota
-stopping. The canvas, top bar and zoom move left by `--panel-w`. Holding ⌥ while dropping opens a
-Terminal window instead (the drag label says which, and changes with ⌥); the **⋯** after the agents (`DockMenu`)
-chooses where they open, side panel or Terminal (`pelota.agentsIn` in localStorage), and ⌥ then opens
-the other. Typing with cards selected (`src/ask.ts`, `TidyBar`) targets the last active live panel tab on
+stopping. The canvas, top bar and zoom move left by `--panel-w`. Typing with cards selected (`src/ask.ts`, `TidyBar`) targets the last active live panel tab on
 their board. The clickable hint names that agent. Letters take precedence over canvas shortcuts
 while the hint is showing. Modifier shortcuts and editors keep their keys. `TermView` passes the
 initial text to xterm once ready. Escape before Enter returns to the canvas and preserves the draft.
@@ -279,7 +276,7 @@ sets `COLORFGBG`. It draws with WebGL (`@xterm/addon-webgl`), so block character
 Claude Code (`plainBackgrounds`), and its block characters on a set background are drawn as inverse
 complements (`solidBlocks`), so no thin line of background shows above the mascot's eyes; Codex is shown as it draws itself. The wheel scrolls the history a
 line per line's height (a custom wheel handler: xterm.js's own barely moves for a trackpad); agents
-that take the mouse or have their own screen, like Codex, get it themselves. Tabs show their board's current title. Codex opened from the dock starts
+that take the mouse or have their own screen, like Codex, get it themselves. Tabs show their board's current title. Codex opened from the board starts
 without the typed "Load the Pelota board" message once its session hook is trusted (`codexHookTrusted`),
 and in the panel without tips, animations or update notices. It keeps its own screen and scrolls its
 history itself (inline, `--no-alt-screen`, it draws its bottom bar over its replies in xterm.js). The server keeps 4 MB of each session's output for reattaching. While it's hidden, or agents run in Terminal, a button at the top right says
@@ -291,8 +288,8 @@ only what's on the board and then wait goes in `-c developer_instructions`, with
 (`-c mcp_servers.pelota…`). A Codex that isn't connected yet is connected first (`codexConnected`).
 Claude Code runs the plugin from its own copy, refreshed only on a version change, so
 `refreshClaudePlugin` (`server/connect.ts`) reinstalls it when it differs from `plugin/`: at
-startup and before each Claude launch from the dock. Not when Claude Code says it reads the plugin
-from `plugin/` itself (`readFromFolder` in `claude plugin list`), and the dock waits for a refresh
+startup and before each Claude launch from the board. Not when Claude Code says it reads the plugin
+from `plugin/` itself (`readFromFolder` in `claude plugin list`), and the connection check waits for a refresh
 rather than show Claude Code as not connected while it runs. A board made without a folder gets its
 own, `~/Pelota/<title>` (`PELOTA_WORKSPACES` overrides), renamed with the board's title, but not while
 something runs in it (`folderInUse`, lsof): the server renames it once nothing does (`renameIfFree`, every 15 s). Terminal agents get
@@ -309,9 +306,7 @@ the folder picker; `PELOTA_PICK_FILE`, when it exists, overrides it) and `PELOTA
 for), so nothing really opens. Board headers show the agents that
 signed its post-its.
 
-**Canvases** are named canvases of boards. There's no Connect UI: dragging an agent onto a
-board connects it the first time (a missing one says how to install it). The agents sit to the
-right of the toolbar (`AgentDock`) (`server/connect.ts`: the
+**Canvases** are named canvases of boards. There's no Connect UI: choosing an agent on a board connects it the first time. Missing CLIs show Install links. Launch preferences appear once a CLI is available. All boards share the check at startup and on window focus (`src/installedAgents.ts`). The creation toolbar stays independent of agents. Connection details (`server/connect.ts`: the
 Claude Code plugin via its CLI; for Codex, `[mcp_servers.pelota]` in its TOML (with
 `approval_mode = "approve"` for the tools that stay inside `pelota/`, `APPROVED`; `link_folder`,
 `create_board`, `rename_board` and `update_agents_md` still ask)
@@ -365,8 +360,7 @@ It's meant to be used by other people, so it's a product. Individuals first.
   the board needs tidying (also past `TIDY_OVER`, 12 post-its); `tidy_board`
   lists ages and how to clean up, changing nothing itself.
 - **Errors** say what happened and what to do. A failed agent setup is kept
-  (`agentProblem` in `server/connect.ts`) and shown as a red dot on its dock
-  icon, with the reason in its tooltip, until a later attempt works. When the
+  (`agentProblem` in `server/connect.ts`) and shown as Retry in the board’s Agents menu, with the reason in its tooltip, until a later attempt works. When the
   canvas can't reach the server, it says to start Pelota again (`NOT_RUNNING`).
   Post-its are signed with the client's name ("Claude Code") unless the
   agent passes one.
@@ -418,7 +412,7 @@ src/useCardDrag.ts    moving and copying cards between boards
 src/useCanvasPlacement.ts  board targeting and card creation
 src/nodes/            IdeaNode, SourceNode, PrimerNode (the box)
 src/nodes/            … FileNode (text, images, conversations), DrawingNode (sketches)
-src/components/       BoardBar, FileViewer, PencilLayer, AgentDock, ChangedMark, Diagram, FloatingTip, TidyBar,
+src/components/       BoardBar, FileViewer, PencilLayer, BoardAgents, ChangedMark, Diagram, FloatingTip, TidyBar,
                       TerminalPanel + TermView (the agents panel)
 src/tidy.ts           Tidy for selected cards: line up, or masonry columns
 src/seen.ts           what changed since you last looked (per board, in localStorage)
@@ -427,7 +421,7 @@ server/watch.ts       watches board folders while Pelota runs
 server/files.ts       file cards (putFile, writeText, renameFile), box Markdown with files
 server/conversations.ts  transcripts → Markdown (Claude Code, Codex)
 server/connect.ts     detect and connect agents (one click)
-server/launch.ts      open an agent on a box (dock drag-and-drop)
+server/launch.ts      open an agent in a board’s folder
 server/terminal.ts    agents' terminal sessions for the panel (script, stty, recent output)
 server/running.ts     which agents are running on the boards (ps, lsof), for the running count
 server/git.ts         whether a board is in git, and the switch that keeps it out

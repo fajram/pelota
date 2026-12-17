@@ -3,7 +3,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
@@ -5564,7 +5564,7 @@ function readCodexHooks() {
 	try {
 		return text.trim() ? JSON.parse(text) : {};
 	} catch {
-		const message = `Couldn't connect Codex: ${tilde$1(codexHooks())} isn't valid JSON. Fix or remove it, then drag Codex onto a board again.`;
+		const message = `Couldn't connect Codex: ${tilde$1(codexHooks())} isn't valid JSON. Fix or remove it, then open Codex from the board’s Agents menu.`;
 		problems.set("codex", message);
 		throw new Error(message);
 	}
@@ -5666,7 +5666,7 @@ async function connectAgent(id) {
 		}
 		if (!r.ok && !/already/i.test(r.out)) {
 			const detail = lastLine(r.out);
-			const message = `Claude Code couldn't install Pelota's plugin${detail ? ` (${detail})` : ""}. Drag it onto a board to try again.`;
+			const message = `Claude Code couldn't install Pelota's plugin${detail ? ` (${detail})` : ""}. Try again from the board’s Agents menu.`;
 			problems.set("claude-code", message);
 			throw new Error(message);
 		}
@@ -5827,7 +5827,7 @@ function refreshClaudePlugin() {
 			"install",
 			"pelota@pelota"
 		]]) await run$3("claude", args);
-		if (!pluginCopy()) problems.set("claude-code", "Pelota's plugin couldn't be updated in Claude Code. Drag it onto a board to try again.");
+		if (!pluginCopy()) problems.set("claude-code", "Pelota's plugin couldn't be updated in Claude Code. Try again from the board’s Agents menu.");
 		else problems.delete("claude-code");
 		return true;
 	})().finally(() => refreshing = null);
@@ -8647,7 +8647,7 @@ const listTerms = () => [...terms.values()].map(info);
 const panelPids = () => [...terms.values()].filter((t) => !t.exited && t.proc.pid).map((t) => t.proc.pid);
 function getTerm(id) {
 	const t = terms.get(id);
-	if (!t) throw new Error("That terminal is gone. Drag the agent onto the board again.");
+	if (!t) throw new Error("That terminal is gone. Open it again from the board’s Agents menu.");
 	return t;
 }
 function termInput(id, data) {
@@ -8745,20 +8745,32 @@ const run$2 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { time
 	out: stdout.trim()
 })));
 const has = async (bin) => (await run$2("sh", ["-c", `command -v ${bin}`])).ok;
-/** The two agents, and whether each is installed. */
+/** Supported agents, and whether each is installed. */
 async function dockAgents() {
-	const [claude, codex] = await Promise.all([has("claude"), has("codex")]);
-	return [{
-		id: "claude-code",
-		name: "Claude Code",
-		installed: claude,
-		problem: claude ? agentProblem("claude-code") : void 0
-	}, {
-		id: "codex",
-		name: "Codex",
-		installed: codex,
-		problem: codex ? agentProblem("codex") : void 0
-	}];
+	const [claude, codex, opencode] = await Promise.all([
+		has("claude"),
+		has("codex"),
+		has("opencode")
+	]);
+	return [
+		{
+			id: "claude-code",
+			name: "Claude Code",
+			installed: claude,
+			problem: claude ? agentProblem("claude-code") : void 0
+		},
+		{
+			id: "codex",
+			name: "Codex",
+			installed: codex,
+			problem: codex ? agentProblem("codex") : void 0
+		},
+		{
+			id: "opencode",
+			name: "OpenCode",
+			installed: opencode
+		}
+	];
 }
 const quote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** A server name both agents accept. */
@@ -8775,17 +8787,49 @@ const envName = (m) => m.token && /^\$[A-Za-z_]\w*$/.test(m.token) ? m.token.sli
 * expands ${NAME} in --mcp-config itself, and Codex reads bearer_token_env_var.
 */
 function mcpArgs(agent, servers) {
-	if (!servers.length) return {
+	if (!servers.length && agent !== "opencode") return {
 		args: "",
 		warn: ""
 	};
-	const taken = /* @__PURE__ */ new Set();
+	const taken = /* @__PURE__ */ new Set(["pelota"]);
 	const named = servers.map((m) => ({
 		m,
 		name: serverName(m, taken),
 		env: envName(m)
 	}));
 	const warn = named.filter((x) => x.env).map((x) => `[ -z "\${${x.env}:-}" ] && echo "Pelota: \\$${x.env} isn't set, so ${x.m.name.replace(/["$`\\]/g, "")} won't connect. Add export ${x.env}=… to ~/.zshrc."`).join("\n");
+	if (agent === "opencode") {
+		const remote = Object.fromEntries(named.map(({ m, name, env }) => {
+			if (m.url.includes("{")) throw new PrimerError("Encode braces in the MCP server URL before opening OpenCode.");
+			const auth = env ? {
+				headers: { Authorization: `Bearer {env:${env}}` },
+				oauth: false
+			} : {};
+			return [name, {
+				type: "remote",
+				url: m.url,
+				...auth
+			}];
+		}));
+		const config = {
+			plugin: [pathToFileURL(join(ROOT$2, "plugin/server/pelota-opencode.mjs")).href],
+			mcp: {
+				pelota: {
+					type: "local",
+					command: [
+						"sh",
+						RUN,
+						MCP
+					]
+				},
+				...remote
+			}
+		};
+		return {
+			args: `OPENCODE_CONFIG_CONTENT=${quote(JSON.stringify(config))}`,
+			warn
+		};
+	}
 	if (agent === "claude-code") {
 		const mcpServers = Object.fromEntries(named.map(({ m, name, env }) => [name, {
 			type: "http",
@@ -8929,6 +8973,21 @@ async function launch(agent, boxId, where = { terminal: true }) {
 	const linked = false;
 	const { args, warn } = mcpArgs(agent, boxSources(ref.board, boxId).filter((s) => s.kind === "mcp"));
 	const pre = warn ? `${warn}\n` : "";
+	if (agent === "opencode") {
+		const prompt = "Use pelota_get_board for the current folder. " + (first ? invitation : "Summarize the board briefly and wait for me.");
+		const command = `${pre}PELOTA_BOX=${quote(boxId)} ${args} opencode --prompt ${quote(prompt)}`;
+		const got = await start(where, {
+			box: boxId,
+			agent: "OpenCode",
+			title
+		}, folder, command);
+		opened(boxId, "OpenCode");
+		return {
+			folder,
+			linked,
+			...got
+		};
+	}
 	if (agent === "claude-code") {
 		let connected = !claudeConnected();
 		if (connected) await connectAgent("claude-code");
@@ -10059,7 +10118,8 @@ function sessionsIn(folder, self, now = Date.now(), over = false) {
 // server/running.ts
 const AGENTS = {
 	claude: "Claude Code",
-	codex: "Codex"
+	codex: "Codex",
+	opencode: "OpenCode"
 };
 const output = (cmd, args) => new Promise((done) => execFile(cmd, args, {
 	timeout: 3e3,
@@ -10623,7 +10683,11 @@ const handler = async (req, res, next) => {
 			}
 			if (path === "/launch") {
 				const o = object({
-					agent: _enum(["claude-code", "codex"]),
+					agent: _enum([
+						"claude-code",
+						"codex",
+						"opencode"
+					]),
 					box: string(),
 					panel: object({
 						cols: number(),

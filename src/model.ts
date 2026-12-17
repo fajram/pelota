@@ -126,7 +126,7 @@ export type PrimerData = {
   archived?: number
   /** The sample board ("Try a sample board"): it says what to try, until an agent is opened on it or that's closed. */
   sample?: boolean
-  /** Agents opened on this board from the dock (shown in its header with those that signed cards). */
+  /** Agents opened on this board (shown in its header with those that signed cards). */
   agents?: string[]
   /** The folder is Pelota's own (~/Pelota/<title>), not a project's: the board asks for one. */
   workspace?: boolean

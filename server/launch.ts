@@ -1,4 +1,4 @@
-// Drag Claude Code or Codex onto a box → it opens in Terminal in the box's folder, with the box
+// Choose Claude Code or Codex on a board → it opens in Terminal in the box's folder, with the box
 // loaded. Every box has a folder: a project the person picked, or its own ~/Pelota/<title>.
 //
 // Tests: PELOTA_LAUNCH_LOG=<file> records what would run instead of running it, and
@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { allBoxes, boxSources, childrenOf, type BoxRef, type Source } from '../src/model.ts'
 import { agentProblem, claudeConnected, codexConnected, codexHookTrusted, connectAgent, refreshClaudePlugin } from './connect.ts'
 import { mutate, readState, setFolder } from './db.ts'
@@ -15,9 +15,9 @@ import { existingTitle, workspaceRoot } from './folders.ts'
 import { createBox, findBox, PrimerError } from './ops.ts'
 import { openTerm, type TermInfo } from './terminal.ts'
 
-/** An agent in the dock; `problem` is what went wrong setting it up last time, in plain words. */
+/** An agent in the board menu; `problem` is what went wrong setting it up last time, in plain words. */
 export type DockAgent = { id: AgentId; name: string; installed: boolean; problem?: string }
-type AgentId = 'claude-code' | 'codex'
+type AgentId = 'claude-code' | 'codex' | 'opencode'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 const RUN = join(ROOT, 'plugin/server/run.sh')
@@ -30,12 +30,13 @@ const run = (cmd: string, args: string[]) =>
   )
 const has = async (bin: string) => (await run('sh', ['-c', `command -v ${bin}`])).ok
 
-/** The two agents, and whether each is installed. */
+/** Supported agents, and whether each is installed. */
 export async function dockAgents(): Promise<DockAgent[]> {
-  const [claude, codex] = await Promise.all([has('claude'), has('codex')])
+  const [claude, codex, opencode] = await Promise.all([has('claude'), has('codex'), has('opencode')])
   return [
     { id: 'claude-code', name: 'Claude Code', installed: claude, problem: claude ? agentProblem('claude-code') : undefined },
     { id: 'codex', name: 'Codex', installed: codex, problem: codex ? agentProblem('codex') : undefined },
+    { id: 'opencode', name: 'OpenCode', installed: opencode },
   ]
 }
 
@@ -57,13 +58,26 @@ const envName = (m: Mcp) => (m.token && /^\$[A-Za-z_]\w*$/.test(m.token) ? m.tok
  * expands ${NAME} in --mcp-config itself, and Codex reads bearer_token_env_var.
  */
 export function mcpArgs(agent: AgentId, servers: Mcp[]): { args: string; warn: string } {
-  if (!servers.length) return { args: '', warn: '' }
-  const taken = new Set<string>()
+  if (!servers.length && agent !== 'opencode') return { args: '', warn: '' }
+  const taken = new Set<string>(['pelota'])
   const named = servers.map((m) => ({ m, name: serverName(m, taken), env: envName(m) }))
   const warn = named
     .filter((x) => x.env)
     .map((x) => `[ -z "\${${x.env}:-}" ] && echo "Pelota: \\$${x.env} isn't set, so ${x.m.name.replace(/["$`\\]/g, '')} won't connect. Add export ${x.env}=… to ~/.zshrc."`)
     .join('\n')
+  if (agent === 'opencode') {
+    const remote = Object.fromEntries(named.map(({ m, name, env }) => {
+      // OpenCode expands file and environment references in config strings.
+      if (m.url.includes('{')) throw new PrimerError('Encode braces in the MCP server URL before opening OpenCode.')
+      const auth = env ? { headers: { Authorization: `Bearer {env:${env}}` }, oauth: false } : {}
+      return [name, { type: 'remote', url: m.url, ...auth }]
+    }))
+    const config = {
+      plugin: [pathToFileURL(join(ROOT, 'plugin/server/pelota-opencode.mjs')).href],
+      mcp: { pelota: { type: 'local', command: ['sh', RUN, MCP] }, ...remote },
+    }
+    return { args: `OPENCODE_CONFIG_CONTENT=${quote(JSON.stringify(config))}`, warn }
+  }
   if (agent === 'claude-code') {
     const mcpServers = Object.fromEntries(
       named.map(({ m, name, env }) => [name, { type: 'http', url: m.url, ...(env ? { headers: { Authorization: `Bearer \${${env}}` } } : {}) }]),
@@ -197,7 +211,7 @@ function opened(boxId: string, name: string) {
   }
 }
 
-// Use the first dock launch as the invitation. A declined offer stays declined
+// Use the first agent launch as the invitation. A declined offer stays declined
 // even if the person later opens the other agent or archives every note.
 function offerSetup({ board, box }: BoxRef): boolean {
   const d = box.data
@@ -230,6 +244,14 @@ export async function launch(agent: AgentId, boxId: string, where: Where = { ter
   const servers = boxSources(ref.board, boxId).filter((s): s is Mcp => s.kind === 'mcp')
   const { args, warn } = mcpArgs(agent, servers)
   const pre = warn ? `${warn}\n` : ''
+  if (agent === 'opencode') {
+    // Scope the MCP connection to this process. Leave the user's OpenCode files alone.
+    const prompt = 'Use pelota_get_board for the current folder. ' + (first ? invitation : 'Summarize the board briefly and wait for me.')
+    const command = `${pre}PELOTA_BOX=${quote(boxId)} ${args} opencode --prompt ${quote(prompt)}`
+    const got = await start(where, { box: boxId, agent: 'OpenCode', title }, folder, command)
+    opened(boxId, 'OpenCode')
+    return { folder, linked, ...got }
+  }
   if (agent === 'claude-code') {
     // The plugin's session hook loads the box (PELOTA_BOX wins over the folder link). Not
     // installed yet: install it now. Installed: refresh its copy if Pelota changed since.

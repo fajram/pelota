@@ -1,4 +1,4 @@
-// The panel beside the canvas where agents dragged onto a board run: a tab per agent, each a real
+// The panel beside the canvas where agents run: a tab per agent, each a real
 // terminal (TermView). Hiding it keeps them running; closing a tab ends that agent.
 import { ChevronRightIcon } from '@primer/octicons-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -82,7 +82,7 @@ export function TerminalPanel() {
       <div className="term-body">
         <Suspense fallback={null}>
           {terms.map((t) => (
-            <TermView key={t.id} id={t.id} active={t.id === active} codex={t.agent === 'Codex'} onExit={() => exited(t.id)} />
+            <TermView key={t.id} id={t.id} active={t.id === active} claude={t.agent === 'Claude Code'} onExit={() => exited(t.id)} />
           ))}
         </Suspense>
       </div>

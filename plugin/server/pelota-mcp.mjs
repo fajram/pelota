@@ -25180,7 +25180,7 @@ function workingHere(folder, self, now = Date.now()) {
 // server/mcp.ts
 const server = new McpServer({
 	name: "pelota",
-	version: "0.1.29"
+	version: "0.1.30"
 }, { instructions: [
 	selectionGuide,
 	codeReferenceGuide,
@@ -25198,6 +25198,7 @@ const server = new McpServer({
 function clientName() {
 	const name = server.server.getClientVersion()?.name ?? "";
 	if (/claude-code|claude code/i.test(name)) return "Claude Code";
+	if (/opencode/i.test(name)) return "OpenCode";
 	if (/codex/i.test(name)) return "Codex";
 	if (/claude/i.test(name)) return "Claude";
 	return name || "Agent";

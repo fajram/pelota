@@ -15,7 +15,7 @@ export function panelSize(): { cols: number; rows: number; dark: boolean } {
 }
 
 const WHERE_KEY = 'pelota.agentsIn'
-/** Where a dropped agent opens unless ⌥ is held: the panel (the default) or a Terminal window. */
+/** Where an agent opens unless ⌥ is held. New users start in Terminal. */
 export type AgentsIn = 'panel' | 'terminal'
-export const loadAgentsIn = (): AgentsIn => (localStorage.getItem(WHERE_KEY) === 'terminal' ? 'terminal' : 'panel')
+export const loadAgentsIn = (): AgentsIn => (localStorage.getItem(WHERE_KEY) === 'panel' ? 'panel' : 'terminal')
 export const saveAgentsIn = (where: AgentsIn) => localStorage.setItem(WHERE_KEY, where)

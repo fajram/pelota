@@ -118,7 +118,7 @@ function readCodexHooks(): HooksFile {
   try {
     return text.trim() ? (JSON.parse(text) as HooksFile) : {}
   } catch {
-    const message = `Couldn't connect Codex: ${tilde(codexHooks())} isn't valid JSON. Fix or remove it, then drag Codex onto a board again.`
+    const message = `Couldn't connect Codex: ${tilde(codexHooks())} isn't valid JSON. Fix or remove it, then open Codex from the board’s Agents menu.`
     problems.set('codex', message)
     throw new Error(message)
   }
@@ -209,7 +209,7 @@ export async function connectAgent(id: AgentId): Promise<void> {
     }
     if (!r.ok && !/already/i.test(r.out)) {
       const detail = lastLine(r.out)
-      const message = `Claude Code couldn't install Pelota's plugin${detail ? ` (${detail})` : ''}. Drag it onto a board to try again.`
+      const message = `Claude Code couldn't install Pelota's plugin${detail ? ` (${detail})` : ''}. Try again from the board’s Agents menu.`
       problems.set('claude-code', message)
       throw new Error(message)
     }
@@ -354,7 +354,7 @@ export function refreshClaudePlugin(): Promise<boolean> {
     if (moved) await run('claude', ['plugin', 'marketplace', 'remove', 'pelota'])
     for (const args of [['plugin', 'marketplace', 'add', ROOT], ['plugin', 'install', 'pelota@pelota']]) await run('claude', args)
     // If the reinstall failed, the plugin is gone: say so on the dock (the next launch retries).
-    if (!pluginCopy()) problems.set('claude-code', "Pelota's plugin couldn't be updated in Claude Code. Drag it onto a board to try again.")
+    if (!pluginCopy()) problems.set('claude-code', "Pelota's plugin couldn't be updated in Claude Code. Try again from the board’s Agents menu.")
     else problems.delete('claude-code')
     return true
   })().finally(() => (refreshing = null))
