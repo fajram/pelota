@@ -125,7 +125,10 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
   try {
     if (req.method === 'GET' && path === '/state') return send(res, 200, { ...readState(), file: dataFile(), root: ROOT })
     if (req.method === 'GET' && path === '/agents') return send(res, 200, { agents: await agentStatuses() })
-    if (req.method === 'GET' && path === '/dock') return send(res, 200, { agents: await dockAgents(), editors: editorStatuses(param('box')) })
+    if (req.method === 'GET' && path === '/dock') {
+      const [agents, editors] = await Promise.all([dockAgents(), editorStatuses(param('box'))])
+      return send(res, 200, { agents, editors })
+    }
     if (req.method === 'GET' && path === '/login-item') return send(res, 200, { on: startsAtLogin(), auto: takeAutoNotice() })
     if (req.method === 'GET' && path.startsWith('/file/')) {
       const got = readBytes(readState(), decodeURIComponent(path.slice(6)))

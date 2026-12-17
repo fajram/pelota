@@ -91,6 +91,7 @@ const LAUNCH_LOG = join(HOME, 'launches.txt')
 const PICKED = join(HOME, 'code', 'mobile-app')
 mkdirSync(PICKED, { recursive: true })
 const viteEnv = { ...env, EDITOR: 'code', VISUAL: '', PELOTA_LAUNCH_AGENTS: join(HOME, 'LaunchAgents'), HOME: FAKE_HOME, PATH: `${BIN}:${process.env.PATH}`, PELOTA_LAUNCH_LOG: LAUNCH_LOG, PELOTA_PICK_FOLDER: PICKED, PELOTA_PICK_FILE: join(HOME, 'pick.txt'), PELOTA_FIND_ROOTS: `${join(HOME, 'code')}:${join(HOME, 'elsewhere')}`, PELOTA_TRACE: '1' }
+viteEnv.PELOTA_TEST_VSCODE = join(FAKE_HOME, 'Applications/Development/VS Code Renamed.app')
 const vite = spawn('node_modules/.bin/vite', ['--port', String(PORT), '--strictPort', '--bypass-lock'], { env: viteEnv, stdio: 'pipe' })
 let viteOut = ''
 vite.stdout.on('data', (d) => (viteOut += d))
@@ -1146,7 +1147,7 @@ try {
     check(await refs.last().getAttribute('href') === 'https://example.org/docs', 'Markdown links keep the destination behind their label')
     await refs.first().evaluate((el) => el.click())
     check(await until(() => launched('cursor', '--goto', source + ':42')), 'a post-it opens the referenced line in Cursor')
-    stub('Visual Studio Code', 'code')
+    stub('Development/VS Code Renamed', 'code')
     await setupEditor('VS Code')
     writeFileSync(join(REPO, 'src', 'My Card.tsx'), '')
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))

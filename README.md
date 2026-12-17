@@ -24,7 +24,7 @@ To try a handoff, choose **Try a sample board**. Change the suggested tip from 1
 
 ## Work from your editor
 
-The Mac beta includes an optional extension for VS Code and Grok Build (Cursor). Select code and choose **Send to Pelota** to create a post-it with a link back to that line. No agent needed.
+[Install the optional extension](https://www.pelota.dev/docs#editors) for VS Code or Grok Build (Cursor). Select code and choose **Send to Pelota** to create a post-it with a link back to that line. No agent needed.
 
 You can also [connect your editor through MCP](https://www.pelota.dev/docs#editors) so its agent can read and update your boards.
 

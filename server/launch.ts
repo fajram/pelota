@@ -27,9 +27,9 @@ const RUN = join(ROOT, 'plugin/server/run.sh')
 const MCP = join(ROOT, 'plugin/server/pelota-mcp.mjs')
 const IMPORTER = join(ROOT, 'plugin/server/pelota-codex-import.mjs')
 
-const run = (cmd: string, args: string[]) =>
+const run = (cmd: string, args: string[], timeout = 10 * 60_000) =>
   new Promise<{ ok: boolean; out: string }>((resolve) =>
-    execFile(cmd, args, { timeout: 10 * 60_000 }, (err, stdout) => resolve({ ok: !err, out: stdout.trim() })),
+    execFile(cmd, args, { timeout }, (err, stdout) => resolve({ ok: !err, out: stdout.trim() })),
   )
 const has = async (bin: string) => (await run('sh', ['-c', `command -v ${bin}`])).ok
 
@@ -188,7 +188,22 @@ export function projectFile(root: string, name: string) {
 const editors = { 'VS Code': ['Visual Studio Code', 'code'], Cursor: ['Cursor', 'cursor'] } as const
 type Editor = keyof typeof editors
 
-function editorApp(editor: Editor) {
+// Finder can launch a renamed or relocated VS Code even without 'code' on PATH.
+// Check the publisher before using a CLI outside the usual Applications folders.
+async function registeredVSCode() {
+  if (process.env.PELOTA_LAUNCH_LOG) return process.env.PELOTA_TEST_VSCODE
+  if (process.platform !== 'darwin') return
+  const lookup = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
+    ObjC.import('AppKit')
+    const app = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier('com.microsoft.VSCode')
+    app.isNil() ? '' : app.path.js
+  `], 2500)
+  if (!lookup.ok || !lookup.out.startsWith('/') || !lookup.out.endsWith('.app')) return
+  const requirement = 'anchor apple generic and identifier "com.microsoft.VSCode" and certificate leaf[subject.OU] = "UBF8T346G9"'
+  if ((await run('/usr/bin/codesign', ['-v', '-R=' + requirement, lookup.out], 5000)).ok) return lookup.out
+}
+
+async function editorApp(editor: Editor) {
   const [app, bin] = editors[editor]
   const roots = [join(homedir(), 'Applications'), ...(process.env.PELOTA_LAUNCH_LOG ? [] : ['/Applications'])]
   // Some Cursor builds ship as Grok Build.app with the same CLI and URL protocol.
@@ -199,6 +214,12 @@ function editorApp(editor: Editor) {
       const cli = join(path, 'Contents/Resources/app/bin', bin)
       if (existsSync(cli)) return { path, cli, bin, label: name === 'Grok Build' ? name : editor }
     }
+  }
+  if (editor === 'VS Code') {
+    const path = await registeredVSCode()
+    if (!path) return
+    const cli = join(path, 'Contents/Resources/app/bin', bin)
+    if (existsSync(cli)) return { path, cli, bin, label: editor }
   }
 }
 
@@ -218,15 +239,15 @@ function editorConfigured(editor: Editor) {
   }
 }
 
-export const editorStatuses = (box = '') => (Object.keys(editors) as Editor[]).map(name => {
-  const app = editorApp(name)
+export const editorStatuses = (box = '') => Promise.all((Object.keys(editors) as Editor[]).map(async name => {
+  const app = await editorApp(name)
   const label = app?.label ?? (name === 'Cursor' ? 'Grok Build' : name)
   return { name, label, access: editorAccess(name, box), status: !app ? 'missing' : editorConfigured(name) ? 'configured' : 'available' }
-})
+}))
 
 /** Hand the editor its own install prompt. Only Pelota supplies the executable and arguments. */
 export async function connectEditor(editor: Editor) {
-  const app = editorApp(editor)
+  const app = await editorApp(editor)
   if (!app) throw new PrimerError(`Install ${editor} in Applications and try again.`)
   const { root } = stableCopy()
   const server = join(root, 'plugin/server/pelota-mcp.mjs')
@@ -258,7 +279,7 @@ export async function openEditor(folder: string, ref?: { file: string; line?: nu
   const log = process.env.PELOTA_LAUNCH_LOG
   const order: Editor[] = selected ? [selected] : preferCursor ? ['Cursor', 'VS Code'] : ['VS Code', 'Cursor']
   for (const editor of order) {
-    const app = editorApp(editor)
+    const app = await editorApp(editor)
     if (!app) continue
     if (log) return appendFileSync(log, `editor ${JSON.stringify([app.bin, ...args])}\n`)
     if ((await run(app.cli, args)).ok) return

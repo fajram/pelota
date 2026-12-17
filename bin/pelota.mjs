@@ -10015,7 +10015,7 @@ const ROOT$1 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const RUN = join(ROOT$1, "plugin/server/run.sh");
 const MCP = join(ROOT$1, "plugin/server/pelota-mcp.mjs");
 const IMPORTER = join(ROOT$1, "plugin/server/pelota-codex-import.mjs");
-const run$2 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e5 }, (err, stdout) => resolve({
+const run$2 = (cmd, args, timeout = 6e5) => new Promise((resolve) => execFile(cmd, args, { timeout }, (err, stdout) => resolve({
 	ok: !err,
 	out: stdout.trim()
 })));
@@ -10211,7 +10211,27 @@ const editors = {
 	"VS Code": ["Visual Studio Code", "code"],
 	Cursor: ["Cursor", "cursor"]
 };
-function editorApp(editor) {
+async function registeredVSCode() {
+	if (process.env.PELOTA_LAUNCH_LOG) return process.env.PELOTA_TEST_VSCODE;
+	if (process.platform !== "darwin") return;
+	const lookup = await run$2("/usr/bin/osascript", [
+		"-l",
+		"JavaScript",
+		"-e",
+		`
+    ObjC.import('AppKit')
+    const app = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier('com.microsoft.VSCode')
+    app.isNil() ? '' : app.path.js
+  `
+	], 2500);
+	if (!lookup.ok || !lookup.out.startsWith("/") || !lookup.out.endsWith(".app")) return;
+	if ((await run$2("/usr/bin/codesign", [
+		"-v",
+		"-R=anchor apple generic and identifier \"com.microsoft.VSCode\" and certificate leaf[subject.OU] = \"UBF8T346G9\"",
+		lookup.out
+	], 5e3)).ok) return lookup.out;
+}
+async function editorApp(editor) {
 	const [app, bin] = editors[editor];
 	const roots = [join(homedir(), "Applications"), ...process.env.PELOTA_LAUNCH_LOG ? [] : ["/Applications"]];
 	const names = editor === "Cursor" ? ["Grok Build", app] : [app];
@@ -10223,6 +10243,17 @@ function editorApp(editor) {
 			cli,
 			bin,
 			label: name === "Grok Build" ? name : editor
+		};
+	}
+	if (editor === "VS Code") {
+		const path = await registeredVSCode();
+		if (!path) return;
+		const cli = join(path, "Contents/Resources/app/bin", bin);
+		if (existsSync(cli)) return {
+			path,
+			cli,
+			bin,
+			label: editor
 		};
 	}
 }
@@ -10237,18 +10268,18 @@ function editorConfigured(editor) {
 		return false;
 	}
 }
-const editorStatuses = (box = "") => Object.keys(editors).map((name) => {
-	const app = editorApp(name);
+const editorStatuses = (box = "") => Promise.all(Object.keys(editors).map(async (name) => {
+	const app = await editorApp(name);
 	return {
 		name,
 		label: app?.label ?? (name === "Cursor" ? "Grok Build" : name),
 		access: editorAccess(name, box),
 		status: !app ? "missing" : editorConfigured(name) ? "configured" : "available"
 	};
-});
+}));
 /** Hand the editor its own install prompt. Only Pelota supplies the executable and arguments. */
 async function connectEditor(editor) {
-	const app = editorApp(editor);
+	const app = await editorApp(editor);
 	if (!app) throw new PrimerError(`Install ${editor} in Applications and try again.`);
 	const { root } = stableCopy();
 	const server = join(root, "plugin/server/pelota-mcp.mjs");
@@ -10282,7 +10313,7 @@ async function openEditor(folder, ref, selected) {
 	const log = process.env.PELOTA_LAUNCH_LOG;
 	const order = selected ? [selected] : preferCursor ? ["Cursor", "VS Code"] : ["VS Code", "Cursor"];
 	for (const editor of order) {
-		const app = editorApp(editor);
+		const app = await editorApp(editor);
 		if (!app) continue;
 		if (log) return appendFileSync(log, `editor ${JSON.stringify([app.bin, ...args])}\n`);
 		if ((await run$2(app.cli, args)).ok) return;
@@ -11190,10 +11221,13 @@ const handler = async (req, res, next) => {
 			root: ROOT
 		});
 		if (req.method === "GET" && path === "/agents") return send(res, 200, { agents: await agentStatuses() });
-		if (req.method === "GET" && path === "/dock") return send(res, 200, {
-			agents: await dockAgents(),
-			editors: editorStatuses(param("box"))
-		});
+		if (req.method === "GET" && path === "/dock") {
+			const [agents, editors] = await Promise.all([dockAgents(), editorStatuses(param("box"))]);
+			return send(res, 200, {
+				agents,
+				editors
+			});
+		}
 		if (req.method === "GET" && path === "/login-item") return send(res, 200, {
 			on: startsAtLogin(),
 			auto: takeAutoNotice()
