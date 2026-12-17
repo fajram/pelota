@@ -1117,6 +1117,9 @@ export function persist(before: { boards: Board[]; locs: Map<string, Loc> }, aft
       entries.push({ id: box.id, folder: d.folder, x: Math.round(box.position.x), y: Math.round(box.position.y), w: Math.round(box.width ?? 420), h: Math.round(box.height ?? 260), ...(d.agents?.length ? { agents: d.agents } : {}) })
       if (!existsSync(d.folder)) {
         if (!inWorkspaces(d.folder)) continue // a repo that moved: write nothing until the person picks it again
+        // Finder can move an existing workspace between assemble and persist.
+        // Leave the index intact so the next read can follow its file reference.
+        if (prevFolder.has(box.id)) throw new PrimerError('The board folder moved during save. Try again.')
         mkdirSync(d.folder, { recursive: true })
       }
       const kids = childrenOf(board, box.id)
@@ -1149,7 +1152,7 @@ function writeBox(
   const folder = box.data.folder
   const primer = join(folder, DIR)
   if (!existsSync(primer)) {
-    mkdirSync(primer, { recursive: true })
+    mkdirSync(primer)
     // Commit the board with the project; transcripts can hold secrets, so they stay out.
     writeIfChanged(join(primer, '.gitignore'), 'conversations/\n')
     keepOutByDefault(folder)

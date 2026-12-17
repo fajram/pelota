@@ -4,10 +4,12 @@ export function codeRefs(text: string) {
   const token = /(?:^|[\s([{"'])(?:`([^`\n]+)`|([\w.@+/-]+(?::\d+)?))(?=$|[\s)\]},"'!?;]|[.:](?=\s|$))/gu
   for (const match of text.matchAll(token)) {
     const value = match[1] ?? match[2]!.replace(/\.$/, '')
-    const parts = /^(?:\.\/)?((?:[\w.@+ -]+\/)*[\w.@+ -]+\.[a-zA-Z][\w-]*)(?::([1-9]\d{0,7}))?$/.exec(value)
+    // Quoted editor references also cover extensionless files and routes like [id]/page.tsx.
+    const quoted = match[1] && /^(?:\.\/)?([^:\\\r\n]+):([1-9]\d{0,7})$/.exec(value)
+    const parts = quoted || /^(?:\.\/)?((?:[\w.@+ -]+\/)*[\w.@+ -]+\.[a-zA-Z][\w-]*)(?::([1-9]\d{0,7}))?$/.exec(value)
     if (!parts) continue
     const [, file, line] = parts
-    if (!file || file.split('/').some((p) => p === '..' || p === '.')) continue
+    if (!file || file.split('/').some((p) => !p || p === '..' || p === '.')) continue
     if (!line && !file.includes('/') && !/\.(?:[cm]?[jt]sx?|css|scss|html|json|md|py|rs|go|swift|rb|java|kt|vue|svelte|sh|sql|ya?ml|toml|cpp|h|c)$/i.test(file)) continue
     refs.push({ start: match.index + match[0].indexOf(value), value, file, line: line ? Number(line) : undefined })
   }

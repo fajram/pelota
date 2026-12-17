@@ -37,3 +37,6 @@ shots/
 
 # Launch videos and stills (large; made by scripts in the scratchpad)
 /launch/
+
+# Locally packaged editor extensions
+*.vsix

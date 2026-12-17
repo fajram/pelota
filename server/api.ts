@@ -8,7 +8,7 @@
 //   POST /api/boards   → { op: create | rename | delete, … } → { version }
 //   GET  /api/agents   → { agents: AgentStatus[] }   (which agents are here, connected or not)
 //   POST /api/agents/connect → { id, off? } → { agents }   (connect, or disconnect with off)
-//   GET  /api/dock     → { agents: DockAgent[] }   (agents to drag onto boxes)
+//   GET  /api/dock     → { agents: DockAgent[] }   (available agents and editors)
 //   POST /api/launch   → { agent, box } → { folder, linked }   (open a local agent on a box)
 //   POST /api/files    → { box, name, kind, text | base64, position?, size? } → { node }   (add a file)
 //   POST /api/editor   → { box } or { note, value } (a project file referenced by a post-it)
@@ -25,15 +25,15 @@ import type { Connect, Plugin } from 'vite'
 import { z } from 'zod'
 import { agentStatuses, connectAgent, disconnectAgent, agentsFromPrimer, refreshClaudePlugin } from './connect.ts'
 import { dataFile, mutate, readState, readVersion } from './db.ts'
-import { chooseFolder, dockAgents, dropFolder, launch, openEditor, openFile, revealFile, revealFolder, showTerminal } from './launch.ts'
+import { chooseFolder, connectEditor, dockAgents, editorStatuses, dropFolder, launch, openEditor, openFile, revealFile, revealFolder, showTerminal } from './launch.ts'
 import { makeSample } from './sample.ts'
 import { startsAtLogin, takeAutoNotice } from './login.ts'
 import { prepareCopies, pathOf, putFile, readBytes, renameFile, writeText } from './files.ts'
 import { extOf, IMAGE_MIME } from './folders.ts'
 import { noteLinks } from './links.ts'
+import { activeEditors } from './editorAccess.ts'
 import { postItRefs } from '../src/codeRefs.ts'
 import { applyPatch, boardOp, findBox, findNote, PrimerError } from './ops.ts'
-import { closeTerm, followTerm, getTerm, listTerms, termInput, termResize } from './terminal.ts'
 import { bringBack, archivedOn, archiveCards } from './archive.ts'
 import { contributors } from './contributors.ts'
 import { gitState, keepOutOfGit } from './git.ts'
@@ -125,7 +125,7 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
   try {
     if (req.method === 'GET' && path === '/state') return send(res, 200, { ...readState(), file: dataFile(), root: ROOT })
     if (req.method === 'GET' && path === '/agents') return send(res, 200, { agents: await agentStatuses() })
-    if (req.method === 'GET' && path === '/dock') return send(res, 200, { agents: await dockAgents() })
+    if (req.method === 'GET' && path === '/dock') return send(res, 200, { agents: await dockAgents(), editors: editorStatuses(param('box')) })
     if (req.method === 'GET' && path === '/login-item') return send(res, 200, { on: startsAtLogin(), auto: takeAutoNotice() })
     if (req.method === 'GET' && path.startsWith('/file/')) {
       const got = readBytes(readState(), decodeURIComponent(path.slice(6)))
@@ -148,24 +148,13 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         return onVersion((version) => emit({ version }))
       })
     }
-    if (req.method === 'GET' && path === '/terms') return send(res, 200, { terms: listTerms() })
-    if (req.method === 'GET' && path === '/running') return send(res, 200, { running: await runningAgents() })
+    if (req.method === 'GET' && path === '/running') return send(res, 200, { running: await runningAgents(), editors: activeEditors() })
     if (req.method === 'GET' && path === '/contributors') return send(res, 200, await contributors(readState(), param('canvas')))
     if (req.method === 'GET' && path === '/git') {
       const { box } = findBox(readState(), param('box'))
       return send(res, 200, { state: gitState(box.data.folder) })
     }
     if (req.method === 'GET' && path === '/archive') return send(res, 200, { notes: archivedOn(param('box')) })
-    if (req.method === 'GET' && path === '/term/stream') {
-      // Resolve the session before sending stream headers so a missing tab still gets a JSON 404.
-      let term
-      try {
-        term = getTerm(param('id'))
-      } catch (e) {
-        return send(res, 404, { error: (e as Error).message })
-      }
-      return eventStream(res, (emit) => followTerm(term, emit))
-    }
     if (req.method === 'GET' && path === '/version') {
       ensureWatching()
       return send(res, 200, { version: readVersion() })
@@ -222,28 +211,22 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         await (off ? disconnectAgent(id) : connectAgent(id))
         return send(res, 200, { agents: await agentStatuses() })
       }
+      if (path === '/editor/mcp') {
+        const { editor } = z.object({ editor: z.enum(['VS Code', 'Cursor']) }).strict().parse(body)
+        await connectEditor(editor)
+        return send(res, 200, {})
+      }
       if (path === '/launch') {
-        const o = z.object({ agent: z.enum(['claude-code', 'codex', 'opencode']), box: z.string(), panel: z.object({ cols: z.number(), rows: z.number(), dark: z.boolean().optional() }).optional() }).parse(body)
-        return send(res, 200, await launch(o.agent, o.box, o.panel ? { panel: o.panel } : { terminal: true }))
+        const o = z.object({ agent: z.enum(['claude-code', 'codex', 'opencode']), box: z.string() }).parse(body)
+        return send(res, 200, await launch(o.agent, o.box))
       }
       if (path === '/running/show') {
-        await showTerminal()
+        const target = z.union([
+          z.object({ box: z.string().min(1), agent: z.enum(['Claude Code', 'Codex', 'OpenCode']) }).strict(),
+          z.object({}).strict().transform(() => undefined),
+        ]).parse(body)
+        await showTerminal(target)
         return send(res, 200, {})
-      }
-      if (path === '/term/input') {
-        const { id, data } = z.object({ id: z.string(), data: z.string().max(1_000_000) }).parse(body)
-        termInput(id, data)
-        return send(res, 200, {})
-      }
-      if (path === '/term/resize') {
-        const { id, cols, rows, dark } = z.object({ id: z.string(), cols: z.number(), rows: z.number(), dark: z.boolean().optional() }).parse(body)
-        termResize(id, cols, rows, dark)
-        return send(res, 200, {})
-      }
-      if (path === '/term/close') {
-        const { id } = z.object({ id: z.string() }).parse(body)
-        closeTerm(id)
-        return send(res, 200, { terms: listTerms() })
       }
       if (path === '/sample') {
         const o = z.object({ canvas: z.string().optional(), x: z.number(), y: z.number() }).parse(body)
@@ -267,9 +250,9 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         return send(res, 200, await noteLinks(readState(), op.box, op.files))
       }
       if (path === '/editor') {
-        const op = z.union([z.object({ box: z.string() }), z.object({ note: z.string(), value: z.string() })]).parse(body)
+        const op = z.union([z.object({ box: z.string(), editor: z.enum(['VS Code', 'Cursor']).optional() }), z.object({ note: z.string(), value: z.string() })]).parse(body)
         const state = readState()
-        if ('box' in op) await openEditor(findBox(state, op.box).box.data.folder)
+        if ('box' in op) await openEditor(findBox(state, op.box).box.data.folder, undefined, op.editor)
         else {
           const { node } = findNote(state, op.note)
           const ref = postItRefs(node.data.text).find((r) => r.value === op.value)

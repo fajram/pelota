@@ -1,6 +1,7 @@
 /* UI face: Familjen Grotesk (open source, OFL), bundled from @fontsource-variable/familjen-grotesk. The landing site keeps Du Nord. */
 :root {
   color-scheme: light dark;
+  --meta-size: 10.5px;
   /* tldraw's tokens (packages/editor/editor.css, light theme) */
   --bg: hsl(210, 20%, 98%);
   --card: hsl(0, 0%, 99%);
@@ -72,7 +73,7 @@ button { cursor: pointer; }
 .placeholder { color: var(--ink-3); }
 
 /* ---------- Canvas ---------- */
-.board { position: fixed; inset: 0 var(--panel-w, 0px) 0 0; isolation: isolate; } /* card layers stay under the bars and dialogs */
+.board { position: fixed; inset: 0; isolation: isolate; } /* card layers stay under the bars and dialogs */
 .react-flow {
   --xy-background-color: var(--bg);
   --xy-selection-background-color: var(--accent-soft);
@@ -93,8 +94,6 @@ button { cursor: pointer; }
   font: inherit; font-size: 10.5px; font-weight: 500; /* like a post-it's signature */
   transition: color 120ms, border-color 120ms;
 }
-.ask-agent { white-space: nowrap; font-weight: 400; }
-body:has(.term-view:focus-within) .ask-agent { display: none; }
 .tidy-button:hover { color: var(--ink); border-color: var(--line-2); }
 .react-flow__attribution { background: transparent; opacity: 0.5; }
 
@@ -146,7 +145,7 @@ body:has(.term-view:focus-within) .ask-agent { display: none; }
   align-items: center;
   gap: 5px;
   margin-top: 6px;
-  font-size: 10.5px;
+  font-size: var(--meta-size);
   font-weight: 500;
   color: rgba(29, 27, 22, 0.6);
   white-space: nowrap;
@@ -271,8 +270,11 @@ form.source .button { justify-self: end; }
 .topbar {
   position: fixed;
   top: 14px;
-  left: calc((100% - var(--panel-w, 0px)) / 2);
+  /* A fractional transform can soften the canvas name in WebKit. */
+  left: 50%;
   translate: -50% 0;
+  left: round(nearest, 50%, 1px);
+  translate: round(nearest, -50%, 1px) 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -310,7 +312,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .board-name-wrap.is-editing { display: grid; }
 .board-name-wrap.is-editing > * { grid-area: 1 / 1; }
 .board-name-sizer { visibility: hidden; white-space: pre; }
-.board-switch { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 99px; background: none; color: var(--ink-3); }
+.board-switch { display: grid; place-items: center; width: 30px; align-self: stretch; padding: 0; border: 0; border-radius: 99px; background: none; color: var(--ink-3); }
 .board-switch svg { display: block; }
 .board-switch:hover, .board-switch[aria-expanded='true'] { background: var(--hover); color: var(--ink); }
 /* Every row the same 2px apart, New canvas included, so two hover backgrounds never touch */
@@ -480,7 +482,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 /* ---------- Toast ---------- */
 .toast {
   position: fixed;
-  left: calc((100% - var(--panel-w, 0px)) / 2);
+  left: 50%;
   bottom: 112px;
   translate: -50% 0;
   display: flex;
@@ -578,11 +580,10 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 }
 .folder-badge:hover, .folder-badge[aria-expanded='true'] { background: var(--hover); color: var(--ink); }
 .board-where { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: none; }
-.board-where .button.small { min-width: 0; height: 26px; padding: 0 10px; font-size: 12px; }
+.board-where .button.small { min-width: 0; height: 26px; padding: 0 10px 1px; font-size: 12px; }
 .folder-badge.is-missing { width: auto; color: #e5484d; font-size: 11px; white-space: nowrap; }
 .folder-wrap { position: relative; flex: none; }
 .menu.folder-menu { position: fixed; bottom: auto; min-width: 220px; max-width: 320px; z-index: 40; display: grid; }
-.menu-path { padding: 6px 10px 8px; font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); overflow-wrap: anywhere; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .folder-menu .danger { color: #e5484d; }
 .chip.add-folder { opacity: 0; transition: opacity 120ms; }
 .primer:hover .chip.add-folder, .chip.add-folder:focus-visible { opacity: 1; }
@@ -597,7 +598,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 
 /* ---------- Board bar extras ---------- */
 /* Pelota's server isn't reachable: said under the top bar, and the agents can't be opened. */
-.offline { position: fixed; top: 72px; left: calc((100% - var(--panel-w, 0px)) / 2); translate: -50% 0; margin: 0; z-index: 15; font-size: 12px; color: #e5484d; white-space: nowrap; pointer-events: none; }
+.offline { position: fixed; top: 72px; left: 50%; translate: -50% 0; margin: 0; z-index: 15; font-size: 12px; color: #e5484d; white-space: nowrap; pointer-events: none; }
 .loading { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; color: var(--ink-3); }
 
 .button.primary { border-color: var(--accent); background: var(--accent); color: white; min-width: 92px; }
@@ -610,24 +611,13 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .board-agents svg { margin-left: auto; color: var(--ink-3); }
 .folder-menu > div:hover > .board-agents[aria-expanded="true"] { background: var(--hover); }
 .board-agents:disabled { opacity: .4; cursor: default; }
-.menu.agent-menu { position: fixed; width: 196px; bottom: auto; z-index: 40; max-height: calc(100vh - 16px); overflow: auto; }
+.menu.agent-menu { position: fixed; width: 218px; bottom: auto; z-index: 40; max-height: calc(100vh - 16px); overflow: auto; }
 .agent-menu [role="menuitem"] { gap: 5px; }
-.agent-menu [aria-hidden] { display: flex; }
-.agent-menu small { margin-left: auto; color: var(--ink-3); }
+.agent-menu .agent-active { color: #238552; }
+@media (prefers-color-scheme: dark) { .agent-menu .agent-active { color: #56c98c; } }
+.git-note, .agent-menu small { color: var(--ink-3); font-size: var(--meta-size); font-weight: 500; }
+.agent-menu small { margin-left: auto; }
 .agent-menu .agent-problem { color: #e5484d; }
-.agent-menu button + .menu-heading { border-top: 1px solid var(--line); padding-top: 8px; }
-.menu-heading { margin: 4px 8px 4px; font-size: 11.5px; font-weight: 600; color: var(--ink-3); }
-.menu .menu-check { margin-left: auto; color: var(--accent); }
-.menu-note { margin: 6px 8px 4px; font-size: 11.5px; color: var(--ink-3); }
-/* Who has worked in a box (from signed post-its) */
-.box-agents { display: flex; flex: none; }
-.box-agent { display: flex; position: relative; }
-.box-agent + .box-agent { margin-left: -5px; }
-.box-agent + .box-agent .avatar.tiny { box-shadow: 0 0 0 2px var(--card-2); }
-/* Running in the board's folder right now: a small green dot on its icon */
-.box-agent.is-running { margin-right: 3px; }
-.box-agent.is-running::after { content: ''; position: absolute; right: -3px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%; background: #30a46c; box-shadow: 0 0 0 1.5px var(--card); }
-
 /* ---------- Files (text, AGENTS.md, conversations, images) ---------- */
 .react-flow__node-file, .react-flow__node-drawing { border-radius: 12px; }
 .file-card {
@@ -671,7 +661,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
   -webkit-box-orient: vertical;
 }
 .file-preview.is-empty { color: var(--ink-3); }
-.file-card footer { display: flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 500; color: var(--ink-3); white-space: nowrap; }
+.file-card footer { display: flex; align-items: center; gap: 5px; font-size: var(--meta-size); font-weight: 500; color: var(--ink-3); white-space: nowrap; }
 .file-card footer .avatar.tiny { width: 14px; height: 14px; font-size: 6.5px; }
 .file-card.kind-image { padding: 0; background: none; border: 0; box-shadow: none; overflow: visible; }
 .file-card.kind-image:hover { box-shadow: none; }
@@ -754,7 +744,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .feedback svg { flex: none; display: block; }
 .zoom {
   position: fixed;
-  right: calc(16px + var(--panel-w, 0px));
+  right: 16px;
   bottom: 16px;
   display: flex;
   align-items: center;
@@ -788,14 +778,15 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 /* ---------- tldraw look: radii, shadows, type ---------- */
 /* Panels: rounded rectangles (11px), tldraw's panel shadow, no border */
 .board-bar, .toolbar, .zoom { border-radius: var(--r-panel); border: 0; background: var(--card); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: var(--shadow-lg); }
-.toolbar, .zoom { padding: 4px; gap: 0; }
+.toolbar { padding: 4px; }
+.zoom { padding: 4px; gap: 0; }
 .toolbar button, .zoom button, .board-name, .board-switch { border-radius: var(--r-button); }
 .toolbar button { position: relative; width: 40px; height: 40px; padding: 0; justify-content: center; color: var(--ink); }
 /* Tooltips: black, after a short pause (tldraw style), below the toolbar. */
 .tip {
   position: absolute; left: 50%; transform: translate(-50%, 0);
   display: flex; align-items: center; gap: 8px; white-space: nowrap;
-  padding: 5px 8px; border-radius: 6px; background: #1d1d1f; color: #fff;
+  padding: 5px 8px 6px; border-radius: 6px; background: #000; color: #fff;
   font-size: 12px; font-weight: 500; line-height: 16px; letter-spacing: 0;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
   opacity: 0; pointer-events: none; z-index: 60;
@@ -816,7 +807,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .source:hover > .tip { opacity: 1; transform: translate(-50%, 0); transition-delay: 250ms; }
 .react-flow__node:has(> .source:hover) { z-index: 999999 !important; }
 .react-flow__node.dragging .source > .tip { display: none; }
-@media (prefers-color-scheme: dark) { .tip { background: #000; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.4); } }
+@media (prefers-color-scheme: dark) { .tip { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.4); } }
 .toolbar button:hover, .zoom button:hover, .board-switch:hover { background: var(--hover); }
 .toolbar button.is-on, .toolbar button.is-on:hover { background: var(--accent); color: #fff; }
 .board-name { font-size: 13px; font-weight: 600; }
@@ -902,10 +893,6 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .agent-dot.is-contributor { background: #888d91; }
 /* Dark file cards: #333 would vanish, so the light ink; post-its stay yellow, so #333 there. */
 @media (prefers-color-scheme: dark) { .file-card .agent-dot.is-you { background: var(--ink); } }
-.box-agents { align-items: center; gap: 4px; }
-.box-agents .avatar.agent-dot.tiny { width: 12px; height: 12px; margin-inline: 0; }
-.box-agents .box-agent:has(.agent-dot) { margin-left: 0; }
-.box-agents .box-agent .avatar.agent-dot.tiny { box-shadow: none; }
 
 
 /* What changed since you last looked (seen.ts): a small blue triangle in the card's top-right corner
@@ -947,60 +934,20 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .diagram svg { width: 100% !important; height: 100% !important; max-width: 100% !important; }
 .diagram.is-loading { opacity: 0; }
 
-/* ---------- Agents panel (beside the canvas) ---------- */
-/* Light with the app, dark with the app (TermView picks the terminal's matching colours). */
-.term-panel {
-  --t-bg: #ffffff; --t-line: #e4e4e7; --t-tab: var(--bg); /* the active tab: the canvas's colour */ --t-ink: #18181b; --t-ink-2: #52525b; --t-ink-3: #a1a1aa; --t-hover: #e4e4e7;
-  position: fixed; top: 0; right: 0; bottom: 0; z-index: 20;
-  display: flex; flex-direction: column;
-  background: var(--t-bg); color: var(--t-ink);
-  border-left: 1px solid var(--t-line);
-}
-@media (prefers-color-scheme: dark) {
-  .term-panel { --t-bg: #18181b; --t-line: #27272a; --t-tab: var(--bg); --t-ink: #fafafa; --t-ink-2: #a1a1aa; --t-ink-3: #71717a; --t-hover: #3f3f46; }
-}
-.term-resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 1; }
-.term-tabs {
-  /* tabs fill the bar's height from its left edge, square */
-  display: flex; align-items: stretch; gap: 0; height: 40px; padding: 0;
-  border-bottom: 1px solid var(--t-line); overflow-x: auto; flex: none;
-}
-.term-tab {
-  display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 240px; padding: 0 6px 0 12px; font-size: 12px; color: var(--t-ink-2); cursor: default; user-select: none;
-}
-.term-tab:hover { color: var(--t-ink); }
-.term-tab.is-active { background: var(--t-tab); color: var(--t-ink); }
-.term-tab-name { font-weight: 600; white-space: nowrap; }
-.term-tab-board { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t-ink-3); }
-.term-tab.is-exited .term-tab-name { color: var(--t-ink-3); font-weight: 500; }
-.term-tab-close, .term-hide {
-  display: grid; place-items: center; flex: none; margin: auto 0; padding: 0;
-  border: 0; border-radius: 50%; background: none; color: var(--t-ink-3);
-}
-.term-tab-close:hover, .term-hide:hover { background: var(--hover); color: var(--t-ink); } /* the nav's hover */
-.term-tab:has(+ .term-hide) { margin-right: 6px; }
-.term-hide { margin-left: auto; margin-right: 6px; width: 28px; height: 28px; }
-.term-tab-close { width: 18px; height: 18px; }
-.term-tab-close svg, .term-hide svg { display: block; }
-.term-body { position: relative; flex: 1; min-height: 0; }
-.term-view { position: absolute; inset: 10px 4px 6px 12px; }
-/* A hidden tab stays laid out, so its terminal keeps its size and scrolling while output arrives */
-.term-view[hidden] { display: block; visibility: hidden; pointer-events: none; }
-.term-view { --vscode-scrollbar-shadow: transparent; } /* no shadow under the top line when scrolled */
-/* xterm.js draws its own slim scrollbar, only while there's something to scroll: hide the browser's */
-.term-view .xterm-viewport { scrollbar-width: none; }
-.term-view .xterm-viewport::-webkit-scrollbar { display: none; }
-/* Slim the thumb without shrinking its drag target. */
-.term-view .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider { box-sizing: border-box; border-inline: 3px solid transparent; background-clip: padding-box !important; }
-.panel-reopen {
-  position: fixed; right: 16px; top: 23px; z-index: 15; height: 30px; /* centred on the top bar */ padding: 0 12px 1px; /* text sits optically centred */
+.running-agents {
+  display: flex; align-items: center; gap: 4px;
+  position: fixed; right: 16px; top: 23px; z-index: 15; height: 30px; /* centred on the top bar */ padding: 0 12px 2px; /* text sits optically centred */
   border: 0; border-radius: 99px; background: var(--card); box-shadow: var(--shadow-lg); /* the top bar's edge */
   color: var(--ink-2); font: inherit; font-size: 12px; font-weight: 500;
 }
-.panel-reopen:hover { color: var(--ink); }
+.running-agents::before {
+  content: ''; width: 14px; height: 14px; background: currentColor;
+  mask: url('/lucide/terminal.svg') center / contain no-repeat;
+}
+.running-agents:hover { color: var(--ink); }
 /* The chrome's tooltip, below the pill and right-aligned (it sits at the screen's edge); a line per agent */
-.panel-reopen .tip { top: calc(100% + 8px); left: auto; right: 0; transform: translate(0, -2px); white-space: pre; text-align: left; }
-.panel-reopen:is(:hover, :focus-visible) > .tip { opacity: 1; transform: translate(0, 0); transition-delay: 250ms; }
+.running-agents .tip { top: calc(100% + 8px); left: auto; right: 0; transform: translate(0, -2px); white-space: pre; text-align: left; }
+.running-agents:is(:hover, :focus-visible) > .tip { opacity: 1; transform: translate(0, 0); transition-delay: 250ms; }
 
 .copy-preview { position: fixed; inset: 0; z-index: 1000; opacity: .8; }
 .copy-preview, .copy-preview * { pointer-events: none !important; }
@@ -1104,14 +1051,12 @@ body.copying, body.copying * { cursor: copy !important; }
 form.source .source-hint { margin: -2px 0 0; font-size: 11.5px; line-height: 1.35; color: var(--ink-3); }
 
 .menu.folder-menu { width: 264px; min-width: 0; max-width: none; }
-.folder-menu .menu-path { border-bottom: 0; margin-bottom: 0; direction: rtl; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 .tip.is-floating { max-width: min(720px, 90vw); overflow-wrap: anywhere; }
-.tip.is-floating.is-above { translate: 0 -100%; }
 /* Its git switch: a label and a switch on one line, and under them what the switch's position means */
 .menu button.git-switch { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 12px; text-align: left; }
 .menu button.git-switch:disabled { cursor: default; background: none; }
 .menu button.git-switch:disabled .git-switch-label { color: var(--ink-3); }
-.git-note { grid-column: 1 / -1; font-size: 11.5px; line-height: 1.4; color: var(--ink-3); white-space: pre-line; }
+.git-note { grid-column: 1 / -1; line-height: 1.4; white-space: pre-line; }
 .switch { position: relative; width: 26px; height: 16px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 22%, transparent); transition: background 0.15s; }
 .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 25%); transition: translate 0.15s; }
 [aria-checked='true'] > .switch { background: var(--accent); }

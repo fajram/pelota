@@ -10,12 +10,10 @@ import type { PrimerNode as PrimerNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
 import { BoardAgents } from '../components/BoardAgents'
 import { BoardMore } from '../components/BoardMore'
-import { changedLine, useRunning } from '../running'
+import { useRunning } from '../running'
 import { boardGit, chooseFolder, keepOutOfGit, openEditor, revealFolder, type GitState } from '../sync'
 import { closeSampleTip, endStartTip, folderName, keepInHome, keptInHome, sampleTipClosed, startTipDone } from '../util'
 import { MoreIcon } from '../components/MoreIcon'
-import { AgentIcon } from '../components/AgentIcon'
-import { useFloatingTip } from '../components/FloatingTip'
 
 /**
  * A project box, like a desktop: it is a folder, and the post-its, files (AGENTS.md first),
@@ -24,7 +22,8 @@ import { useFloatingTip } from '../components/FloatingTip'
  */
 /** Where the board stands with git. Pelota never commits it: sharing is the person's own `git add`. */
 const GIT_NOTE: Record<GitState, string> = {
-  none: '',
+  none: 'Choose a Git project\nfolder to enable sharing.',
+  error: 'Couldn’t check Git. Reopen this menu to retry.',
   untracked: 'Commit and push pelota/ to share.\nGit ignores conversations by default.',
   excluded: 'Git ignores this board on this Mac.',
   tracked: 'Board files are staged or tracked.\nGit ignores conversations by default.',
@@ -36,22 +35,8 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   const editing = useStore((s) => s.editingId === id)
   const isDropTarget = useStore((s) => s.dropTargetId === id)
   const choices = useBoardAgents()
-  // Agents that have worked here: those opened on it from this board, and the names signed on its
-  // cards (a string, so it's stable).
-  const signers = useStore((s) =>
-    [...new Set([...(data.agents ?? []), ...s.nodes.flatMap((n) => (n.parentId === id && (n.type === 'idea' || n.type === 'file') && n.data.by ? [n.data.by] : []))])].join('\n'),
-  )
-  // The ones running in its folder right now, each with the files its session has changed
-  const running = useRunning().filter((r) => r.box === id)
-  const agents = [...new Set([...running.map((r) => r.agent), ...(signers ? signers.split('\n') : [])])]
-  const agentsTip = useFloatingTip(
-    [...running.map((r) => `${r.agent} is working here${changedLine(r) ? `: ${changedLine(r)}` : ''}`), ...(signers ? [`Worked on by ${signers.split('\n').join(', ')}`] : [])].join('\n'),
-  )
   const warning = data.missing ? 'Folder missing' : data.conflict ? 'Layout in conflict' : data.newer ? 'Needs a newer Pelota' : null
-  const badgeTip = useFloatingTip(
-    data.missing ? `${data.folder} isn't there anymore` : data.conflict ? `pelota/.board.json or board.canvas in ${data.folder} can't be read, usually a git merge conflict. Fix it in your editor and the board's layout comes back. Nothing is written over it.` : data.newer ? `This board was saved by a newer Pelota. Update (npx pelota@latest) and its layout is saved again; until then, moving cards here isn't kept.` : `Board options\n${data.folder}`,
-  )
-  const pathTip = useFloatingTip(data.folder ?? '', true) // above the path, clear of the menu's items
+  const badgeTip = data.missing ? `${data.folder} isn't there anymore` : data.conflict ? `pelota/.board.json or board.canvas in ${data.folder} can't be read, usually a git merge conflict. Fix it in your editor and the board's layout comes back. Nothing is written over it.` : data.newer ? `This board was saved by a newer Pelota. Update (npx pelota@latest) and its layout is saved again; until then, moving cards here isn't kept.` : `Board options\n${data.folder}`
   // The smallest the box can be: its content must always fit (a string, so it's stable).
   // A board still in Pelota's own folder (~/Pelota) asks where its project lives, until it has cards
   // or the person chose to keep it there.
@@ -62,6 +47,8 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   // The sample board says what to try, until an agent has been opened on it or the person closes that.
   const [tipClosed, setTipClosed] = useState(sampleTipClosed)
   const sampleTip = !!data.sample && !data.agents?.length && !tipClosed
+  const originalTip = useStore(s => sampleTip && s.nodes.some(n => n.parentId === id && n.type === 'idea' &&
+    n.data.by === 'Claude Code' && n.data.text.includes('default tip of 15%')))
   // A new board says what comes next, once: start with the canvas. Shown while the board has no
   // post-its and no agent has worked anywhere on this canvas; closed for good by its ×, or by the
   // first agent (opened, running, or having signed a card).
@@ -96,10 +83,10 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
   const hasFolder = !data.missing && !!data.folder
   const menuOpen = !!folderMenu
   const askGit = () => {
-    if (hasFolder) boardGit(id).then(setGit).catch(() => undefined)
+    if (hasFolder) boardGit(id).then(setGit).catch(() => setGit('error'))
   }
   useEffect(() => {
-    if (hasFolder) boardGit(id).then(setGit).catch(() => undefined)
+    if (hasFolder) boardGit(id).then(setGit).catch(() => setGit('error'))
   }, [id, hasFolder, data.folder, menuOpen])
   const badgeRef = useRef<HTMLButtonElement>(null)
   const menuRef = useCanvasMenu(() => setFolderMenu(null), { open: menuOpen, trigger: badgeRef })
@@ -137,8 +124,10 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
           <p>
             <b>A sample project:</b> a tiny tip calculator in ~/Pelota/{folderName(data.folder)}.
             <br />
-            Change 15% on Claude Code’s post-it to what you’d tip.
-            {choices.some((a) => a.installed) ? ' Choose an agent under ⋯ → Agents and ask it to build the next step.' : ' Double-click the board to add your own post-it.'}
+            {originalTip ? 'Double-click Claude’s post-it and change 15% to what you’d tip.'
+              : choices.some(a => a.installed)
+              ? 'Choose ⋯ → Agents, then ask in Terminal “Build the next step on this board.”'
+              : 'Double-click the board to add your own post-it, or press P to sketch.'}
           </p>
           <button
             className="sample-tip-close"
@@ -198,21 +187,11 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
             {/* An icon each for what changed (with a blue dot), what's pinned and what's archived: there when it has something */}
             <BoardMore box={id} archived={data.archived ?? 0} />
           </span>
-          {agents.length > 0 && (
-            <span className="box-agents" {...agentsTip.props}>
-              {agents.slice(0, 4).map((name) => (
-                <span key={name} className={`box-agent${running.some((r) => r.agent === name) ? ' is-running' : ''}`}>
-                  <AgentIcon name={name} tiny />
-                </span>
-              ))}
-              {agentsTip.tip}
-            </span>
-          )}
           {askWhere && (
             <span className="board-where nodrag">
               <button
                 className="link subtle"
-                title={`Keep it in ${data.folder || '~/Pelota'}`}
+                data-tip={`Keep it in ${data.folder || '~/Pelota'}`}
                 onClick={() => {
                   keepInHome(id)
                   setKept(true)
@@ -220,7 +199,7 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
               >
                 Keep in ~/Pelota
               </button>
-              <button className="button primary small" onClick={pick} title="Put this board in your project's folder, next to its code">
+              <button className="button primary small" onClick={pick} data-tip="Put this board in your project's folder, next to its code">
                 Choose folder…
               </button>
             </span>
@@ -230,33 +209,19 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
               <button
                 ref={badgeRef}
                 className={`nodrag folder-badge${warning ? ' is-missing' : ''}`}
-                {...(folderMenu ? {} : badgeTip.props)}
-                onPointerEnter={(e) => {
-                  askGit()
-                  if (!folderMenu) badgeTip.props.onPointerEnter(e)
-                }}
+                data-tip={folderMenu ? undefined : badgeTip}
+                onPointerEnter={askGit}
                 aria-label={warning ?? 'Board options'}
                 aria-description={data.folder}
                 aria-haspopup="menu"
                 aria-expanded={!!folderMenu}
-                onClick={() => {
-                  badgeTip.hide()
-                  toggleMenu()
-                }}
+                onClick={toggleMenu}
               >
                 {warning ?? <MoreIcon />}
               </button>
-              {!folderMenu && badgeTip.tip}
               {folderMenu &&
                 createPortal(
                   <div ref={menuRef} className="menu folder-menu" role="menu" aria-label="Board options" style={{ left: folderMenu.x, top: folderMenu.y }}>
-                    {data.folder && (
-                      // The end of the path is what tells folders apart: cut it at the front, the whole of it on hover
-                      <span className="menu-path" {...pathTip.props}>
-                        <bdi>{data.folder}</bdi>
-                        {pathTip.tip}
-                      </span>
-                    )}
                     {!data.missing && data.folder && (
                       <BoardAgents boxId={id} agents={choices} close={() => setFolderMenu(null)} />
                     )}
@@ -292,14 +257,14 @@ export function PrimerNode({ id, data, selected }: NodeProps<PrimerNodeType>) {
                         Add MCP server…
                       </button>
                     )}
-                    {!data.missing && git !== 'none' && (
+                    {!data.missing && (
                       // One switch, with a line under it on what its position means. It can't be moved when
                       // the board is committed, or when the project's own ignore rules keep it out.
                       <button
                         role="menuitemcheckbox"
                         className="git-switch"
                         aria-checked={git === 'untracked' || git === 'tracked'}
-                        disabled={git === 'tracked' || git === 'ignored'}
+                        disabled={git !== 'untracked' && git !== 'excluded'}
                         onClick={() => keepOutOfGit(id, git === 'untracked').then(setGit).catch(fail)}
                       >
                         <span className="git-switch-label">Share through Git</span>

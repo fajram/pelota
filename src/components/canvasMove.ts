@@ -1,11 +1,10 @@
 // "The canvas moved" (scroll, pinch, drag, the zoom buttons), for the menus and lists fixed to the
-// screen: they close, so none follows the view. React Flow's useOnViewportChange holds one listener
-// for the whole canvas (the last component to render takes it), so App listens once and passes it on.
+// screen. App reports each viewport change, including continued trackpad scrolling.
 import { useEffect, useEffectEvent, useRef, type RefObject } from 'react'
 
-const EVENT = 'pelota:canvas-move'
+const listeners = new Set<() => void>()
 
-export const canvasMoved = () => window.dispatchEvent(new Event(EVENT))
+export const canvasMoved = () => listeners.forEach((close) => close())
 
 type MenuOptions = {
   open?: boolean
@@ -26,11 +25,11 @@ export function useCanvasMenu(onClose: () => void, { open = true, trigger, escap
       if (e.key === 'Escape') close()
     }
     const moved = () => close()
-    window.addEventListener(EVENT, moved)
+    listeners.add(moved)
     window.addEventListener('pointerdown', outside)
     if (escape) window.addEventListener('keydown', key)
     return () => {
-      window.removeEventListener(EVENT, moved)
+      listeners.delete(moved)
       window.removeEventListener('pointerdown', outside)
       if (escape) window.removeEventListener('keydown', key)
     }

@@ -3,6 +3,7 @@
 //
 // Tests: PELOTA_LAUNCH_LOG=<file> records what would run instead of running it, and
 // PELOTA_PICK_FOLDER=<path> answers the folder picker.
+import { parse, type ParseError } from 'jsonc-parser'
 import { execFile } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -10,13 +11,15 @@ import { basename, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { allBoxes, boxSources, childrenOf, type BoxRef, type Source } from '../src/model.ts'
 import { agentProblem, claudeConnected, codexConnected, codexHookTrusted, connectAgent, refreshClaudePlugin } from './connect.ts'
+import { sessionDevices, type Running } from './running.ts'
+import { editorAccess } from './editorAccess.ts'
+import { stableCopy } from './login.ts'
 import { mutate, readState, setFolder } from './db.ts'
 import { existingTitle, workspaceRoot } from './folders.ts'
 import { createBox, findBox, PrimerError } from './ops.ts'
-import { openTerm, type TermInfo } from './terminal.ts'
 
 /** An agent in the board menu; `problem` is what went wrong setting it up last time, in plain words. */
-export type DockAgent = { id: AgentId; name: string; installed: boolean; problem?: string }
+export type DockAgent = { id: AgentId; name: string; installed: boolean; configured?: boolean; problem?: string }
 type AgentId = 'claude-code' | 'codex' | 'opencode'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
@@ -34,8 +37,8 @@ const has = async (bin: string) => (await run('sh', ['-c', `command -v ${bin}`])
 export async function dockAgents(): Promise<DockAgent[]> {
   const [claude, codex, opencode] = await Promise.all([has('claude'), has('codex'), has('opencode')])
   return [
-    { id: 'claude-code', name: 'Claude Code', installed: claude, problem: claude ? agentProblem('claude-code') : undefined },
-    { id: 'codex', name: 'Codex', installed: codex, problem: codex ? agentProblem('codex') : undefined },
+    { id: 'claude-code', name: 'Claude Code', installed: claude, configured: claude && claudeConnected(), problem: claude ? agentProblem('claude-code') : undefined },
+    { id: 'codex', name: 'Codex', installed: codex, configured: codex && codexConnected(), problem: codex ? agentProblem('codex') : undefined },
     { id: 'opencode', name: 'OpenCode', installed: opencode },
   ]
 }
@@ -103,20 +106,6 @@ export async function pickFolder(title: string, ask?: string): Promise<string | 
   return r.ok && r.out ? r.out.replace(/\/$/, '') : null // not ok: the person cancelled
 }
 
-/** Where an agent opens: the panel beside the canvas (with its size), or a Terminal window. */
-export type Where = { panel: { cols: number; rows: number; dark?: boolean } } | { terminal: true }
-type Launched = { term?: TermInfo }
-
-/** Run an agent's command in the panel, or in a new Terminal window. */
-async function start(where: Where, info: { box: string; agent: string; title: string }, folder: string, command: string): Promise<Launched> {
-  if ('terminal' in where) {
-    await inTerminal(folder, command)
-    return {}
-  }
-  if (process.env.PELOTA_LAUNCH_LOG) appendFileSync(process.env.PELOTA_LAUNCH_LOG, `panel ${folder} :: ${command}\n`)
-  return { term: openTerm({ ...info, folder, command, ...where.panel }) }
-}
-
 /** Run a shell command in a new Terminal window (via a self-deleting .command file). */
 async function inTerminal(folder: string, command: string) {
   const script = `#!/bin/sh\nrm -f "$0"\ncd ${quote(folder)} || { echo "Pelota: couldn't open ${folder.replace(/["$`\\]/g, '')}"; exit 1; }\nclear\n${command}\n`
@@ -145,9 +134,39 @@ export async function openFile(path: string) {
   if (!(await run('open', [path])).ok) throw new PrimerError(`Couldn't open ${path}.`)
 }
 
-/** Bring Terminal to the front (where agents opened outside the panel run). */
-export async function showTerminal() {
-  if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, 'show Terminal\n')
+// Terminal lists its windows front to back. Match only tabs owned by this board's agent.
+const focusSession = `on run devices
+  if application "Terminal" is not running then return "missing"
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with t in tabs of w
+        if (tty of t) is in devices then
+          set selected of t to true
+          set miniaturized of w to false
+          set index of w to 1
+          activate
+          return "found"
+        end if
+      end repeat
+    end repeat
+  end tell
+  return "missing"
+end run`
+
+export async function showTerminal(target?: Pick<Running, 'box' | 'agent'>) {
+  const log = process.env.PELOTA_LAUNCH_LOG
+  if (target) {
+    const devices = await sessionDevices(target.box, target.agent)
+    if (!devices) throw new PrimerError('This session has ended. Reopen Agents to start a new one.')
+    if (log) return appendFileSync(log, `show Terminal ${target.box} ${target.agent}\n`)
+    if (devices.length) {
+      const result = await run('/usr/bin/osascript', ['-e', focusSession, ...devices])
+      if (!result.ok) throw new PrimerError('Couldn’t select the Terminal tab. Check Automation permissions in System Settings.')
+      if (result.out === 'found') return
+    }
+    throw new PrimerError('No matching tab in Apple Terminal. Check where the agent was started or Option-click to open a new session.')
+  }
+  if (log) return appendFileSync(log, 'show Terminal\n')
   if (!(await run('open', ['-a', 'Terminal'])).ok) throw new PrimerError("Couldn't open Terminal.")
 }
 
@@ -166,8 +185,67 @@ export function projectFile(root: string, name: string) {
   }
 }
 
+const editors = { 'VS Code': ['Visual Studio Code', 'code'], Cursor: ['Cursor', 'cursor'] } as const
+type Editor = keyof typeof editors
+
+function editorApp(editor: Editor) {
+  const [app, bin] = editors[editor]
+  const roots = [join(homedir(), 'Applications'), ...(process.env.PELOTA_LAUNCH_LOG ? [] : ['/Applications'])]
+  // Some Cursor builds ship as Grok Build.app with the same CLI and URL protocol.
+  const names = editor === 'Cursor' ? ['Grok Build', app] : [app]
+  for (const name of names) {
+    for (const dir of roots) {
+      const path = join(dir, name + '.app')
+      const cli = join(path, 'Contents/Resources/app/bin', bin)
+      if (existsSync(cli)) return { path, cli, bin, label: name === 'Grok Build' ? name : editor }
+    }
+  }
+}
+
+// Read only the user-level registration. A configured server may be stopped.
+function editorConfigured(editor: Editor) {
+  const vscode = editor === 'VS Code'
+  const path = join(homedir(), vscode ? 'Library/Application Support/Code/User/mcp.json' : '.cursor/mcp.json')
+  try {
+    const errors: ParseError[] = []
+    const config = parse(readFileSync(path, 'utf8'), errors, { allowTrailingComma: true })
+    const entry = config?.[vscode ? 'servers' : 'mcpServers']?.pelota
+    return errors.length === 0 && typeof entry?.command === 'string' && Array.isArray(entry.args) &&
+      entry.args.some((arg: unknown) => typeof arg === 'string' && basename(arg) === 'pelota-mcp.mjs' && existsSync(arg)) &&
+      (!entry.command.startsWith('/') || existsSync(entry.command))
+  } catch {
+    return false
+  }
+}
+
+export const editorStatuses = (box = '') => (Object.keys(editors) as Editor[]).map(name => {
+  const app = editorApp(name)
+  const label = app?.label ?? (name === 'Cursor' ? 'Grok Build' : name)
+  return { name, label, access: editorAccess(name, box), status: !app ? 'missing' : editorConfigured(name) ? 'configured' : 'available' }
+})
+
+/** Hand the editor its own install prompt. Only Pelota supplies the executable and arguments. */
+export async function connectEditor(editor: Editor) {
+  const app = editorApp(editor)
+  if (!app) throw new PrimerError(`Install ${editor} in Applications and try again.`)
+  const { root } = stableCopy()
+  const server = join(root, 'plugin/server/pelota-mcp.mjs')
+  if (!existsSync(server)) throw new PrimerError('Pelota’s MCP server is missing. Reinstall Pelota and try again.')
+  // Finder-launched editors may have no Node on PATH. The Mac build carries its own.
+  const config = { command: process.execPath, args: [server] }
+  const url = editor === 'VS Code'
+    ? 'vscode:mcp/install?' + encodeURIComponent(JSON.stringify({ name: 'pelota', ...config }))
+    : 'cursor://anysphere.cursor-deeplink/mcp/install?name=pelota&config=' +
+      encodeURIComponent(Buffer.from(JSON.stringify(config)).toString('base64'))
+  const log = process.env.PELOTA_LAUNCH_LOG
+  if (log) return appendFileSync(log, `editor-mcp ${url}\n`)
+  if (!(await run('/usr/bin/open', ['-a', app.path, url])).ok) {
+    throw new PrimerError(`Couldn't open MCP setup. Update ${app.label} and try again.`)
+  }
+}
+
 /** Use the app's bundled CLI so no shell integration or extension is needed. */
-export async function openEditor(folder: string, ref?: { file: string; line?: number }) {
+export async function openEditor(folder: string, ref?: { file: string; line?: number }, selected?: Editor) {
   const root = realpathSync(folder)
   let args = [root]
   if (ref) {
@@ -176,20 +254,17 @@ export async function openEditor(folder: string, ref?: { file: string; line?: nu
     args = ref.line ? ['--goto', `${target}:${ref.line}`] : [target]
   }
 
-  const apps = [['Visual Studio Code', 'code'], ['Cursor', 'cursor']] as const
   const preferCursor = /(?:^|\/)cursor(?:\s|$)/i.test(process.env.VISUAL || process.env.EDITOR || '')
   const log = process.env.PELOTA_LAUNCH_LOG
-  const roots = [join(homedir(), 'Applications'), ...(log ? [] : ['/Applications'])]
-  for (const [app, bin] of preferCursor ? [...apps].reverse() : apps) {
-    for (const dir of roots) {
-      const cli = join(dir, app + '.app', 'Contents/Resources/app/bin', bin)
-      if (!existsSync(cli)) continue
-      if (log) return appendFileSync(log, `editor ${JSON.stringify([bin, ...args])}\n`)
-      if ((await run(cli, args)).ok) return
-      throw new PrimerError(`Couldn't open ${app}. Try opening it from Applications.`)
-    }
+  const order: Editor[] = selected ? [selected] : preferCursor ? ['Cursor', 'VS Code'] : ['VS Code', 'Cursor']
+  for (const editor of order) {
+    const app = editorApp(editor)
+    if (!app) continue
+    if (log) return appendFileSync(log, `editor ${JSON.stringify([app.bin, ...args])}\n`)
+    if ((await run(app.cli, args)).ok) return
+    throw new PrimerError(`Couldn't open ${app.label}. Try opening it from Applications.`)
   }
-  throw new PrimerError('Install VS Code or Cursor in Applications to open this in an editor.')
+  throw new PrimerError('Install VS Code or Grok Build in Applications to open this in an editor.')
 }
 
 /** Show a folder in Finder. */
@@ -226,7 +301,7 @@ function offerSetup({ board, box }: BoxRef): boolean {
 
 const invitation = 'Ask me if I want a few post-its on my Pelota board showing what this project does and where to start in the code. Wait for my answer.'
 
-export async function launch(agent: AgentId, boxId: string, where: Where = { terminal: true }): Promise<{ folder: string; linked: boolean; connected?: boolean } & Launched> {
+export async function launch(agent: AgentId, boxId: string): Promise<{ folder: string; linked: boolean; connected?: boolean }> {
   if (process.platform !== 'darwin' && !process.env.PELOTA_LAUNCH_LOG) {
     throw new PrimerError('Opening agents from the canvas works on macOS for now.')
   }
@@ -246,11 +321,11 @@ export async function launch(agent: AgentId, boxId: string, where: Where = { ter
   const pre = warn ? `${warn}\n` : ''
   if (agent === 'opencode') {
     // Scope the MCP connection to this process. Leave the user's OpenCode files alone.
-    const prompt = 'Use pelota_get_board for the current folder. ' + (first ? invitation : 'Summarize the board briefly and wait for me.')
+    const prompt = 'Use pelota_get_board for the current folder. ' + (first ? invitation : 'If there are changes since your last session, say what changed and who changed it. Otherwise briefly summarize the board. Wait for me.')
     const command = `${pre}PELOTA_BOX=${quote(boxId)} ${args} opencode --prompt ${quote(prompt)}`
-    const got = await start(where, { box: boxId, agent: 'OpenCode', title }, folder, command)
+    await inTerminal(folder, command)
     opened(boxId, 'OpenCode')
-    return { folder, linked, ...got }
+    return { folder, linked }
   }
   if (agent === 'claude-code') {
     // The plugin's session hook loads the box (PELOTA_BOX wins over the folder link). Not
@@ -263,9 +338,9 @@ export async function launch(agent: AgentId, boxId: string, where: Where = { ter
       await connectAgent('claude-code')
       connected = true
     }
-    const got = await start(where, { box: boxId, agent: 'Claude Code', title }, folder, `${pre}PELOTA_BOX=${quote(boxId)} claude${args}${first ? ' ' + quote(invitation) : ''}`)
+    await inTerminal(folder, `${pre}PELOTA_BOX=${quote(boxId)} claude${args}${first ? ' ' + quote(invitation) : ''}`)
     opened(boxId, 'Claude Code')
-    return { folder, linked, connected, ...got }
+    return { folder, linked, connected }
   }
   // Codex not connected yet (never, or its config was reset): connect it now, so sessions started
   // outside Pelota load boards too.
@@ -292,18 +367,14 @@ export async function launch(agent: AgentId, boxId: string, where: Where = { ter
     `Once you're working on a request, keep the board's post-its current.`,
   ].join(' ')
   const config = [`mcp_servers.pelota.command="sh"`, `mcp_servers.pelota.args=${JSON.stringify([RUN, MCP])}`, `developer_instructions=${JSON.stringify(instructions)}`]
-  // In the panel, a quieter screen like Claude Code's: no tips, animations or update notices. Codex
-  // stays on a screen of its own and scrolls its history itself: inline (--no-alt-screen) it draws
-  // its bottom bar over its replies in the panel.
-  if ('panel' in where) config.push('tui.show_tooltips=false', 'tui.animations=false', 'check_for_update_on_startup=false')
   const primer = config.map((c) => ` -c ${quote(c)}`).join('')
   const message = first ? invitation : quiet ? '' : `Load the Pelota board “${title}”.`
   const prompt = message ? ' ' + quote(message) : ''
   // After Codex exits, save the conversation into the box (Codex has no session hooks).
   const importer = `sh ${quote(RUN)} ${quote(IMPORTER)} ${quote(boxId)} "$started"`
-  const got = await start(where, { box: boxId, agent: 'Codex', title }, folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args}${prompt}\n${importer}`)
+  await inTerminal(folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args}${prompt}\n${importer}`)
   opened(boxId, 'Codex')
-  return { folder, linked, connected, ...got }
+  return { folder, linked, connected }
 }
 
 // ---------- A folder dropped on the canvas ----------

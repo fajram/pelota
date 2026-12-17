@@ -9,7 +9,6 @@ import { changesIn } from '../seen'
 import { isPinned, useStore } from '../store'
 import { ArchiveList } from './ArchiveList'
 import { CardList } from './CardList'
-import { useFloatingTip } from './FloatingTip'
 
 type Kind = 'changes' | 'pinned' | 'archived'
 type Open = { what: Kind; x: number; y: number } | null
@@ -17,30 +16,25 @@ type Open = { what: Kind; x: number; y: number } | null
 /** `word` is what it holds ("3 changes"), empty when nothing: the icon is lighter then, and its list says so. */
 function HeadIcon({ kind, word, tip: tipText, open, setOpen, children }: { kind: Kind; word: string; tip: string; open: Open; setOpen: (o: Open) => void; children: ReactNode }) {
   const button = useRef<HTMLButtonElement>(null)
-  const tip = useFloatingTip(tipText)
   const mine = open?.what === kind
   return (
-    <>
-      <button
-        ref={button}
-        className={`head-icon ${word ? `${kind}-count${kind === 'changes' ? ' has-new' : ''}` : 'is-empty'} nodrag`}
-        aria-label={word || tipText}
-        data-kind={kind}
-        aria-expanded={mine}
-        {...tip.props}
-        // Its own list is closed by this press, not by the list seeing a press outside it and then opened again
-        onPointerDown={(e) => mine && e.stopPropagation()}
-        onClick={() => {
-          tip.hide()
-          const r = button.current?.getBoundingClientRect()
-          setOpen(mine || !r ? null : { what: kind, x: r.left, y: r.bottom + 6 })
-        }}
-      >
-        {children}
-        {word && <span className="count-word">{word}</span>}
-      </button>
-      {!mine && tip.tip}
-    </>
+    <button
+      ref={button}
+      className={`head-icon ${word ? `${kind}-count${kind === 'changes' ? ' has-new' : ''}` : 'is-empty'} nodrag`}
+      aria-label={word || tipText}
+      data-kind={kind}
+      aria-expanded={mine}
+      data-tip={mine ? undefined : tipText}
+      // Its own list is closed by this press, not by the list seeing a press outside it and then opened again
+      onPointerDown={(e) => mine && e.stopPropagation()}
+      onClick={() => {
+        const r = button.current?.getBoundingClientRect()
+        setOpen(mine || !r ? null : { what: kind, x: r.left, y: r.bottom + 6 })
+      }}
+    >
+      {children}
+      {word && <span className="count-word">{word}</span>}
+    </button>
   )
 }
 

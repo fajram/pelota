@@ -1,6 +1,6 @@
 import { useReactFlow, useViewport } from '@xyflow/react'
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
-import { pathOf, type Pt } from '../sketch'
+import { pathOf, straightLine, type Pt } from '../sketch'
 
 /**
  * Draw on the canvas. Strokes are kept in canvas coordinates while the pencil is on; when it's
@@ -13,6 +13,7 @@ export function PencilLayer({ onDone, ref }: { onDone: (strokes: Pt[][]) => void
   const { x, y, zoom } = useViewport()
   const [strokes, setStrokes] = useState<Pt[][]>([])
   const live = useRef<Pt[] | null>(null)
+  const straight = useRef(false)
   const all = useRef<Pt[][]>([])
   const undone = useRef<Pt[][]>([])
   // The pencil owns both shortcuts until it is put away. Undoing mid-stroke
@@ -47,6 +48,7 @@ export function PencilLayer({ onDone, ref }: { onDone: (strokes: Pt[][]) => void
         if (e.button !== 0 || !e.isPrimary) return
         undone.current = []
         e.currentTarget.setPointerCapture(e.pointerId)
+        straight.current = e.shiftKey
         live.current = [at(e)]
         setStrokes([...all.current, live.current])
       }}
@@ -55,7 +57,8 @@ export function PencilLayer({ onDone, ref }: { onDone: (strokes: Pt[][]) => void
         const p = at(e)
         const last = live.current[live.current.length - 1]!
         if (Math.hypot(p.x - last.x, p.y - last.y) < 1.5 / zoom) return
-        live.current = [...live.current, p]
+        straight.current ||= e.shiftKey
+        live.current = straight.current ? straightLine(live.current[0]!, p) : [...live.current, p]
         setStrokes([...all.current, live.current])
       }}
       onPointerCancel={() => {
@@ -64,6 +67,7 @@ export function PencilLayer({ onDone, ref }: { onDone: (strokes: Pt[][]) => void
       }}
       onPointerUp={(e) => {
         if (!e.isPrimary) return
+        if (live.current && straight.current) live.current = straightLine(live.current[0]!, at(e))
         if (live.current) all.current = [...all.current, live.current]
         live.current = null
         setStrokes(all.current)

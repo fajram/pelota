@@ -1,4 +1,4 @@
-// Which agents are running on the boards right now, in the panel or in Terminal windows: Claude
+// Which agents are running on the boards right now, in project folders: Claude
 // Code and Codex processes whose working folder is a board's folder (or inside it). Read from the
 // system (ps, then lsof for their folders), so agents started by hand in a board's folder count too.
 import { execFile } from 'node:child_process'
@@ -7,17 +7,30 @@ import { basename } from 'node:path'
 import type { StoredNode } from '../src/model.ts'
 import { readState } from './db.ts'
 import { sessionsIn } from './session.ts'
-import { panelPids } from './terminal.ts'
 
 /** `changed`: the files its session's turns changed, from the session hooks (most recent session of that agent there). */
-export type Running = { box: string; title: string; agent: 'Claude Code' | 'Codex' | 'OpenCode'; inPanel: boolean; changed: string[] }
+export type Running = { box: string; title: string; agent: 'Claude Code' | 'Codex' | 'OpenCode'; changed: string[] }
 
 const AGENTS: Record<string, Running['agent']> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' }
 
 const output = (cmd: string, args: string[]) =>
   new Promise<string>((done) => execFile(cmd, args, { timeout: 3000, maxBuffer: 4_000_000 }, (_e, out) => done(String(out ?? ''))))
 
+type Session = Running & { pid: number }
+
 export async function runningAgents(): Promise<Running[]> {
+  return (await sessions()).map(({ box, title, agent, changed }) => ({ box, title, agent, changed }))
+}
+
+// Resolve the live processes again on click. Never accept a PID or terminal device from the client.
+export async function sessionDevices(box: string, agent: Running['agent']) {
+  const matches = (await sessions()).filter(s => s.box === box && s.agent === agent)
+  if (!matches.length) return null
+  const rows = await output('ps', ['-o', 'tty=', '-p', matches.map(s => s.pid).join(',')])
+  return rows.trim().split(/\s+/).filter(tty => /^ttys?\d+$/.test(tty)).map(tty => '/dev/' + tty)
+}
+
+async function sessions(): Promise<Session[]> {
   if (process.platform !== 'darwin') return []
   // Every process with its parent, and the ones whose program is claude or codex.
   const parent = new Map<number, number>()
@@ -58,13 +71,9 @@ export async function runningAgents(): Promise<Running[]> {
       return { box, folder: box.data.folder }
     }
   })
-  const panel = new Set(panelPids())
-  const inPanel = (p: number) => {
-    for (let at = p, hops = 0; at > 1 && hops < 30; at = parent.get(at) ?? 0, hops++) if (panel.has(at)) return true
-    return false
-  }
+  folders.sort((a, b) => b.folder.length - a.folder.length)
   // An agent's own helpers are claude processes too: count only the outermost one in each folder.
-  const out: Running[] = []
+  const out: Session[] = []
   for (const [p, agent] of agents) {
     const dir = cwd.get(p)
     if (!dir) continue
@@ -79,7 +88,7 @@ export async function runningAgents(): Promise<Running[]> {
     } catch {
       // only for the tooltip
     }
-    out.push({ box: box.id, title: box.data.title || 'Untitled', agent, inPanel: inPanel(p), changed })
+    out.push({ pid: p, box: box.id, title: box.data.title || 'Untitled', agent, changed })
   }
   return out
 }

@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { editorAgent } from '../editorAgent'
 import { agentColor, initials } from '../util'
 
 // Claude's spark (Simple Icons, CC0) for Claude Code; Codex's mark from LobeHub's icon set
@@ -37,13 +38,14 @@ const CodexMark = () => {
  * two, initials in a colored circle for anyone else (another tool that signed a post-it).
  */
 export function AgentIcon({ name, tiny }: { name: string; tiny?: boolean }) {
+  const editor = editorAgent(name)
   const key = name.toLowerCase()
   const size = tiny ? ' tiny' : ''
   const known = key === 'claude code' || key === 'codex' || key === 'opencode'
   // The person: a plain black dot (cards with no agent's signature were made or last edited by them).
-  if (key === 'you' && tiny) return <span className="avatar tiny agent-dot is-you" title="You" role="img" aria-label="You" />
-  if (known && tiny) {
-    return <span className="avatar tiny agent-dot" style={{ background: agentColor(name) }} title={name} role="img" aria-label={name} />
+  if (key === 'you' && tiny) return <span className="avatar tiny agent-dot is-you" role="img" aria-label="You" />
+  if (tiny && (known || editor)) {
+    return <span className="avatar tiny agent-dot" style={{ background: agentColor(editor ?? name) }} role="img" aria-label={name} />
   }
   if (key === 'claude code') {
     return (
@@ -60,7 +62,7 @@ export function AgentIcon({ name, tiny }: { name: string; tiny?: boolean }) {
     )
   }
   return (
-    <span className={`avatar${size}`} style={{ background: agentColor(name) }}>
+    <span className={`avatar${size}`} style={{ background: agentColor(editor ?? name) }}>
       {initials(name)}
     </span>
   )

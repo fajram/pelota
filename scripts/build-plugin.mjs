@@ -14,6 +14,8 @@ for (const [input, file] of [
   ['server/serve.ts', 'bin/pelota.mjs'],
 ]) {
   const banner = file.startsWith('bin/') ? '#!/usr/bin/env node' : undefined
-  await build({ input, platform: 'node', output: { file, format: 'esm', minify: false, banner }, logLevel: 'warn' })
+  // The parser's UMD entry leaves relative require calls in a standalone bundle.
+  const resolve = { alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' } }
+  await build({ input, platform: 'node', resolve, output: { file, format: 'esm', minify: false, banner }, logLevel: 'warn' })
   console.log('built', file)
 }

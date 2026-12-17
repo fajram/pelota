@@ -31,7 +31,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
 
   if (data.kind === 'image') {
     return (
-      <div className={classes} onDoubleClick={open} title={data.name}>
+      <div className={classes} onDoubleClick={open} data-tip={data.name}>
         <ChangedMark id={id} />
         {data.pinned && <PinMark />}
         <NodeResizer isVisible={selected} onResizeStart={() => useStore.getState().checkpoint()} keepAspectRatio minWidth={60} minHeight={40} lineClassName="resize-line" handleClassName="resize-handle" />
@@ -47,7 +47,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileNodeType>) {
       openFile(id).catch((err: Error) => useStore.getState().showToast(err.message, { tone: 'error' }))
     }
     return (
-      <div className={classes} onDoubleClick={openIt} title={`${data.name}: double-click to open`}>
+      <div className={classes} onDoubleClick={openIt} data-tip={`${data.name}: double-click to open`}>
         <ChangedMark id={id} />
         {data.pinned && <PinMark />}
         {!data.guide && <CardMenu id={id} selected={selected} pinned={data.pinned} onEdit={() => void openFile(id).catch((err: Error) => useStore.getState().showToast(err.message, { tone: 'error' }))} editLabel="Open" />}

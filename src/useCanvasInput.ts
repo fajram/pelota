@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from 'react'
 import { useReactFlow } from '@xyflow/react'
-import { typeToAgent } from './ask'
 import type { PencilHistory } from './components/PencilLayer'
 import { duplicate, origin, snapshotCards } from './duplicate'
 import { useStore } from './store'
@@ -15,17 +14,8 @@ export function useCanvasInput(placement: CanvasPlacement) {
   const pointer = useRef({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
 
   useEffect(() => {
-    // The panel may still be loading after the first character. Catch the
-    // rest before React Flow interprets Space as pan or Backspace as delete.
-    const whileOpening = (e: KeyboardEvent) => {
-      if (useStore.getState().ask && typeToAgent(e)) {
-        e.preventDefault()
-        e.stopPropagation()
-      }
-    }
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return
-      if (typeToAgent(e)) return e.preventDefault()
       // While drawing, undo and redo operate on strokes within this sketch.
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z') {
         e.preventDefault()
@@ -65,7 +55,7 @@ export function useCanvasInput(placement: CanvasPlacement) {
     }
     // Only an opaque token goes on the system clipboard. Keep card data in this tab.
     const onCopy = (e: ClipboardEvent) => {
-      if (!e.clipboardData || e.defaultPrevented || (e.target as HTMLElement).closest?.('input, textarea, [contenteditable], .xterm') || window.getSelection()?.toString()) return
+      if (!e.clipboardData || e.defaultPrevented || (e.target as HTMLElement).closest?.('input, textarea, [contenteditable]') || window.getSelection()?.toString()) return
       const cards = snapshotCards(useStore.getState().nodes)
       if (!cards.length) return
       const token = 'Pelota cards ' + newId()
@@ -104,7 +94,6 @@ export function useCanvasInput(placement: CanvasPlacement) {
     const onFiles = (e: Event) => void addFilesAt((e as CustomEvent<File[]>).detail, center())
     const controller = new AbortController()
     const { signal } = controller
-    window.addEventListener('keydown', whileOpening, { capture: true, signal })
     window.addEventListener('keydown', onKey, { signal })
     window.addEventListener('copy', onCopy, { signal })
     window.addEventListener('paste', onPaste, { signal })

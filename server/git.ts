@@ -10,10 +10,10 @@ import { DIR } from './folders.ts'
  * `excluded`: kept out by the switch (the repository's own info/exclude, private to this clone).
  * `ignored`: kept out by a .gitignore. `untracked`: git sees it, and nothing is committed yet.
  */
-export type GitState = 'none' | 'tracked' | 'excluded' | 'ignored' | 'untracked'
+export type GitState = 'none' | 'error' | 'tracked' | 'excluded' | 'ignored' | 'untracked'
 
 const git = (folder: string, args: string[]) =>
-  execFileSync('git', ['--no-optional-locks', '-C', folder, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 })
+  execFileSync('git', ['--no-optional-locks', '-C', folder, ...args], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 4000 })
 
 /** The rule that ignores the board, as `git check-ignore -v` names it: the file, the line and the pattern. */
 function ignoredBy(folder: string): { file: string; line: number; pattern: string } | null {
@@ -21,7 +21,8 @@ function ignoredBy(folder: string): { file: string; line: number; pattern: strin
     // Exits 1 (throws) when nothing ignores it
     const m = /^(.*):(\d+):(.*)\t/.exec(git(folder, ['check-ignore', '-v', '--', `${DIR}/.board.json`]))
     return m ? { file: m[1]!, line: Number(m[2]), pattern: m[3]! } : null
-  } catch {
+  } catch (error) {
+    if ((error as { status?: number }).status !== 1) throw error
     return null
   }
 }
@@ -33,11 +34,12 @@ export function gitState(folder: string): GitState {
   try {
     if (git(folder, ['rev-parse', '--is-inside-work-tree']).trim() !== 'true') return 'none'
     if (git(folder, ['ls-files', '--', DIR]).trim()) return 'tracked'
-  } catch {
-    return 'none'
+    const by = ignoredBy(folder)
+    return !by ? 'untracked' : ownRule(by) ? 'excluded' : 'ignored'
+  } catch (error) {
+    const message = String((error as { stderr?: string }).stderr)
+    return message.startsWith('fatal: not a git repository') ? 'none' : 'error'
   }
-  const by = ignoredBy(folder)
-  return !by ? 'untracked' : ownRule(by) ? 'excluded' : 'ignored'
 }
 
 /** The board's folder as the repository's exclude file names it: from the repository's root. */

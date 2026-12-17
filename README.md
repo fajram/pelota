@@ -1,28 +1,32 @@
 # Pelota
 
-**The other half of your project.**
+**Sketch, plan, decide. Right next to your code.**
 
-Your code lives in Git. The thinking behind it lives in Pelota. It’s a local, open-source canvas for sketches, decisions and what’s next. Work on your own or with Claude Code, Codex or OpenCode. Plain files in your project folder.
+Pelota is a local, open-source canvas for macOS. Sketch an idea, pin a decision or leave a post-it for the next person or coding agent. Everything stays in your project folder.
+
+[Download the Mac beta](https://www.pelota.dev/docs#install) · Apple Silicon, macOS 14 or later. No account required.
+
+[![A checkout board in Pelota, its files in Finder and two agents working from the same decision](docs/pelota-board-v4.png)](https://www.pelota.dev/)
+
+**Watch** · [Send a note from VS Code](https://www.pelota.dev/Pelota-editor.mp4) · [Build with agents](https://www.pelota.dev/Pelota-terminal-v3.mp4)
+
+## Try it
+
+Open the Mac app or run the browser version with Node.js 22 or later on macOS.
 
 ```sh
 npx pelota
 ```
 
-Free on macOS with Node.js 22 or later. No Pelota account required.
+Drop a project folder onto the canvas. Double-click inside the board to write a post-it or press **P** to sketch.
 
-[![Emily Li’s checkout post-it on a shared board, the files in Finder, and Claude Code handing off to Codex](docs/pelota-board-v3.png)](https://www.pelota.dev/)
+To try a handoff, choose **Try a sample board**. Change the suggested tip from 15% to 20%. Choose an [installed agent](https://www.pelota.dev/docs#agents) under **⋯ → Agents**, select the post-it and ask in Terminal “Build this and run the tests.”
 
-## Try it
+## Work from your editor
 
-Drop a project folder onto the canvas. Double-click inside the board to write a post-it or press **P** to sketch. Come back later to see what changed.
+The Mac beta includes an optional extension for VS Code and Grok Build (Cursor). Select code and choose **Send to Pelota** to create a post-it with a link back to that line. No agent needed.
 
-To try a handoff with [an agent installed](https://www.pelota.dev/docs#agents), choose **Try a sample board** on an empty canvas.
-
-1. Edit the post-it proposing a **15%** tip. Make it **20%**.
-2. Choose Claude Code, Codex or OpenCode from **⋯ → Agents** on the board.
-3. Select the post-it and ask **“Build this and run the tests.”**
-
-The agent gets the new percentage from your edit.
+You can also [connect your editor through MCP](https://www.pelota.dev/docs#editors) so its agent can read and update your boards.
 
 ## Yours to keep
 

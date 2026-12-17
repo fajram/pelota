@@ -5,11 +5,8 @@ import { HEADING_H, headingOf } from './model'
 import { newId } from './util'
 import { loadSeen, saveSeen, snapshot, type Seen } from './seen'
 import { BOARD_GAP, TIDY_GAP, mixedKinds, stack, tidy } from './tidy'
-import { loadAgentsIn, saveAgentsIn, type AgentsIn } from './panel'
 
 
-/** An agent running in the panel (server/terminal.ts). */
-export type TermInfo = { id: string; box: string; agent: string; title: string; exited: boolean }
 
 export type Toast = { id: string; message: string; undo?: AppNode[]; tone?: 'error'; action?: { label: string; run: () => void } }
 export type BoardMeta = { id: string; name: string }
@@ -40,15 +37,6 @@ type Store = {
   /** A board just created here: opens with its name ready to type. */
   freshBoardId: string | null
   toast: Toast | null
-  /** Agents running in the panel beside the canvas, the one shown, and whether the panel is open. */
-  terms: TermInfo[]
-  activeTerm: string | null
-  lastTerm: Record<string, string>
-  ask: { id: string; text: string } | null
-  panelOpen: boolean
-  /** Where dropped agents open unless ⌥ is held (remembered). */
-  agentsIn: AgentsIn
-  setAgentsIn: (where: AgentsIn) => void
   /** What each board's cards said when you last looked (seen.ts). */
   seen: Seen
   /** The canvas before each of the person's last steps, newest last, for ⌘Z (see checkpoint). */
@@ -233,16 +221,6 @@ export const useStore = create<Store>()((set, get) => ({
   tool: 'select',
   freshBoardId: null,
   toast: null,
-  terms: [],
-  activeTerm: null,
-  lastTerm: {},
-  ask: null,
-  panelOpen: false,
-  agentsIn: loadAgentsIn(),
-  setAgentsIn: (agentsIn) => {
-    saveAgentsIn(agentsIn)
-    set({ agentsIn })
-  },
   seen: loadSeen(),
   history: [],
   future: [],

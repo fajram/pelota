@@ -1,3 +1,4 @@
+import { FloatingTip } from './components/FloatingTip'
 import { useAgentDiscovery } from './installedAgents'
 import { useContributors } from './contributors'
 import { FileIcon, HeadingIcon, NoteIcon, PaperclipIcon, PencilIcon, ProjectIcon, SmileyIcon, XIcon } from '@primer/octicons-react'
@@ -6,10 +7,10 @@ import {
   ReactFlowProvider,
   useNodesInitialized,
   useReactFlow,
-  useOnViewportChange,
   type NodeTypes,
+  type Viewport,
 } from '@xyflow/react'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BoardBar } from './components/BoardBar'
 import { FileViewer } from './components/FileViewer'
 import { ZoomControl } from './components/ZoomControl'
@@ -18,7 +19,7 @@ import { useCanvasInput } from './useCanvasInput'
 import { useCardDrag } from './useCardDrag'
 import { selectBoard, useCanvasPlacement } from './useCanvasPlacement'
 import { TidyBar } from './components/TidyBar'
-import { TerminalPanel } from './components/TerminalPanel'
+import { RunningButton } from './components/RunningButton'
 import { pathOf } from './sketch'
 import { DrawingNode } from './nodes/DrawingNode'
 import { FileNode } from './nodes/FileNode'
@@ -28,7 +29,8 @@ import { PrimerNode } from './nodes/PrimerNode'
 import { SourceNode } from './nodes/SourceNode'
 import { useStore } from './store'
 import { canvasMoved } from './components/canvasMove'
-import { startSync, trySample } from './sync'
+import { startSync, trySample, openProject } from './sync'
+import { lastCard } from './seen'
 import type { AppNode } from './types'
 
 const nodeTypes: NodeTypes = { idea: IdeaNode, source: SourceNode, primer: PrimerNode, file: FileNode, drawing: DrawingNode, heading: HeadingNode }
@@ -37,20 +39,23 @@ const TOAST_MS = 5000
 /** Where the top bar (canvas switcher and toolbar) ends, with a little air below it. */
 const TOP_BAR = 76
 
+// Start loading before React mounts. Strict Mode can run mount effects twice.
+const startup = startSync().then(() => '', (e: unknown) => e instanceof Error ? e.message : 'error')
+
 export default function App() {
   useAgentDiscovery()
   const loaded = useStore((s) => s.loaded)
   const offline = useStore((s) => s.offline)
   const [error, setError] = useState('')
   useEffect(() => {
-    startSync().catch((e: unknown) => setError(e instanceof Error ? e.message : 'error'))
+    void startup.then(setError)
   }, [])
   if (!loaded) return <p className="loading">{error ? `Couldn't load Pelota: ${error}` : 'Loading…'}</p>
   return (
     <ReactFlowProvider>
       <Board />
       {/* The logo alone, no word: a ball in mid-bounce with its path behind it. Pressing it opens the site. */}
-      <a className="brand" href="https://www.pelota.dev" target="_blank" rel="noreferrer" title="pelota.dev">
+      <a className="brand" href="https://www.pelota.dev" target="_blank" rel="noreferrer" data-tip="pelota.dev">
         <svg className="brand-mark" viewBox="0 0 27 20" role="img" aria-label="Pelota, open pelota.dev">
           <path d="M1 7A12 12 0 0 1 11.25 19A12 12 0 0 1 15.41 9.92" />
           <circle cx="22" cy="7" r="4" />
@@ -63,22 +68,53 @@ export default function App() {
       {offline && <p className="offline">Not saving: Pelota isn't running</p>}
       <ZoomControl />
       <FileViewer />
-      <TerminalPanel />
+      <RunningButton />
       <Toast />
+      <FloatingTip />
     </ReactFlowProvider>
   )
+}
+
+function savedView(key: string): Viewport | undefined {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? 'null') as Viewport | null
+    if (v && [v.x, v.y, v.zoom].every(Number.isFinite) && v.zoom >= 0.2 && v.zoom <= 1) return v
+  } catch { /* Fall back to fitting the canvas. */ }
+}
+
+function useCanvasView(key: string, populated: boolean) {
+  const initial = useMemo(() => savedView(key), [key])
+  const latest = useRef<Viewport | null>(null)
+  const remember = useCallback(() => {
+    if (latest.current) localStorage.setItem(key, JSON.stringify(latest.current))
+    latest.current = null
+  }, [key])
+  // React Flow delays move-end during scrolling. Capture the last frame on exit too.
+  useEffect(() => {
+    if (!populated) {
+      localStorage.removeItem(key)
+      return
+    }
+    window.addEventListener('pagehide', remember)
+    return () => {
+      window.removeEventListener('pagehide', remember)
+      remember()
+    }
+  }, [key, populated, remember])
+  const track = useCallback((v: Viewport) => { latest.current = v }, [])
+  return { defaultViewport: initial, fitView: !initial, onViewportChange: populated ? track : undefined, onMoveEnd: remember }
 }
 
 function Board() {
   const nodes = useStore((s) => s.nodes)
   const boardId = useStore((s) => s.boardId)
+  const viewKey = 'pelota.view.' + boardId
+  const view = useCanvasView(viewKey, nodes.length > 0)
   useContributors(boardId)
   // A fresh install (one canvas, nothing on it) shows only its one line; any other canvas has Feedback.
   const fresh = useStore((s) => s.boards.length <= 1) && nodes.length === 0
   const onNodesChange = useStore((s) => s.onNodesChange)
-  const { screenToFlowPosition, fitView, getViewport, setViewport } = useReactFlow<AppNode>()
-  // The one listener for the canvas moving: the menus fixed to the screen hear it through useCanvasMenu
-  useOnViewportChange({ onStart: canvasMoved })
+  const { screenToFlowPosition, fitView, fitBounds, getNodesBounds, getViewport, setViewport } = useReactFlow<AppNode>()
   useEffect(() => {
     // For the end-to-end tests, like primerStore: where the canvas is looking
     if (import.meta.env.DEV) (window as unknown as { primerView: unknown }).primerView = { getViewport, setViewport }
@@ -86,11 +122,41 @@ function Board() {
   // A canvas's first board is centred in view, however it came (double-click, the sample, a dropped
   // folder, an agent), once React Flow has measured it.
   const measured = useNodesInitialized()
-  const wasEmpty = useRef(false)
+  const [destination, setDestination] = useState<string>()
   useEffect(() => {
-    if (nodes.length === 0) wasEmpty.current = true
-    else if (wasEmpty.current && measured) {
-      wasEmpty.current = false
+    const host = window as Window & { openPelotaProject?: (path: string) => Promise<void> }
+    host.openPelotaProject = async (path) => {
+      try {
+        const box = await openProject(path)
+        setDestination(box)
+      } catch (error) {
+        useStore.getState().showToast(error instanceof Error ? error.message : 'Couldn’t open project.', { tone: 'error' })
+      }
+    }
+    return () => { delete host.openPelotaProject }
+  }, [])
+
+  // Editor handoff: resume at the last card without marking changes read or moving files.
+  useEffect(() => {
+    if (!destination || !measured) return
+    const frame = requestAnimationFrame(() => {
+      setDestination(undefined)
+      const board = nodes.find(n => n.id === destination)
+      if (!board) return
+      const id = lastCard(destination)
+      const card = nodes.find(n => n.id === id && n.parentId === destination)
+      const target = card ?? board
+      void fitBounds(getNodesBounds([target.id]), { padding: 0.25, duration: 180 })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [destination, measured, nodes, fitBounds, getNodesBounds])
+
+  const emptyCanvas = useRef<string | null>(null)
+  useEffect(() => {
+    if (nodes.length === 0) {
+      emptyCanvas.current = viewKey
+    } else if (emptyCanvas.current === viewKey && measured && !destination) {
+      emptyCanvas.current = null
       requestAnimationFrame(
         () =>
           void fitView({ padding: 0.3, maxZoom: 1 }).then(() => {
@@ -104,7 +170,7 @@ function Board() {
           }),
       )
     }
-  }, [nodes.length, measured, fitView, getViewport, setViewport])
+  }, [nodes.length, measured, fitView, getViewport, setViewport, viewKey, destination])
 
   const placement = useCanvasPlacement()
   const { boxAt, boxRect } = placement
@@ -161,7 +227,7 @@ function Board() {
       }}
     >
       <ReactFlow<AppNode>
-        key={boardId} // remount per board so each one opens fitted to its content
+        key={boardId}
         proOptions={{ hideAttribution: true }} // React Flow is MIT; its corner credit is optional
         elevateNodesOnSelect={false} // layers are ours (store.ts layer): a selected sketch stays behind cards
         nodes={nodes}
@@ -173,12 +239,17 @@ function Board() {
         nodesConnectable={false}
         zoomOnDoubleClick={false}
         panOnScroll
+        panOnScrollSpeed={1}
         selectionOnDrag
         panOnDrag={[1, 2]}
         deleteKeyCode={['Backspace', 'Delete']}
         minZoom={0.2}
         maxZoom={1} // 100% at most: cards are made for their real size
-        fitView
+        {...view}
+        onMoveStart={canvasMoved}
+        // Dismiss menus opened mid-scroll, but leave a newly opened list alone
+        // when an automatic jump to a card is finishing.
+        onMove={(event) => { if (event) canvasMoved() }}
         fitViewOptions={{ padding: 0.3, maxZoom: 1 }}
       >
         <TidyBar />

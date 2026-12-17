@@ -17,6 +17,9 @@ import { autoStartAtLogin, handOffToLoginItem, isLoginInstance, loginPlist, reti
 import { uninstall } from './uninstall.ts'
 import { ensureWatching } from './watch.ts'
 
+// The native shell owns its server. Only load the canvas after this child
+// has bound its port, and never install a login item or adopt another server.
+const desktop = process.argv[2] === '--desktop'
 const flag = process.argv.slice(2).find((a) => a === '--login' || a === '--install' || a === '--no-login' || a === '--uninstall')
 if (flag === '--uninstall') process.exit(await uninstall(Number(process.env.PELOTA_PORT) || 4417))
 if (flag) {
@@ -98,7 +101,7 @@ const server = createServer(async (req, res) => {
 })
 
 server.on('error', async (e: NodeJS.ErrnoException) => {
-  if (e.code !== 'EADDRINUSE') throw e
+  if (desktop || e.code !== 'EADDRINUSE') throw e
   try {
     await fetch(`${URL_}/api/version`)
     console.log(`Pelota is already running at ${URL_}`)
@@ -112,9 +115,9 @@ server.on('error', async (e: NodeJS.ErrnoException) => {
 
 // Start at login: asked the first time (on by default with no Terminal to ask in). When
 // it's on, its copy serves and this one just opens the canvas, so closing Terminal doesn't stop Pelota.
-await retirePrimerLoginItem()
-const autoOn = await autoStartAtLogin()
-if (await handOffToLoginItem(URL_)) {
+if (!desktop) await retirePrimerLoginItem()
+const autoOn = !desktop && await autoStartAtLogin()
+if (!desktop && await handOffToLoginItem(URL_)) {
   console.log(
     `Pelota is running in the background at ${URL_}. You can close this window.\n` +
       (autoOn ? 'It now starts when you log in, so it’s always running. To turn that off: npx pelota --no-login' : 'It starts when you log in. To turn that off: npx pelota --no-login'),
@@ -125,6 +128,12 @@ if (await handOffToLoginItem(URL_)) {
 
 server.listen(PORT, '127.0.0.1', () => {
   ensureWatching()
+  if (desktop) {
+    process.stdin.once('end', () => process.exit(0))
+    process.stdin.resume()
+    console.log('PELOTA_READY')
+    return
+  }
   void agentsFromPrimer().then(refreshClaudePlugin) // agents set up by Primer (the old name), then Claude Code's copy of the plugin, if Pelota changed since
   if (isLoginInstance()) console.log(`Pelota started at login (${loginPlist()}), at ${URL_}`)
   else console.log(`Pelota is running at ${URL_}\nKeep this window open while you use it, or run npx pelota --login to start it at login. Press Ctrl+C to stop.`)

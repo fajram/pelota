@@ -1,8 +1,8 @@
 import { DashIcon, PlusIcon } from '@primer/octicons-react'
-import { useReactFlow, useViewport } from '@xyflow/react'
+import { useReactFlow, useViewportStore } from '@xyflow/react'
 import { useEffect } from 'react'
 
-const EASE = { duration: 220 }
+const EASE = { duration: 150 }
 
 /**
  * Bottom-right zoom: − / percentage / +. Click the percentage for 100%.
@@ -10,7 +10,7 @@ const EASE = { duration: 220 }
  * Keys: Shift+0 → 100%, Shift+1 → fit everything, ⌘+ / ⌘− → zoom in and out.
  */
 export function ZoomControl() {
-  const { zoom } = useViewport()
+  const zoom = useViewportStore((s) => Math.round(s.transform[2] * 100))
   const { zoomTo, zoomIn, zoomOut, fitView } = useReactFlow()
 
   useEffect(() => {
@@ -44,10 +44,10 @@ export function ZoomControl() {
         <span className="tip" role="tooltip">Zoom out<kbd>⌘−</kbd></span>
       </button>
       <button className="zoom-pct" onClick={() => void zoomTo(1, EASE)} aria-label="Zoom to 100%">
-        <span className="zoom-value">{Math.round(zoom * 100)}%</span>
+        <span className="zoom-value">{zoom}%</span>
         <span className="tip" role="tooltip">Zoom to 100%<kbd>⇧0</kbd></span>
       </button>
-      <button onClick={() => void zoomIn(EASE)} aria-label="Zoom in" disabled={zoom >= 0.999}>
+      <button onClick={() => void zoomIn(EASE)} aria-label="Zoom in" disabled={zoom >= 100}>
         <PlusIcon size={16} />
         <span className="tip" role="tooltip">Zoom in<kbd>⌘+</kbd></span>
       </button>

@@ -132,10 +132,14 @@ const git = (folder, args) => execFileSync("git", [
 	...args
 ], {
 	encoding: "utf8",
+	env: {
+		...process.env,
+		LC_ALL: "C"
+	},
 	stdio: [
 		"ignore",
 		"pipe",
-		"ignore"
+		"pipe"
 	],
 	timeout: 4e3
 });
@@ -153,7 +157,8 @@ function ignoredBy(folder) {
 			line: Number(m[2]),
 			pattern: m[3]
 		} : null;
-	} catch {
+	} catch (error) {
+		if (error.status !== 1) throw error;
 		return null;
 	}
 }
@@ -167,11 +172,11 @@ function gitState(folder) {
 			"--",
 			"pelota"
 		]).trim()) return "tracked";
-	} catch {
-		return "none";
+		const by = ignoredBy(folder);
+		return !by ? "untracked" : ownRule(by) ? "excluded" : "ignored";
+	} catch (error) {
+		return String(error.stderr).startsWith("fatal: not a git repository") ? "none" : "error";
 	}
-	const by = ignoredBy(folder);
-	return !by ? "untracked" : ownRule(by) ? "excluded" : "ignored";
 }
 /** The board's folder as the repository's exclude file names it: from the repository's root. */
 const pattern = (folder) => `/${git(folder, ["rev-parse", "--show-prefix"]).trim()}${DIR}/`;
@@ -1692,6 +1697,7 @@ function persist(before, after, index, cache, now = Date.now()) {
 			});
 			if (!existsSync(d.folder)) {
 				if (!inWorkspaces(d.folder)) continue;
+				if (prevFolder.has(box.id)) throw new PrimerError("The board folder moved during save. Try again.");
 				mkdirSync(d.folder, { recursive: true });
 			}
 			const kids = childrenOf(board, box.id);
@@ -1738,7 +1744,7 @@ function writeBox(box, board, o) {
 	const folder = box.data.folder;
 	const primer = join(folder, DIR);
 	if (!existsSync(primer)) {
-		mkdirSync(primer, { recursive: true });
+		mkdirSync(primer);
 		writeIfChanged(join(primer, ".gitignore"), "conversations/\n");
 		keepOutByDefault(folder);
 	}

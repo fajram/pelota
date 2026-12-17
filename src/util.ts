@@ -19,7 +19,7 @@ export const initials = (name: string) =>
 
 /** A stable color per agent name (known tools get their brand-ish color). */
 export function agentColor(name: string): string {
-  const known: Record<string, string> = { 'claude code': '#d97757', claude: '#d97757', 'claude.ai': '#d97757', chatgpt: '#10a37f', codex: '#5468ff', opencode: '#888888', cursor: '#6b6b6b', you: '#3b82f6' }
+  const known: Record<string, string> = { 'claude code': '#d97757', claude: '#d97757', 'claude.ai': '#d97757', chatgpt: '#10a37f', codex: '#5468ff', opencode: '#333', cursor: '#888', 'vs code': '#888', you: '#3b82f6' }
   const k = name.trim().toLowerCase()
   if (known[k]) return known[k]
   const palette = ['#8b5cf6', '#0ea5e9', '#f59e0b', '#ec4899', '#14b8a6', '#64748b']

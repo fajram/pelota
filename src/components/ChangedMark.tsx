@@ -9,6 +9,6 @@ export function ChangedMark({ id }: { id: string }) {
   const box = useStore((s) => (node?.parentId ? s.seen[node.parentId] : undefined))
   if (!node || !isChanged(box, node)) return null
   return (
-    <span className="changed-mark" title="Changed since you last looked" aria-label="Changed since you last looked" />
+    <span className="changed-mark" data-tip="Changed since you last looked" aria-label="Changed since you last looked" />
   )
 }

@@ -10,14 +10,12 @@ import { createPortal } from 'react-dom'
 import { useStore } from '../store'
 import { archiveCards, revealFile } from '../sync'
 import type { AppNode } from '../types'
-import { useFloatingTip } from './FloatingTip'
 
 /** Cards the menu can act on: not boards, headings, a board's AGENTS.md, or images and sketches (they have no ⋯: nothing on a picture). */
 const menuable = (n: AppNode) => n.type === 'idea' || n.type === 'source' || (n.type === 'file' && !n.data.guide && n.data.kind !== 'image')
 
 /** `editOnly`: a board's AGENTS.md, which can be opened and pinned (just itself), never archived or deleted. */
 export function CardMenu({ id, selected, pinned, onEdit, editLabel = 'Edit', copy, editOnly }: { id: string; selected: boolean; pinned?: boolean; onEdit?: () => void; editLabel?: string; copy?: string; editOnly?: boolean }) {
-  const tip = useFloatingTip('More')
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const button = useRef<HTMLButtonElement>(null)
   const list = useCanvasMenu(() => setMenu(null), { open: !!menu, trigger: button })
@@ -39,18 +37,16 @@ export function CardMenu({ id, selected, pinned, onEdit, editLabel = 'Edit', cop
         className="card-more nodrag"
         aria-label="More"
         aria-expanded={!!menu}
-        {...(menu ? {} : tip.props)}
+        data-tip={menu ? '' : 'More'}
         onDoubleClick={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation()
-          tip.hide()
           const r = e.currentTarget.getBoundingClientRect()
           setMenu((m) => (m ? null : { x: r.left, y: r.bottom + 6 }))
         }}
       >
         <MoreIcon />
       </button>
-      {!menu && tip.tip}
       {menu &&
         createPortal(
           <div ref={list} className="menu card-menu" role="menu" style={{ left: menu.x, top: menu.y }}>

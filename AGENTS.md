@@ -107,8 +107,7 @@ no content (see Storage). It has:
    cards below it in its column (`headingOf` in `src/model.ts`), and `get_board` lists post-its under
    their headings (with ids). Agents use `add_heading` (the first below the cards, the next ones to its
    right, as lanes; same text reuses it), `add_note` with a `heading` (a new post-it straight into its section) and
-   `move_note` (to the bottom of a heading's cards), all in `server/ops.ts`. Stack leaves headings where they are; Arrange keeps each heading's cards under it. Not built yet:
-   straight pencil lines (see Headings.md on the board). Selected headings keep their ink and get a thin outline. Enter and
+   `move_note` (to the bottom of a heading's cards), all in `server/ops.ts`. Stack leaves headings where they are; Arrange keeps each heading's cards under it. Selected headings keep their ink and get a thin outline. Enter and
    Shift-Enter add lines, clicking away saves, and Escape cancels. Width follows the longest line. Dimensions are measured
    on the canvas and saved so agents can place notes below the whole heading. Multiline text also
    lives in the JSON Canvas node’s `pelotaHeading` field for recovery if a 0.1.15 writer
@@ -116,14 +115,14 @@ no content (see Storage). It has:
 
 **Git** (`server/git.ts`, `/api/git`): Pelota never stages or commits; sharing a board is the person's own `git add pelota`.
 The top-right **⋯** shows the folder path on hover and opens Board options. This menu has one switch, **Share through Git**, with a line under it on what its position means (`gitState`,
-asked when the menu opens; no switch for a folder outside git). Off (`keepOutOfGit`), it adds one line, `/<path>/pelota/`,
+asked when the menu opens; outside Git the switch stays off and disabled with a folder hint, and failed checks show a retry hint). Off (`keepOutOfGit`), it adds one line, `/<path>/pelota/`,
 to the repository's own `info/exclude`, which is never committed, so the project's `.gitignore` and other clones don't
 change; on removes the rule there that names the board's folder, whoever wrote it (`pelota/` typed by hand counts). It
 can't be moved when the board is committed or staged (on), or when the project's own ignore rules keep it out (off).
 It covers the whole `pelota/` folder. Files already committed stay committed. **Out of git is the default**
 (`keepOutByDefault`): a board new to a git project, made there or moved there, starts with the switch off, so
 `git add -A` can't share it by accident; one that's already committed (a cloned repo's) is left alone. The menu is a
-fixed width; the folder's path is cut at the front, whole in a tooltip.
+fixed width. Hover over the three dots to see the full folder path.
 
 **⌘C / ⌘V and Option-drag** duplicate only the selected cards, preserving spacing across boards.
 Selecting a heading alone copies just that heading. Boards and their guide cards are excluded.
@@ -137,7 +136,7 @@ deleted card, a Tidy; `checkpoint` / `undo` in `src/store.ts`; the toasts' Undo 
 from elsewhere (agents, git, Finder) are written into the remembered steps as they arrive
 (`rebaseHistory`, from `applyBoard` in `src/sync.ts`), so ⌘Z never takes back an agent's work.
 **⌘⇧Z** redoes a step. Both histories follow external changes. A new step clears redo and
-switching canvas clears both. While drawing, these shortcuts work one stroke at a time,
+switching canvas clears both. Shift-drag with the pencil on a board or image to snap a straight line in 45° increments. While drawing, these shortcuts work one stroke at a time,
 including a stroke in progress. Putting the pencil away saves the remaining strokes as one sketch.
 
 Positions, sizes and file signatures live in `pelota/.board.json` (with the
@@ -209,7 +208,7 @@ hashes, which are machine-specific and stay out of the repo).
 per board, what each card said when you last saw it (localStorage, by content,
 not time, so any agent, git or Finder counts) and puts a small blue triangle in the top-right corner of cards that
 differ, and a book with a blue dot beside the board's title. Your own canvas edits count as
-seen; pressing a marked card clears it. Beside a board's title are three icons (`BoardMore`, `.head-icon`, the nav's size), always there and lighter while they hold nothing (`is-empty`): a book for changes (with a blue dot, like a running agent's green one), a pin, a folder for the archive; the words and numbers are in their tooltips, and each opens its list. Changes (`CardList`) remembers the last card per board locally (`pelota.lastCard.<id>`).
+seen; pressing a marked card clears it. Beside a board's title are three icons (`BoardMore`, `.head-icon`, the nav's size), always there and lighter while they hold nothing (`is-empty`): a book for changes (with a blue dot), a pin, a folder for the archive; the words and numbers are in their tooltips, and each opens its list. Changes (`CardList`) remembers the last card per board locally (`pelota.lastCard.<id>`).
 Edited notes show their previous wording from the seen snapshot. Conversations come last.
 A row takes you to its card (selected; the canvas moves only when the card is off screen or too small to read), **Clear** marks one as seen, **Clear all** the board. A board seen
 for the first time starts clean.
@@ -234,8 +233,8 @@ are. `remove_note` is for what was wrong. Split out any unfinished points first 
 
 **The ⋯ on a card** (`CardMenu`, shown on hover or when selected; AGENTS.md has Edit and Pin only, and images
 and sketches have no menu, keeping the picture clear). Its menus, the archived list and the folder menu
-are fixed to the screen, so they close when the canvas moves (`useCanvasMenu`: React Flow's `useOnViewportChange` holds one listener for the whole canvas, so `App` listens once and passes it on; a `wheel` listener
-on the window never fires, React Flow keeps those events): Edit (a document or
+close when movement starts and during continued user gestures via App and useCanvasMenu.
+Actions include Edit (a document or
 post-it; **Open** for an image, conversation or other file: what double-click does) and Copy text
 where they apply, Show in Finder (one regular card, /api/reveal), Pin, Archive, Delete. With other cards of the board selected too, it acts on
 all of them. Archive puts Undo on the toast.
@@ -255,34 +254,22 @@ Codex has no such hook, so each session also notes its agent's process, `agentPi
 that's gone), a file Claude Code's own Edit or Write calls name is its own even when the other agent
 stopped first and took it (`disown`), the Stop
 hook doesn't ask one agent about a file the other left as it is, and on the canvas an agent running
-in a board's folder has a green dot on its header icon, its files in the tooltip (`/api/running`,
+in a board's folder shows **Active** under **⋯ → Agents**. The running button lists changed files (`/api/running`,
 `changed`; `src/running.ts`). Old files with
 a `log` are migrated to signed post-its (`migrateLogs`).
 
-**⋯ → Agents** in the board header (`BoardAgents`, `server/launch.ts`) opens Claude Code, Codex or OpenCode in that board’s folder. OpenCode gets Pelota and board MCP servers plus a session plugin via OPENCODE_CONFIG_CONTENT. On session.idle, server/opencode.ts saves the visible conversation in the linked folder, skipping the automatic welcome, subagents, reasoning and tool output. Terminal is the default. A saved choice (`pelota.agentsIn` in localStorage) applies across boards. Hold ⌥ when choosing an agent to use the other destination once. Selecting Side panel runs the agent in
-the **agents panel** beside the canvas (`TerminalPanel`, `TermView`: xterm.js, loaded only when a
-panel opens), a tab per agent, in a real terminal from macOS's own `script` (`server/terminal.ts`;
-no compiled dependency: `cat` feeds it through a pipe, and resizing is `stty` on its tty, which the
-session writes to a file). The server keeps sessions running and their recent output, so a reload
-reattaches (`/api/terms`, `/api/term/stream`); closing a tab ends the agent, and so does Pelota
-stopping. The canvas, top bar and zoom move left by `--panel-w`. Typing with cards selected (`src/ask.ts`, `TidyBar`) targets the last active live panel tab on
-their board. The clickable hint names that agent. Letters take precedence over canvas shortcuts
-while the hint is showing. Modifier shortcuts and editors keep their keys. `TermView` passes the
-initial text to xterm once ready. Escape before Enter returns to the canvas and preserves the draft.
-The panel follows the app's light or dark mode; agents ask the terminal for its colours as they
-start (OSC 10/11), before the panel has connected, so the server answers for it (`answerColours`), and
-sets `COLORFGBG`. It draws with WebGL (`@xterm/addon-webgl`), so block characters fill their cells as in Terminal
-(Claude Code's mascot), falling back to xterm.js's own renderer. Faint grey text backgrounds are dropped for
-Claude Code (`plainBackgrounds`), and its block characters on a set background are drawn as inverse
-complements (`solidBlocks`), so no thin line of background shows above the mascot's eyes; Codex is shown as it draws itself. The wheel scrolls the history a
-line per line's height (a custom wheel handler: xterm.js's own barely moves for a trackpad); agents
-that take the mouse or have their own screen, like Codex, get it themselves. Tabs show their board's current title. Codex opened from the board starts
-without the typed "Load the Pelota board" message once its session hook is trusted (`codexHookTrusted`),
-and in the panel without tips, animations or update notices. It keeps its own screen and scrolls its
-history itself (inline, `--no-alt-screen`, it draws its bottom bar over its replies in xterm.js). The server keeps 4 MB of each session's output for reattaching. While it's hidden, or agents run in Terminal, a button at the top right says
-how many agents are running on the boards (`server/running.ts`, `/api/running`: Claude Code and Codex
-processes whose working folder is a board's, wherever they run); pressing it shows the panel, or
-brings Terminal forward. In a Terminal window: there, agents run in the board's folder (a
+**Send to Pelota** (`editors/vscode/`) writes the person's note and the first selected line's
+relative path and line number into the nearest project's existing board. It never copies selected
+code. Run `node --test scripts/editor.test.mjs` and package locally from that directory with
+`npx @vscode/vsce package --no-dependencies`. The extension works independently of MCP.
+
+**Agents** lists VS Code and Grok Build (Cursor) alongside the CLIs. Missing editors link to installation. **Open editor** launches a configured editor. Tooltips show verified MCP access within 24 hours. Retry shows permission guidance. Open launches a CLI. Active selects its matching Apple Terminal tab by TTY. Option-click starts another session. No checkmarks.
+The editor handles its own install prompt and settings. Pelota passes a local stdio command
+using the current Node executable and Pelota's MCP server. The connection covers the local
+Pelota installation, so use the project folder when requesting a board. This is independent
+of adding another MCP server to a board.
+
+**⋯ → Agents** in the board header (`BoardAgents`, `server/launch.ts`) opens Claude Code, Codex or OpenCode in that board’s folder. OpenCode receives sinceLastSession on the first get_board per board per MCP connection. OpenCode gets Pelota and board MCP servers plus a session plugin via OPENCODE_CONFIG_CONTENT. On session.idle, server/opencode.ts saves the visible conversation in the linked folder, skipping the automatic welcome, subagents, reasoning and tool output. All three agents open in Terminal. Selected cards remain available via MCP get_selection. The running-agent button brings Terminal forward. In a Terminal window: there, agents run in the board's folder (a
 self-deleting `.command` file), Codex starts with a one-line message ("Load the Pelota board …"); how to load it, report
 only what's on the board and then wait goes in `-c developer_instructions`, with Pelota's MCP server
 (`-c mcp_servers.pelota…`). A Codex that isn't connected yet is connected first (`codexConnected`).
@@ -303,8 +290,7 @@ its name and contents, so the server finds it by name (Spotlight, then the
 usual project folders) and keeps the one whose contents match, or asks with
 the folder picker. Tests set `PELOTA_LAUNCH_LOG`, `PELOTA_PICK_FOLDER` (answers
 the folder picker; `PELOTA_PICK_FILE`, when it exists, overrides it) and `PELOTA_FIND_ROOTS` (where dropped folders are looked
-for), so nothing really opens. Board headers show the agents that
-signed its post-its.
+for), so nothing really opens. Card footers show authors. Editor rows show **Active** for 30 seconds after board access.
 
 **Canvases** are named canvases of boards. There's no Connect UI: choosing an agent on a board connects it the first time. Missing CLIs show Install links. Launch preferences appear once a CLI is available. All boards share the check at startup and on window focus (`src/installedAgents.ts`). The creation toolbar stays independent of agents. Connection details (`server/connect.ts`: the
 Claude Code plugin via its CLI; for Codex, `[mcp_servers.pelota]` in its TOML (with
@@ -413,7 +399,6 @@ src/useCanvasPlacement.ts  board targeting and card creation
 src/nodes/            IdeaNode, SourceNode, PrimerNode (the box)
 src/nodes/            … FileNode (text, images, conversations), DrawingNode (sketches)
 src/components/       BoardBar, FileViewer, PencilLayer, BoardAgents, ChangedMark, Diagram, FloatingTip, TidyBar,
-                      TerminalPanel + TermView (the agents panel)
 src/tidy.ts           Tidy for selected cards: line up, or masonry columns
 src/seen.ts           what changed since you last looked (per board, in localStorage)
 server/folders.ts     boards as folders: assemble, persist, renames, migration, moveBoard
@@ -422,7 +407,6 @@ server/files.ts       file cards (putFile, writeText, renameFile), box Markdown 
 server/conversations.ts  transcripts → Markdown (Claude Code, Codex)
 server/connect.ts     detect and connect agents (one click)
 server/launch.ts      open an agent in a board’s folder
-server/terminal.ts    agents' terminal sessions for the panel (script, stty, recent output)
 server/running.ts     which agents are running on the boards (ps, lsof), for the running count
 server/git.ts         whether a board is in git, and the switch that keeps it out
 server/db.ts          the index, the lock, readState / mutate
@@ -502,8 +486,6 @@ over: `server/migrate.ts` (`~/.primer` → `~/.pelota`, `~/Primer` → `~/Pelota
 - **React Flow hides new nodes until they're measured**, so `autoFocus` does
   nothing on them. Use `useFocusWhenVisible`.
 - Inputs inside nodes need the `nodrag` class (and `nowheel` if they scroll).
-- `npm run dev` re-imports server code when it changes, so state that must outlive that (the
-  panel's running sessions in `server/terminal.ts`) is kept on `globalThis`.
 - Node 26 runs `server/*.ts` directly (type stripping), so imports need the
   `.ts` extension and no TS-only syntax (enums, parameter properties).
 

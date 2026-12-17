@@ -80,9 +80,10 @@ export function CardList({ box, kind, at, onClose }: { box: string; kind: 'chang
         onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && goTo(n)}
       >
         <p>{titleOf(n)}</p>
-        {before && <p className="previous-note" title={before}>Was “{before}”</p>}
+        {before && <p className="previous-note" data-tip={before}>Was “{before}”</p>}
         <span className="archived-meta">
           {n === last && 'Last viewed · '}
+          {kind === 'changes' && isPinned(n) && 'Pinned · '}
           <CardMeta node={n} />
           {kind === 'changes' && n !== resume && ` · ${seenBox && n.id in seenBox ? 'changed' : 'new'}`}
         </span>

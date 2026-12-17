@@ -10,11 +10,10 @@ import { postItRefs } from '../codeRefs'
 import { useGoToCard } from '../useGoToCard'
 import { openEditor } from '../sync'
 import { useStore } from '../store'
-import type { FileNode, IdeaNode as IdeaNodeType } from '../types'
+import type { AppNode, FileNode, IdeaNode as IdeaNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
 import { CardFooter } from '../components/CardFooter'
 import { CardMenu, PinMark } from '../components/CardMenu'
-import { useFloatingTip } from '../components/FloatingTip'
 import { ChangedMark } from '../components/ChangedMark'
 import { daysUnchanged, isStale } from '../model'
 
@@ -23,6 +22,46 @@ const fontSize = (length: number) => (length <= 40 ? 14 : length <= 90 ? 12.5 : 
 
 /** A post-it lying mostly on top of another (a pile) is overlapping it by more than half each way. */
 const PILE = 80
+
+// Share one lookup per immutable canvas snapshot instead of scanning every card
+// twice per post-it on every drag frame. Only nearby cells can overlap.
+const lookups = new WeakMap<AppNode[], { piled: Set<string>; files: Map<string, FileNode[]> }>()
+function noteLookup(nodes: AppNode[]) {
+  const cached = lookups.get(nodes)
+  if (cached) return cached
+  const files = new Map<string, FileNode[]>()
+  const piled = new Set<string>()
+  const grid = new Map<string, IdeaNodeType[]>()
+  for (const n of nodes) {
+    if (!n.parentId) continue
+    if (n.type === 'file' && n.data.name) {
+      const group = files.get(n.parentId) ?? []
+      group.push(n)
+      files.set(n.parentId, group)
+    }
+    if (n.type !== 'idea') continue
+    const { x, y } = n.position
+    const col = Math.floor(x / PILE), row = Math.floor(y / PILE)
+    for (let i = col - 1; i <= col + 1; i++) {
+      for (let j = row - 1; j <= row + 1; j++) {
+        const cell = grid.get(n.parentId + ':' + i + ':' + j)
+        if (!cell) continue
+        const other = cell.find(o => Math.abs(o.position.x - x) < PILE && Math.abs(o.position.y - y) < PILE)
+        if (other) {
+          piled.add(n.id)
+          piled.add(other.id)
+        }
+      }
+    }
+    const key = n.parentId + ':' + col + ':' + row
+    const cell = grid.get(key) ?? []
+    cell.push(n)
+    grid.set(key, cell)
+  }
+  const lookup = { piled, files }
+  lookups.set(nodes, lookup)
+  return lookup
+}
 
 function focusReader(el: HTMLParagraphElement | null) {
   el?.focus({ preventScroll: true })
@@ -36,10 +75,7 @@ function focusReader(el: HTMLParagraphElement | null) {
  */
 export function IdeaNode({ id, data, selected, parentId }: NodeProps<IdeaNodeType>) {
   const editing = useStore((s) => s.editingId === id)
-  const piled = useStore((s) => {
-    const me = s.nodes.find((n) => n.id === id)
-    return !!me && s.nodes.some((o) => o.id !== id && o.type === 'idea' && o.parentId === me.parentId && Math.abs(o.position.x - me.position.x) < PILE && Math.abs(o.position.y - me.position.y) < PILE)
-  })
+  const piled = useStore(s => noteLookup(s.nodes).piled.has(id))
   const { setEditing, updateIdea, removeNode } = useStore.getState()
   const ref = useRef<HTMLTextAreaElement>(null)
   const [range, setRange] = useState<{ start: number; end: number }>()
@@ -61,9 +97,9 @@ export function IdeaNode({ id, data, selected, parentId }: NodeProps<IdeaNodeTyp
     })
   }
 
-  const files = useStore(useShallow((s) => s.nodes.filter((n): n is FileNode =>
-    n.type === 'file' && n.parentId === parentId && !!n.data.name && data.text.includes(n.data.name),
-  )))
+  const files = useStore(useShallow(s =>
+    noteLookup(s.nodes).files.get(parentId ?? '')?.filter(n => data.text.includes(n.data.name)) ?? [],
+  ))
   const content = useMemo(() => {
     const parts: ReactNode[] = []
     let offset = 0
@@ -98,7 +134,7 @@ export function IdeaNode({ id, data, selected, parentId }: NodeProps<IdeaNodeTyp
     <div
       ref={expanded ? reader : undefined}
       className={expanded ? 'idea expanded-note nodrag nowheel' : `idea${selected ? ' is-selected' : ''}${editing ? ' is-editing' : ''}${data.by ? ' by-agent' : ''}${isStale(data) ? ' is-stale' : ''}${piled ? ' is-piled' : ''}${data.pinned ? ' is-pinned' : ''}`}
-      title={!expanded && isStale(data) && !editing ? `Unchanged for ${daysUnchanged(data)} days` : undefined}
+      data-tip={!expanded && isStale(data) && !editing ? `Unchanged for ${daysUnchanged(data)} days` : undefined}
       style={expanded ?? { fontSize: fontSize(editing ? data.text.length : content.length) }}
       onDoubleClick={(e) => {
         e.stopPropagation()
@@ -172,43 +208,33 @@ export function IdeaNode({ id, data, selected, parentId }: NodeProps<IdeaNodeTyp
 }
 
 function WebRef({ url, label, github }: { url: string; label: string; github?: 'pull' | 'issues' }) {
-  const tip = useFloatingTip(url)
   return (
-    <>
-      <a className={github ? 'code-ref github-ref nodrag' : 'code-ref nodrag'} href={url} target="_blank" rel="noopener noreferrer"
-        {...tip.props} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-        {github && <GitPullRequestIcon size={16} />}{label}
-      </a>
-      {tip.tip}
-    </>
+    <a className={github ? 'code-ref github-ref nodrag' : 'code-ref nodrag'} href={url} target="_blank" rel="noopener noreferrer"
+      data-tip={url} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+      {github && <GitPullRequestIcon size={16} />}{label}
+    </a>
   )
 }
 
 function CodeRef({ note, value, card, label, onJump }: { label: string; note: string; value: string; card?: string; onJump: () => void }) {
   const goTo = useGoToCard()
-  const tip = useFloatingTip(card ? 'Go to card' : 'Open in Editor')
   return (
-    <>
-      <button
-        className="code-ref nodrag"
-        title=""
-        {...tip.props}
-        onDoubleClick={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation()
-          tip.hide()
-          if (e.detail > 1) return
-          if (card) {
-            goTo(card)
-            onJump()
-            return
-          }
-          void openEditor({ note, value }).catch((err: Error) => useStore.getState().showToast(err.message, { tone: 'error' }))
-        }}
-      >
-        {label}
-      </button>
-      {tip.tip}
-    </>
+    <button
+      className="code-ref nodrag"
+      data-tip={card ? 'Go to card' : 'Open in Editor'}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation()
+        if (e.detail > 1) return
+        if (card) {
+          goTo(card)
+          onJump()
+          return
+        }
+        void openEditor({ note, value }).catch((err: Error) => useStore.getState().showToast(err.message, { tone: 'error' }))
+      }}
+    >
+      {label}
+    </button>
   )
 }

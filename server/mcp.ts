@@ -9,6 +9,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 import { type PrimerState, allBoxes, childrenOf, daysUnchanged, isTokenRef, STALE_DAYS, TIDY_OVER } from '../src/model.ts'
+import { boardRead, boardDenied } from './editorAccess.ts'
 import { mutate, readState, setFolder } from './db.ts'
 import { fileAccess, boxMarkdown, pathOf, putFile, readBytes, writeText } from './files.ts'
 import { basename } from 'node:path'
@@ -17,6 +18,7 @@ import { arrange, estimateSize, stackBoard } from './place.ts'
 import { archiveCards, PINNED } from './archive.ts'
 import { selectionGuide, selectionIntent, selectionOn } from './selection.ts'
 import { codeReferenceGuide } from '../src/codeRefs.ts'
+import { sinceLastSession } from './since.ts'
 import { workingHere } from './session.ts'
 import {
   addHeading,
@@ -71,6 +73,7 @@ function tool<A>(fn: (args: A) => string) {
     try {
       return text(fn(args))
     } catch (e) {
+      boardDenied(clientName(), e)
       if (e instanceof PrimerError) return { ...text(e.message), isError: true }
       throw e
     }
@@ -125,7 +128,9 @@ server.registerTool(
   async (args: { board?: string; folder?: string }) => {
     try {
       const state = readState()
-      const { board, box } = requestedBoard(state, args)
+      const ref = requestedBoard(state, args)
+      boardRead(clientName(), ref)
+      const { board, box } = ref
       const ids = selectionOn(box.id, 1)
       if (!ids) return text(`No cards selected on "${box.data.title}". Select one or more cards on this board.`)
       const cards = childrenOf(board, box.id).filter((n) => ids.has(n.id))
@@ -178,11 +183,16 @@ server.registerTool(
       }
       return { content }
     } catch (e) {
+      boardDenied(clientName(), e)
       if (e instanceof PrimerError) return { ...text(e.message), isError: true }
       throw e
     }
   },
 )
+
+// OpenCode opens one stdio connection per launch. Re-reading the board in the
+// same connection shouldn't move the baseline for the next handoff.
+const openCodeBoards = new Set<string>()
 
 server.registerTool(
   'get_board',
@@ -198,7 +208,18 @@ server.registerTool(
     const ref = requestedBoard(state, args)
     // Who's working in its folder now, and what they changed (from the session hooks)
     const others = workingHere(ref.box.data.folder)
-    return boxMarkdown(state, ref) + (others ? `\n\n${others}` : '')
+    const board = boxMarkdown(state, ref)
+    let since = ''
+    if (clientName() === 'OpenCode' && !openCodeBoards.has(ref.box.id)) {
+      openCodeBoards.add(ref.box.id)
+      try {
+        since = sinceLastSession(ref, 'OpenCode')
+      } catch {
+        // A damaged local snapshot must not prevent reading a board.
+      }
+    }
+    boardRead(clientName(), ref)
+    return [since, board, others].filter(Boolean).join('\n\n')
   }),
 )
 
@@ -221,6 +242,7 @@ server.registerTool(
   },
   tool(({ board: box, text: note, heading, near, agent }: { board: string; text: string; heading?: string; near?: string; agent?: string }) => {
     const { result } = mutate((s) => addNote(s, box, note, agent || clientName(), heading, near))
+    boardRead(clientName(), result.ref)
     if (result.existed) return `This post-it already exists on "${result.ref.box.data.title}" (id ${result.id}).`
     return `Added a post-it to "${result.ref.box.data.title}"${result.heading ? `, under "${result.heading}"` : ''} (id ${result.id}).`
   }),

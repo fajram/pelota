@@ -1,0 +1,35 @@
+{
+  "name": "send-to-pelota",
+  "displayName": "Send to Pelota",
+  "description": "Turn a code selection into a local Pelota post-it with a link back to the file and line.",
+  "version": "0.2.1",
+  "publisher": "fajram",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/fajram/pelota.git", "directory": "editors/vscode" },
+  "icon": "icon.png",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other"],
+  "files": ["extension.cjs", "note.cjs", "icon.png", "light.svg", "dark.svg", "LICENSE", "README.md"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.cjs",
+  "extensionKind": ["ui"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "contributes": {
+    "commands": [
+      { "command": "pelota.sendSelection", "title": "Send to Pelota" },
+      { "command": "pelota.openProject", "title": "Open in Pelota", "icon": { "light": "light.svg", "dark": "dark.svg" } }
+    ],
+    "menus": {
+      "editor/title": [
+        { "command": "pelota.openProject", "when": "resourceScheme == file && resourcePath in pelota.boardFiles", "group": "navigation@99" }
+      ],
+      "editor/context": [
+        { "command": "pelota.sendSelection", "when": "editorHasSelection && resourceScheme == file", "group": "navigation@99" },
+        { "command": "pelota.openProject", "when": "!editorHasSelection && resourceScheme == file", "group": "navigation@99" }
+      ]
+    }
+  }
+}

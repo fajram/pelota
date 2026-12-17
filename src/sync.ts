@@ -3,7 +3,7 @@
 // - changes from agents, Finder and editors are pushed by the server (/api/events) and appear at
 //   once; polling is only the fallback while that stream is down.
 import { nextBoardName, storedFields, type PrimerState, type StoredNode } from './model'
-import { LAYER_BAND, useStore, type TermInfo } from './store'
+import { LAYER_BAND, useStore } from './store'
 import type { AppNode } from './types'
 
 const SAVE_DELAY_MS = 300
@@ -329,6 +329,15 @@ export async function startSync() {
   setInterval(() => {
     if (!live || ++ticks % LIVE_POLL_EVERY === 0) void poll()
   }, POLL_MS)
+  // The desktop host keeps the local server alive until edits are confirmed.
+  Object.assign(window, {
+    async saveCanvasBeforeQuit() {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      await flush()
+      const { nodes, loaded } = useStore.getState()
+      return !loaded || (nodes.length === synced.size && nodes.every(n => synced.get(n.id) === json(n as StoredNode)))
+    },
+  })
   window.addEventListener('beforeunload', () => void flush())
 }
 
@@ -338,6 +347,26 @@ export async function switchBoard(id: string) {
   await flush()
   useStore.setState({ editingId: null, openFileId: null, tool: 'select', toast: null })
   await refresh(id)
+}
+
+/** A local editor can only navigate to an existing board. Never import an arbitrary folder. */
+export async function openProject(folder: string) {
+  const state = await api<PrimerState>('/state')
+  for (const canvas of state.boards) {
+    const box = canvas.nodes.find(n => n.type === 'primer' && !n.data.missing && n.data.folder === folder)
+    if (!box) continue
+    const current = useStore.getState()
+    if (current.openFileId || current.editingId || current.tool === 'pencil') {
+      throw new Error('Finish editing, then open this project again.')
+    }
+    if (canvas.id !== current.boardId) {
+      await flush()
+      if (useStore.getState().offline) throw new Error('Couldn’t save the current canvas. Try again.')
+      await switchBoard(canvas.id)
+    }
+    return box.id
+  }
+  throw new Error('Drop this project folder onto the canvas to link its board.')
 }
 
 export async function newBoard() {
@@ -384,28 +413,12 @@ export async function deleteBoard(id = useStore.getState().boardId) {
 
 // ---------- Box operations that only the server changes (agents write these too) ----------
 
-/** Open a local agent (Claude Code, Codex, Cursor) on a box; links a folder first if needed. */
-export async function launchOnBox(agent: string, box: string, panel?: { cols: number; rows: number }) {
+/** Open a local agent (Claude Code, Codex, OpenCode) on a box; links a folder first if needed. */
+export async function launchOnBox(agent: string, box: string) {
   await flush()
-  const r = await api<{ folder: string; linked: boolean; connected?: boolean; term?: TermInfo }>('/launch', { agent, box, ...(panel ? { panel } : {}) })
+  const r = await api<{ folder: string; linked: boolean; connected?: boolean }>('/launch', { agent, box })
   if (r.linked) await refresh()
-  if (r.term) {
-    const term = r.term
-    useStore.setState((s) => ({ terms: [...s.terms, term], activeTerm: term.id, panelOpen: true }))
-  }
   return r
-}
-
-/** The agents still running in the panel (after a reload, or a new tab). */
-export async function loadTerms() {
-  const { terms } = await api<{ terms: TermInfo[] }>('/terms')
-  useStore.setState((s) => ({ terms, activeTerm: terms.some((t) => t.id === s.activeTerm) ? s.activeTerm : (terms.at(-1)?.id ?? null), panelOpen: s.panelOpen || terms.some((t) => !t.exited) }))
-}
-
-/** Close an agent's tab: ends the agent, as closing its Terminal window would. */
-export async function closeTerm(id: string) {
-  const { terms } = await api<{ terms: TermInfo[] }>('/term/close', { id })
-  useStore.setState((s) => ({ terms, activeTerm: s.activeTerm === id ? (terms.at(-1)?.id ?? null) : s.activeTerm, panelOpen: s.panelOpen && terms.length > 0 }))
 }
 
 /** Pick a different folder for a box (native picker). False if the person cancelled. */
@@ -432,7 +445,7 @@ export async function trySample(at: { x: number; y: number }) {
   return r
 }
 
-export async function openEditor(target: { box: string } | { note: string; value: string }) {
+export async function openEditor(target: { box: string; editor?: 'VS Code' | 'Cursor' } | { note: string; value: string }) {
   await flush()
   await api('/editor', target)
 }
@@ -440,7 +453,7 @@ export async function openEditor(target: { box: string } | { note: string; value
 export const revealFolder = (box: string) => api('/box', { op: 'reveal-folder', box })
 
 /** Whether a board is in git: not a repository, committed, kept out by the switch or by a .gitignore, or not committed yet. */
-export type GitState = 'none' | 'tracked' | 'excluded' | 'ignored' | 'untracked'
+export type GitState = 'none' | 'error' | 'tracked' | 'excluded' | 'ignored' | 'untracked'
 export const boardGit = (box: string) => api<{ state: GitState }>(`/git?box=${encodeURIComponent(box)}`).then((r) => r.state)
 /** Keep the board out of git on this Mac, or let it in again. Pelota never commits it. */
 export const keepOutOfGit = (box: string, keepOut: boolean) => api<{ state: GitState }>('/git', { box, keepOut }).then((r) => r.state)

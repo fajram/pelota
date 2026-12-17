@@ -4,14 +4,16 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import { api } from './sync'
 
-export type Running = { box: string; title: string; agent: string; inPanel: boolean; changed?: string[] }
+export type Running = { box: string; title: string; agent: string; changed?: string[] }
 
-const useRunningStore = create<{ running: Running[] }>(() => ({ running: [] }))
+type Activity = { running: Running[]; editors: Pick<Running, 'box' | 'agent'>[] }
+const useRunningStore = create<Activity>(() => ({ running: [], editors: [] }))
+export const useActiveEditors = () => useRunningStore(s => s.editors)
 let users = 0
 let timer: ReturnType<typeof setInterval> | undefined
 
-export const loadRunning = () => {
-  if (document.visibilityState === 'visible') void api<{ running: Running[] }>('/running').then((r) => useRunningStore.setState({ running: r.running }), () => {})
+const loadRunning = () => {
+  if (document.visibilityState === 'visible') void api<Activity>('/running').then((r) => useRunningStore.setState({ running: r.running, editors: r.editors ?? [] }), () => {})
 }
 
 /** The agents running now. Every user shares one poll. */

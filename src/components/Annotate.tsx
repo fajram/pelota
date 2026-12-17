@@ -1,6 +1,6 @@
 import { PencilIcon, HeadingIcon } from '@primer/octicons-react'
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import { pathOf, type Pt } from '../sketch'
+import { pathOf, straightLine, type Pt } from '../sketch'
 import { useStore } from '../store'
 import { addFile } from '../sync'
 import type { FileNode } from '../types'
@@ -40,7 +40,7 @@ function fitLabel(label: Label, size: { w: number; h: number; line: number }) {
 /** Keep paths in image pixels so the preview and exported PNG agree at any zoom. */
 export function Annotate({ file, src, cancel, title }: { title: ReactNode; file: FileNode; src: string; cancel: () => void }) {
   const image = useRef<HTMLImageElement>(null)
-  const active = useRef<{ id: number; points: Pt[] } | null>(null)
+  const active = useRef<{ id: number; points: Pt[]; straight: boolean } | null>(null)
   const [tool, setTool] = useState<'pencil' | 'text'>('pencil')
   const [{ history, index }, setHistory] = useState<{ history: Mark[][]; index: number }>({ history: [[]], index: 0 })
   const marks = history[index]!
@@ -172,10 +172,15 @@ export function Annotate({ file, src, cancel, title }: { title: ReactNode; file:
         return
       }
       e.currentTarget.setPointerCapture(e.pointerId)
-      active.current = { id: e.pointerId, points: [] }
+      active.current = { id: e.pointerId, points: [point], straight: e.shiftKey }
+      setDraft(pathOf([point]))
+      return
     }
     if (active.current?.id !== e.pointerId) return
-    active.current.points.push(point)
+    const mark = active.current
+    mark.straight ||= e.shiftKey
+    if (mark.straight) mark.points = straightLine(mark.points[0]!, point)
+    else mark.points.push(point)
     if (e.type === 'pointerup') {
       record([...marks, makeStroke(active.current.points)])
       active.current = null
@@ -226,8 +231,8 @@ export function Annotate({ file, src, cancel, title }: { title: ReactNode; file:
         <div className="modal-bar annotation-bar">
           {title}
           <div className="annotation-tools" role="group" aria-label="Annotation tools">
-            <button className="icon-button" aria-label="Pencil" title="Pencil (P)" aria-pressed={tool === 'pencil'} disabled={saving} onClick={() => setTool('pencil')}><PencilIcon /></button>
-            <button className="icon-button" aria-label="Text" title="Text (H)" aria-pressed={tool === 'text'} disabled={saving} onClick={() => setTool('text')}><HeadingIcon /></button>
+            <button className="icon-button" aria-label="Pencil" data-tip="Pencil (P)" aria-pressed={tool === 'pencil'} disabled={saving} onClick={() => setTool('pencil')}><PencilIcon /></button>
+            <button className="icon-button" aria-label="Text" data-tip="Text (H)" aria-pressed={tool === 'text'} disabled={saving} onClick={() => setTool('text')}><HeadingIcon /></button>
           </div>
           <button className="button" disabled={saving} onClick={cancel}>Cancel</button>
           <button className="button primary" disabled={saving || (!marks.length && !label?.text.trim()) || !!draft} onClick={save}>Save</button>

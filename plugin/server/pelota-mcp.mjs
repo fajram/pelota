@@ -1,9 +1,9 @@
 import { closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import process$1 from "node:process";
-import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
-import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { execFileSync } from "node:child_process";
 
 // \0rolldown/runtime.js
 var __create = Object.create;
@@ -9389,7 +9389,7 @@ const ZodRecord = /*@__PURE__*/ $constructor("ZodRecord", (inst, def) => {
 	inst.keyType = def.keyType;
 	inst.valueType = def.valueType;
 });
-function record(keyType, valueType, params) {
+function record$1(keyType, valueType, params) {
 	if (!valueType || !valueType._zod) return new ZodRecord({
 		type: "record",
 		keyType: string(),
@@ -9939,7 +9939,7 @@ const ImplementationSchema = BaseMetadataSchema.extend({
 	*/
 	description: string().optional()
 });
-const FormElicitationCapabilitySchema = intersection(object({ applyDefaults: boolean().optional() }), record(string(), unknown()));
+const FormElicitationCapabilitySchema = intersection(object({ applyDefaults: boolean().optional() }), record$1(string(), unknown()));
 const ElicitationCapabilitySchema = preprocess((value) => {
 	if (value && typeof value === "object" && !Array.isArray(value)) {
 		if (Object.keys(value).length === 0) return { form: {} };
@@ -9948,7 +9948,7 @@ const ElicitationCapabilitySchema = preprocess((value) => {
 }, intersection(object({
 	form: FormElicitationCapabilitySchema.optional(),
 	url: AssertObjectSchema.optional()
-}), record(string(), unknown()).optional()));
+}), record$1(string(), unknown()).optional()));
 /**
 * Task capabilities for clients, indicating which request types support task creation.
 */
@@ -10003,7 +10003,7 @@ const ClientCapabilitiesSchema = object({
 	/**
 	* Experimental, non-standard capabilities that the client supports.
 	*/
-	experimental: record(string(), AssertObjectSchema).optional(),
+	experimental: record$1(string(), AssertObjectSchema).optional(),
 	/**
 	* Present if the client supports sampling from an LLM.
 	*/
@@ -10037,7 +10037,7 @@ listChanged: boolean().optional() }).optional(),
 	/**
 	* Extensions that the client supports. Keys are extension identifiers (vendor-prefix/extension-name).
 	*/
-	extensions: record(string(), AssertObjectSchema).optional()
+	extensions: record$1(string(), AssertObjectSchema).optional()
 });
 const InitializeRequestParamsSchema = BaseRequestParamsSchema.extend({
 	/**
@@ -10061,7 +10061,7 @@ const ServerCapabilitiesSchema = object({
 	/**
 	* Experimental, non-standard capabilities that the server supports.
 	*/
-	experimental: record(string(), AssertObjectSchema).optional(),
+	experimental: record$1(string(), AssertObjectSchema).optional(),
 	/**
 	* Present if the server supports sending log messages to the client.
 	*/
@@ -10106,7 +10106,7 @@ listChanged: boolean().optional() }).optional(),
 	/**
 	* Extensions that the server supports. Keys are extension identifiers (vendor-prefix/extension-name).
 	*/
-	extensions: record(string(), AssertObjectSchema).optional()
+	extensions: record$1(string(), AssertObjectSchema).optional()
 });
 /**
 * After receiving an initialize request from the client, the server sends this response.
@@ -10293,7 +10293,7 @@ const ResourceContentsSchema = object({
 	* See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
 	* for notes on _meta usage.
 	*/
-	_meta: record(string(), unknown()).optional()
+	_meta: record$1(string(), unknown()).optional()
 });
 const TextResourceContentsSchema = ResourceContentsSchema.extend({ 
 /**
@@ -10537,7 +10537,7 @@ const GetPromptRequestParamsSchema = BaseRequestParamsSchema.extend({
 	/**
 	* Arguments to use for templating the prompt.
 	*/
-	arguments: record(string(), string()).optional()
+	arguments: record$1(string(), string()).optional()
 });
 /**
 * Used by the client to get a prompt provided by the server.
@@ -10563,7 +10563,7 @@ const TextContentSchema = object({
 	* See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
 	* for notes on _meta usage.
 	*/
-	_meta: record(string(), unknown()).optional()
+	_meta: record$1(string(), unknown()).optional()
 });
 /**
 * An image provided to or from an LLM.
@@ -10586,7 +10586,7 @@ const ImageContentSchema = object({
 	* See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
 	* for notes on _meta usage.
 	*/
-	_meta: record(string(), unknown()).optional()
+	_meta: record$1(string(), unknown()).optional()
 });
 /**
 * An Audio provided to or from an LLM.
@@ -10609,7 +10609,7 @@ const AudioContentSchema = object({
 	* See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
 	* for notes on _meta usage.
 	*/
-	_meta: record(string(), unknown()).optional()
+	_meta: record$1(string(), unknown()).optional()
 });
 /**
 * A tool call request from an assistant (LLM).
@@ -10631,12 +10631,12 @@ const ToolUseContentSchema = object({
 	* Arguments to pass to the tool.
 	* Must conform to the tool's inputSchema.
 	*/
-	input: record(string(), unknown()),
+	input: record$1(string(), unknown()),
 	/**
 	* See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
 	* for notes on _meta usage.
 	*/
-	_meta: record(string(), unknown()).optional()
+	_meta: record$1(string(), unknown()).optional()
 });
 /**
 * The contents of a resource, embedded into a prompt or tool call result.
@@ -10652,7 +10652,7 @@ const EmbeddedResourceSchema = object({
 	* See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
 	* for notes on _meta usage.
 	*/
-	_meta: record(string(), unknown()).optional()
+	_meta: record$1(string(), unknown()).optional()
 });
 /**
 * A resource that the server is capable of reading, included in a prompt or tool call result.
@@ -10776,7 +10776,7 @@ const ToolSchema = object({
 	*/
 	inputSchema: object({
 		type: literal("object"),
-		properties: record(string(), AssertObjectSchema).optional(),
+		properties: record$1(string(), AssertObjectSchema).optional(),
 		required: array(string()).optional()
 	}).catchall(unknown()),
 	/**
@@ -10786,7 +10786,7 @@ const ToolSchema = object({
 	*/
 	outputSchema: object({
 		type: literal("object"),
-		properties: record(string(), AssertObjectSchema).optional(),
+		properties: record$1(string(), AssertObjectSchema).optional(),
 		required: array(string()).optional()
 	}).catchall(unknown()).optional(),
 	/**
@@ -10801,7 +10801,7 @@ const ToolSchema = object({
 	* See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
 	* for notes on _meta usage.
 	*/
-	_meta: record(string(), unknown()).optional()
+	_meta: record$1(string(), unknown()).optional()
 });
 /**
 * Sent from the client to request a list of tools the server has.
@@ -10827,7 +10827,7 @@ const CallToolResultSchema = ResultSchema.extend({
 	*
 	* If the Tool defines an outputSchema, this field MUST be present in the result, and contain a JSON object that matches the schema.
 	*/
-	structuredContent: record(string(), unknown()).optional(),
+	structuredContent: record$1(string(), unknown()).optional(),
 	/**
 	* Whether the tool call ended in an error.
 	*
@@ -10859,7 +10859,7 @@ const CallToolRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
 	/**
 	* Arguments to pass to the tool.
 	*/
-	arguments: record(string(), unknown()).optional()
+	arguments: record$1(string(), unknown()).optional()
 });
 /**
 * Used by the client to invoke a tool provided by the server.
@@ -11009,7 +11009,7 @@ const ToolResultContentSchema = object({
 	* See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
 	* for notes on _meta usage.
 	*/
-	_meta: record(string(), unknown()).optional()
+	_meta: record$1(string(), unknown()).optional()
 });
 /**
 * Basic content types for sampling responses (without tool use).
@@ -11041,7 +11041,7 @@ const SamplingMessageSchema = object({
 	* See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
 	* for notes on _meta usage.
 	*/
-	_meta: record(string(), unknown()).optional()
+	_meta: record$1(string(), unknown()).optional()
 });
 /**
 * Parameters for a `sampling/createMessage` request.
@@ -11306,7 +11306,7 @@ const ElicitRequestFormParamsSchema = TaskAugmentedRequestParamsSchema.extend({
 	*/
 	requestedSchema: object({
 		type: literal("object"),
-		properties: record(string(), PrimitiveSchemaDefinitionSchema),
+		properties: record$1(string(), PrimitiveSchemaDefinitionSchema),
 		required: array(string()).optional()
 	})
 });
@@ -11385,7 +11385,7 @@ const ElicitResultSchema = ResultSchema.extend({
 	* Per MCP spec, content is "typically omitted" for decline/cancel actions.
 	* We normalize null to undefined for leniency while maintaining type compatibility.
 	*/
-	content: preprocess((val) => val === null ? void 0 : val, record(string(), union([
+	content: preprocess((val) => val === null ? void 0 : val, record$1(string(), union([
 		string(),
 		number(),
 		boolean(),
@@ -11434,7 +11434,7 @@ const CompleteRequestParamsSchema = BaseRequestParamsSchema.extend({
 	/**
 	* Previously-resolved variables in a URI template or prompt.
 	*/
-arguments: record(string(), string()).optional() }).optional()
+arguments: record$1(string(), string()).optional() }).optional()
 });
 /**
 * A request from the client to the server, to ask for completion options.
@@ -11482,7 +11482,7 @@ const RootSchema = object({
 	* See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
 	* for notes on _meta usage.
 	*/
-	_meta: record(string(), unknown()).optional()
+	_meta: record$1(string(), unknown()).optional()
 });
 /**
 * Sent from the server to request a list of root URIs from the client.
@@ -21948,6 +21948,53 @@ function boxToMarkdown({ board, box }, files, opts = {}) {
 	return out.join("\n\n") + "\n";
 }
 
+// src/editorAgent.ts
+function editorAgent(name) {
+	if (/cursor|grok[ -]?build/i.test(name)) return "Cursor";
+	if (/visual studio code|vs[ -]?code/i.test(name)) return "VS Code";
+}
+
+// server/home.ts
+/** Where Pelota keeps everything: ~/.pelota (PELOTA_HOME overrides). */
+const pelotaHome = () => process.env.PELOTA_HOME || join(homedir(), ".pelota");
+
+// server/editorAccess.ts
+function projects() {
+	return JSON.parse(readFileSync(join(pelotaHome(), "pelota.json"), "utf8")).canvases.flatMap((canvas) => canvas.boxes);
+}
+function marker(editor, project) {
+	const key = createHash("sha256").update(JSON.stringify([
+		editor,
+		project.id,
+		project.folder
+	])).digest("hex");
+	return join(pelotaHome(), "editor-access", key);
+}
+function record(editor, project, status) {
+	mkdirSync(join(pelotaHome(), "editor-access"), { recursive: true });
+	writeFileSync(marker(editor, project), status, { mode: 384 });
+}
+function boardRead(client, { box }) {
+	const editor = editorAgent(client);
+	if (!editor || box.data.missing || !box.data.folder) return;
+	try {
+		record(editor, {
+			id: box.id,
+			folder: box.data.folder
+		}, "verified");
+	} catch {}
+}
+function boardDenied(client, error) {
+	const editor = editorAgent(client);
+	if (!editor || !(error instanceof Error)) return;
+	const { code, path } = error;
+	if (!path || code !== "EPERM" && code !== "EACCES") return;
+	try {
+		const project = projects().filter((p) => path.startsWith(resolve(p.folder) + sep)).sort((a, b) => b.folder.length - a.folder.length)[0];
+		if (project) record(editor, project, path.startsWith(join(homedir(), "Documents") + sep) ? "documents" : "denied");
+	} catch {}
+}
+
 // server/git.ts
 const git = (folder, args) => execFileSync("git", [
 	"--no-optional-locks",
@@ -21956,10 +22003,14 @@ const git = (folder, args) => execFileSync("git", [
 	...args
 ], {
 	encoding: "utf8",
+	env: {
+		...process.env,
+		LC_ALL: "C"
+	},
 	stdio: [
 		"ignore",
 		"pipe",
-		"ignore"
+		"pipe"
 	],
 	timeout: 4e3
 });
@@ -21977,7 +22028,8 @@ function ignoredBy(folder) {
 			line: Number(m[2]),
 			pattern: m[3]
 		} : null;
-	} catch {
+	} catch (error) {
+		if (error.status !== 1) throw error;
 		return null;
 	}
 }
@@ -21991,11 +22043,11 @@ function gitState(folder) {
 			"--",
 			"pelota"
 		]).trim()) return "tracked";
-	} catch {
-		return "none";
+		const by = ignoredBy(folder);
+		return !by ? "untracked" : ownRule(by) ? "excluded" : "ignored";
+	} catch (error) {
+		return String(error.stderr).startsWith("fatal: not a git repository") ? "none" : "error";
 	}
-	const by = ignoredBy(folder);
-	return !by ? "untracked" : ownRule(by) ? "excluded" : "ignored";
 }
 /** The board's folder as the repository's exclude file names it: from the repository's root. */
 const pattern = (folder) => `/${git(folder, ["rev-parse", "--show-prefix"]).trim()}${DIR}/`;
@@ -22590,10 +22642,6 @@ function stackBoard(board, boxId, only) {
 	}
 	return r.stacks;
 }
-
-// server/home.ts
-/** Where Pelota keeps everything: ~/.pelota (PELOTA_HOME overrides). */
-const pelotaHome = () => process.env.PELOTA_HOME || join(homedir(), ".pelota");
 
 // server/refs.ts
 /** JavaScript for Automation: paths → references ("ref"), or references → current paths ("path"). */
@@ -24003,6 +24051,7 @@ function persist(before, after, index, cache, now = Date.now()) {
 			});
 			if (!existsSync(d.folder)) {
 				if (!inWorkspaces(d.folder)) continue;
+				if (prevFolder.has(box.id)) throw new PrimerError("The board folder moved during save. Try again.");
 				mkdirSync(d.folder, { recursive: true });
 			}
 			const kids = childrenOf(board, box.id);
@@ -24049,7 +24098,7 @@ function writeBox(box, board, o) {
 	const folder = box.data.folder;
 	const primer = join(folder, DIR);
 	if (!existsSync(primer)) {
-		mkdirSync(primer, { recursive: true });
+		mkdirSync(primer);
 		writeIfChanged(join(primer, ".gitignore"), "conversations/\n");
 		keepOutByDefault(folder);
 	}
@@ -25120,6 +25169,62 @@ function archiveCards(ids, who = "person") {
 // src/codeRefs.ts
 const codeReferenceGuide = "When a code link clarifies an implementation decision, include one verified project-relative file and line (src/app.ts:42) on that post-it. Use backticks for paths with spaces. Never create a post-it just for a link.";
 
+// server/since.ts
+const MAX_LISTED = 8;
+const fileOf$1 = (box) => join(pelotaHome(), "seen", `${box.replace(/[^\w.-]/g, "_")}.json`);
+const short = (t) => {
+	const line = t.replace(/\s+/g, " ").trim();
+	return line.length > 120 ? line.slice(0, 120) + "…" : line;
+};
+const when = (iso) => new Date(iso).toLocaleString("en-US", {
+	month: "short",
+	day: "numeric",
+	hour: "numeric",
+	minute: "2-digit"
+});
+/** The change summary for `agent` ('' the first time, or when nothing changed), and remember the board as it is now. */
+function sinceLastSession({ board, box }, agent, now = /* @__PURE__ */ new Date()) {
+	const file = fileOf$1(box.id);
+	let all = {};
+	try {
+		all = JSON.parse(readFileSync(file, "utf8"));
+	} catch {}
+	const notes = {};
+	for (const n of childrenOf(board, box.id)) if (n.type === "idea" && n.data.text.trim()) notes[n.id] = {
+		text: n.data.text,
+		by: n.data.by
+	};
+	const last = all[agent];
+	try {
+		mkdirSync(join(pelotaHome(), "seen"), { recursive: true });
+		writeFileSync(file, JSON.stringify({
+			...all,
+			[agent]: {
+				at: now.toISOString(),
+				notes
+			}
+		}));
+	} catch {}
+	if (!last) return "";
+	const lines = [];
+	const signer = (by) => by ? by : "the person";
+	for (const [id, n] of Object.entries(notes)) {
+		if (n.by === agent) continue;
+		const was = last.notes[id];
+		if (!was) lines.push(`- New, by ${signer(n.by)}: ${short(n.text)} [id ${id}]`);
+		else if (was.text !== n.text) lines.push(`- Changed, by ${signer(n.by)}: ${short(n.text)} [id ${id}]`);
+	}
+	for (const [id, n] of Object.entries(last.notes)) if (!notes[id] && n.by !== agent) lines.push(`- Removed: ${short(n.text)}`);
+	if (!lines.length) return "";
+	const more = lines.length - MAX_LISTED;
+	return [
+		`## Since your last session here (${when(last.at)})`,
+		"",
+		...lines.slice(0, MAX_LISTED),
+		...more > 0 ? [`- …and ${more} more`] : []
+	].join("\n");
+}
+
 // server/session.ts
 const dir = () => join(pelotaHome(), "sessions");
 const fileOf = (id) => join(dir(), `${id.replace(/[^\w.-]/g, "_")}.json`);
@@ -25213,6 +25318,7 @@ function tool(fn) {
 		try {
 			return text(fn(args));
 		} catch (e) {
+			boardDenied(clientName(), e);
 			if (e instanceof PrimerError) return {
 				...text(e.message),
 				isError: true
@@ -25251,7 +25357,9 @@ server.registerTool("get_selection", {
 }, async (args) => {
 	try {
 		const state = readState();
-		const { board, box } = requestedBoard(state, args);
+		const ref = requestedBoard(state, args);
+		boardRead(clientName(), ref);
+		const { board, box } = ref;
 		const ids = selectionOn(box.id, 1);
 		if (!ids) return text(`No cards selected on "${box.data.title}". Select one or more cards on this board.`);
 		const cards = childrenOf(board, box.id).filter((n) => ids.has(n.id)).sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
@@ -25314,6 +25422,7 @@ server.registerTool("get_selection", {
 		}
 		return { content };
 	} catch (e) {
+		boardDenied(clientName(), e);
 		if (e instanceof PrimerError) return {
 			...text(e.message),
 			isError: true
@@ -25321,6 +25430,7 @@ server.registerTool("get_selection", {
 		throw e;
 	}
 });
+const openCodeBoards = /* @__PURE__ */ new Set();
 server.registerTool("get_board", {
 	title: "Get a board",
 	description: "Read a board: its AGENTS.md (follow it), post-its (with ids, and who wrote them), text files, images and sketches (with paths), sources, past conversations and its folder. Pass the board, or the folder you're working in to get its board. With neither, returns the board for this session.",
@@ -25330,7 +25440,20 @@ server.registerTool("get_board", {
 	const state = readState();
 	const ref = requestedBoard(state, args);
 	const others = workingHere(ref.box.data.folder);
-	return boxMarkdown(state, ref) + (others ? `\n\n${others}` : "");
+	const board = boxMarkdown(state, ref);
+	let since = "";
+	if (clientName() === "OpenCode" && !openCodeBoards.has(ref.box.id)) {
+		openCodeBoards.add(ref.box.id);
+		try {
+			since = sinceLastSession(ref, "OpenCode");
+		} catch {}
+	}
+	boardRead(clientName(), ref);
+	return [
+		since,
+		board,
+		others
+	].filter(Boolean).join("\n\n");
 }));
 const noteText = string().min(1).max(600).describe("One short point: a decision, a fact, or a next step.");
 const byArg = string().max(60).optional().describe("Who is writing, e.g. \"Claude Code\". Defaults to this client.");
@@ -25346,6 +25469,7 @@ server.registerTool("add_note", {
 	}
 }, tool(({ board: box, text: note, heading, near, agent }) => {
 	const { result } = mutate((s) => addNote(s, box, note, agent || clientName(), heading, near));
+	boardRead(clientName(), result.ref);
 	if (result.existed) return `This post-it already exists on "${result.ref.box.data.title}" (id ${result.id}).`;
 	return `Added a post-it to "${result.ref.box.data.title}"${result.heading ? `, under "${result.heading}"` : ""} (id ${result.id}).`;
 }));

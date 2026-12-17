@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
@@ -7,7 +7,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
-import { StringDecoder } from "node:string_decoder";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 
@@ -4467,7 +4466,7 @@ const ZodError = /*@__PURE__*/ $constructor("ZodError", initializer);
 const ZodRealError = /*@__PURE__*/ $constructor("ZodError", initializer, void 0, { Parent: Error });
 
 // node_modules/zod/v4/classic/parse.js
-const parse = /* @__PURE__ */ _parse(ZodRealError);
+const parse$2 = /* @__PURE__ */ _parse(ZodRealError);
 const parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 const safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
 const safeParseAsync = /* @__PURE__ */ _safeParseAsync(ZodRealError);
@@ -4599,7 +4598,7 @@ const ZodType = /*@__PURE__*/ $constructor("ZodType", (inst, def) => {
 		own(this, "~standard", value);
 	},
 	parse: function _parse(data, params) {
-		return parse(this, data, params, { callee: _parse });
+		return parse$2(this, data, params, { callee: _parse });
 	},
 	parseAsync: async function _parseAsync(data, params) {
 		return await parseAsync(this, data, params, { callee: _parseAsync });
@@ -5373,10 +5372,10 @@ function codeRefs(text) {
 	const refs = [];
 	for (const match of text.matchAll(/(?:^|[\s([{"'])(?:`([^`\n]+)`|([\w.@+/-]+(?::\d+)?))(?=$|[\s)\]},"'!?;]|[.:](?=\s|$))/gu)) {
 		const value = match[1] ?? match[2].replace(/\.$/, "");
-		const parts = /^(?:\.\/)?((?:[\w.@+ -]+\/)*[\w.@+ -]+\.[a-zA-Z][\w-]*)(?::([1-9]\d{0,7}))?$/.exec(value);
+		const parts = match[1] && /^(?:\.\/)?([^:\\\r\n]+):([1-9]\d{0,7})$/.exec(value) || /^(?:\.\/)?((?:[\w.@+ -]+\/)*[\w.@+ -]+\.[a-zA-Z][\w-]*)(?::([1-9]\d{0,7}))?$/.exec(value);
 		if (!parts) continue;
 		const [, file, line] = parts;
-		if (!file || file.split("/").some((p) => p === ".." || p === ".")) continue;
+		if (!file || file.split("/").some((p) => !p || p === ".." || p === ".")) continue;
 		if (!line && !file.includes("/") && !/\.(?:[cm]?[jt]sx?|css|scss|html|json|md|py|rs|go|swift|rb|java|kt|vue|svelte|sh|sql|ya?ml|toml|cpp|h|c)$/i.test(file)) continue;
 		refs.push({
 			start: match.index + match[0].indexOf(value),
@@ -5864,10 +5863,14 @@ const git = (folder, args) => execFileSync("git", [
 	...args
 ], {
 	encoding: "utf8",
+	env: {
+		...process.env,
+		LC_ALL: "C"
+	},
 	stdio: [
 		"ignore",
 		"pipe",
-		"ignore"
+		"pipe"
 	],
 	timeout: 4e3
 });
@@ -5885,7 +5888,8 @@ function ignoredBy(folder) {
 			line: Number(m[2]),
 			pattern: m[3]
 		} : null;
-	} catch {
+	} catch (error) {
+		if (error.status !== 1) throw error;
 		return null;
 	}
 }
@@ -5899,11 +5903,11 @@ function gitState(folder) {
 			"--",
 			"pelota"
 		]).trim()) return "tracked";
-	} catch {
-		return "none";
+		const by = ignoredBy(folder);
+		return !by ? "untracked" : ownRule(by) ? "excluded" : "ignored";
+	} catch (error) {
+		return String(error.stderr).startsWith("fatal: not a git repository") ? "none" : "error";
 	}
-	const by = ignoredBy(folder);
-	return !by ? "untracked" : ownRule(by) ? "excluded" : "ignored";
 }
 /** The board's folder as the repository's exclude file names it: from the repository's root. */
 const pattern = (folder) => `/${git(folder, ["rev-parse", "--show-prefix"]).trim()}${DIR}/`;
@@ -7682,6 +7686,7 @@ function persist(before, after, index, cache, now = Date.now()) {
 			});
 			if (!existsSync(d.folder)) {
 				if (!inWorkspaces(d.folder)) continue;
+				if (prevFolder.has(box.id)) throw new PrimerError("The board folder moved during save. Try again.");
 				mkdirSync(d.folder, { recursive: true });
 			}
 			const kids = childrenOf(board, box.id);
@@ -7728,7 +7733,7 @@ function writeBox(box, board, o) {
 	const folder = box.data.folder;
 	const primer = join(folder, DIR);
 	if (!existsSync(primer)) {
-		mkdirSync(primer, { recursive: true });
+		mkdirSync(primer);
 		writeIfChanged(join(primer, ".gitignore"), "conversations/\n");
 		keepOutByDefault(folder);
 	}
@@ -8530,641 +8535,718 @@ function boardFolders() {
 	return isIndex(raw) ? raw.canvases.flatMap((c) => c.boxes.map((b) => b.folder)) : [];
 }
 
-// server/terminal.ts
-/** Recent output, replayed when the canvas reattaches: the screen and a long history to scroll back through. */
-const KEEP = 4e6;
-const kept = globalThis;
-const terms = kept.pelotaTerms ??= /* @__PURE__ */ new Map();
-const quote$1 = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+// node_modules/jsonc-parser/lib/esm/impl/scanner.js
 /**
-* Start `command` (a shell script's lines) in `folder` in a new terminal session, `cols` × `rows`.
-* `script` won't read Node's stdin (a socket), so `cat` passes input along through a real pipe.
-* The session first writes its terminal's path to a file, which is how the panel resizes it later.
+* Creates a JSON scanner on the given text.
+* If ignoreTrivia is set, whitespaces or comments are ignored.
 */
-function openTerm(opts) {
-	const id = randomUUID();
-	const ttyFile = join(tmpdir(), `pelota-tty-${id}`);
-	const file = join(tmpdir(), `pelota-${id}.sh`);
-	const cols = clamp(opts.cols, 20, 500), rows = clamp(opts.rows, 5, 300);
-	writeFileSync(file, `rm -f "$0"\nstty rows ${rows} cols ${cols}\ntty > ${quote$1(ttyFile)}\ncd ${quote$1(opts.folder)} || { echo "Pelota: couldn't open ${opts.folder.replace(/["$`\\]/g, "")}"; exit 1; }\n${opts.command}\n`);
-	chmodSync(file, 448);
-	const shell = process.env.PELOTA_LAUNCH_LOG ? "/bin/sh" : `${quote$1(process.env.SHELL || "/bin/zsh")} -l`;
-	const proc = spawn("/bin/sh", ["-c", `cat | { script -q /dev/null ${shell} ${quote$1(file)}; pkill -P $$ -x cat; }`], {
-		cwd: opts.folder,
-		env: {
-			...process.env,
-			TERM: "xterm-256color",
-			COLORTERM: "truecolor",
-			TERM_PROGRAM: "Pelota",
-			COLORFGBG: opts.dark === false ? "0;15" : "15;0"
-		},
-		stdio: [
-			"pipe",
-			"pipe",
-			"pipe"
-		],
-		detached: true
-	});
-	const term = {
-		id,
-		box: opts.box,
-		agent: opts.agent,
-		title: opts.title,
-		exited: false,
-		proc,
-		ttyFile,
-		size: {
-			cols,
-			rows
-		},
-		dark: opts.dark !== false,
-		output: [],
-		kept: 0,
-		listeners: /* @__PURE__ */ new Set()
+function createScanner(text, ignoreTrivia = false) {
+	const len = text.length;
+	let pos = 0, value = "", tokenOffset = 0, token = 16, lineNumber = 0, lineStartOffset = 0, tokenLineStartOffset = 0, prevTokenLineStartOffset = 0, scanError = 0;
+	function scanHexDigits(count, exact) {
+		let digits = 0;
+		let value = 0;
+		while (digits < count || !exact) {
+			let ch = text.charCodeAt(pos);
+			if (ch >= 48 && ch <= 57) value = value * 16 + ch - 48;
+			else if (ch >= 65 && ch <= 70) value = value * 16 + ch - 65 + 10;
+			else if (ch >= 97 && ch <= 102) value = value * 16 + ch - 97 + 10;
+			else break;
+			pos++;
+			digits++;
+		}
+		if (digits < count) value = -1;
+		return value;
+	}
+	function setPosition(newPosition) {
+		pos = newPosition;
+		value = "";
+		tokenOffset = 0;
+		token = 16;
+		scanError = 0;
+	}
+	function scanNumber() {
+		let start = pos;
+		if (text.charCodeAt(pos) === 48) pos++;
+		else {
+			pos++;
+			while (pos < text.length && isDigit(text.charCodeAt(pos))) pos++;
+		}
+		if (pos < text.length && text.charCodeAt(pos) === 46) {
+			pos++;
+			if (pos < text.length && isDigit(text.charCodeAt(pos))) {
+				pos++;
+				while (pos < text.length && isDigit(text.charCodeAt(pos))) pos++;
+			} else {
+				scanError = 3;
+				return text.substring(start, pos);
+			}
+		}
+		let end = pos;
+		if (pos < text.length && (text.charCodeAt(pos) === 69 || text.charCodeAt(pos) === 101)) {
+			pos++;
+			if (pos < text.length && text.charCodeAt(pos) === 43 || text.charCodeAt(pos) === 45) pos++;
+			if (pos < text.length && isDigit(text.charCodeAt(pos))) {
+				pos++;
+				while (pos < text.length && isDigit(text.charCodeAt(pos))) pos++;
+				end = pos;
+			} else scanError = 3;
+		}
+		return text.substring(start, end);
+	}
+	function scanString() {
+		let result = "", start = pos;
+		while (true) {
+			if (pos >= len) {
+				result += text.substring(start, pos);
+				scanError = 2;
+				break;
+			}
+			const ch = text.charCodeAt(pos);
+			if (ch === 34) {
+				result += text.substring(start, pos);
+				pos++;
+				break;
+			}
+			if (ch === 92) {
+				result += text.substring(start, pos);
+				pos++;
+				if (pos >= len) {
+					scanError = 2;
+					break;
+				}
+				switch (text.charCodeAt(pos++)) {
+					case 34:
+						result += "\"";
+						break;
+					case 92:
+						result += "\\";
+						break;
+					case 47:
+						result += "/";
+						break;
+					case 98:
+						result += "\b";
+						break;
+					case 102:
+						result += "\f";
+						break;
+					case 110:
+						result += "\n";
+						break;
+					case 114:
+						result += "\r";
+						break;
+					case 116:
+						result += "	";
+						break;
+					case 117:
+						const ch3 = scanHexDigits(4, true);
+						if (ch3 >= 0) result += String.fromCharCode(ch3);
+						else scanError = 4;
+						break;
+					default: scanError = 5;
+				}
+				start = pos;
+				continue;
+			}
+			if (ch >= 0 && ch <= 31) {
+				if (isLineBreak(ch)) {
+					result += text.substring(start, pos);
+					scanError = 2;
+					break;
+				} else scanError = 6;
+			}
+			pos++;
+		}
+		return result;
+	}
+	function scanNext() {
+		value = "";
+		scanError = 0;
+		tokenOffset = pos;
+		lineStartOffset = lineNumber;
+		prevTokenLineStartOffset = tokenLineStartOffset;
+		if (pos >= len) {
+			tokenOffset = len;
+			return token = 17;
+		}
+		let code = text.charCodeAt(pos);
+		if (isWhiteSpace(code)) {
+			do {
+				pos++;
+				value += String.fromCharCode(code);
+				code = text.charCodeAt(pos);
+			} while (isWhiteSpace(code));
+			return token = 15;
+		}
+		if (isLineBreak(code)) {
+			pos++;
+			value += String.fromCharCode(code);
+			if (code === 13 && text.charCodeAt(pos) === 10) {
+				pos++;
+				value += "\n";
+			}
+			lineNumber++;
+			tokenLineStartOffset = pos;
+			return token = 14;
+		}
+		switch (code) {
+			case 123:
+				pos++;
+				return token = 1;
+			case 125:
+				pos++;
+				return token = 2;
+			case 91:
+				pos++;
+				return token = 3;
+			case 93:
+				pos++;
+				return token = 4;
+			case 58:
+				pos++;
+				return token = 6;
+			case 44:
+				pos++;
+				return token = 5;
+			case 34:
+				pos++;
+				value = scanString();
+				return token = 10;
+			case 47:
+				const start = pos - 1;
+				if (text.charCodeAt(pos + 1) === 47) {
+					pos += 2;
+					while (pos < len) {
+						if (isLineBreak(text.charCodeAt(pos))) break;
+						pos++;
+					}
+					value = text.substring(start, pos);
+					return token = 12;
+				}
+				if (text.charCodeAt(pos + 1) === 42) {
+					pos += 2;
+					const safeLength = len - 1;
+					let commentClosed = false;
+					while (pos < safeLength) {
+						const ch = text.charCodeAt(pos);
+						if (ch === 42 && text.charCodeAt(pos + 1) === 47) {
+							pos += 2;
+							commentClosed = true;
+							break;
+						}
+						pos++;
+						if (isLineBreak(ch)) {
+							if (ch === 13 && text.charCodeAt(pos) === 10) pos++;
+							lineNumber++;
+							tokenLineStartOffset = pos;
+						}
+					}
+					if (!commentClosed) {
+						pos++;
+						scanError = 1;
+					}
+					value = text.substring(start, pos);
+					return token = 13;
+				}
+				value += String.fromCharCode(code);
+				pos++;
+				return token = 16;
+			case 45:
+				value += String.fromCharCode(code);
+				pos++;
+				if (pos === len || !isDigit(text.charCodeAt(pos))) return token = 16;
+			case 48:
+			case 49:
+			case 50:
+			case 51:
+			case 52:
+			case 53:
+			case 54:
+			case 55:
+			case 56:
+			case 57:
+				value += scanNumber();
+				return token = 11;
+			default:
+				while (pos < len && isUnknownContentCharacter(code)) {
+					pos++;
+					code = text.charCodeAt(pos);
+				}
+				if (tokenOffset !== pos) {
+					value = text.substring(tokenOffset, pos);
+					switch (value) {
+						case "true": return token = 8;
+						case "false": return token = 9;
+						case "null": return token = 7;
+					}
+					return token = 16;
+				}
+				value += String.fromCharCode(code);
+				pos++;
+				return token = 16;
+		}
+	}
+	function isUnknownContentCharacter(code) {
+		if (isWhiteSpace(code) || isLineBreak(code)) return false;
+		switch (code) {
+			case 125:
+			case 93:
+			case 123:
+			case 91:
+			case 34:
+			case 58:
+			case 44:
+			case 47: return false;
+		}
+		return true;
+	}
+	function scanNextNonTrivia() {
+		let result;
+		do
+			result = scanNext();
+		while (result >= 12 && result <= 15);
+		return result;
+	}
+	return {
+		setPosition,
+		getPosition: () => pos,
+		scan: ignoreTrivia ? scanNextNonTrivia : scanNext,
+		getToken: () => token,
+		getTokenValue: () => value,
+		getTokenOffset: () => tokenOffset,
+		getTokenLength: () => pos - tokenOffset,
+		getTokenStartLine: () => lineStartOffset,
+		getTokenStartCharacter: () => tokenOffset - prevTokenLineStartOffset,
+		getTokenError: () => scanError
 	};
-	const emit = (event) => {
-		for (const fn of term.listeners) fn(event);
-	};
-	const reader = () => {
-		const decoder = new StringDecoder("utf8");
-		return (d) => {
-			const data = decoder.write(d);
-			if (!data) return;
-			answerColours(term, data);
-			term.output.push(data);
-			term.kept += data.length;
-			while (term.kept - term.output[0].length > KEEP) term.kept -= term.output.shift().length;
-			emit({ data });
-		};
-	};
-	proc.stdout.on("data", reader());
-	proc.stderr.on("data", reader());
-	proc.stdout.on("end", () => {
-		proc.stdin.end();
-		if (term.exited) return;
-		term.exited = true;
-		rmSync(ttyFile, { force: true });
-		emit({ exited: true });
-	});
-	proc.stdin.on("error", () => void 0);
-	terms.set(id, term);
-	endWithPelota();
-	return info(term);
 }
-/** The panel's colours (TermView's DARK and LIGHT), as a terminal reports them. */
-const COLOURS = {
-	dark: {
-		"10": "rgb:e4e4/e4e4/e7e7",
-		"11": "rgb:1818/1818/1b1b"
+function isWhiteSpace(ch) {
+	return ch === 32 || ch === 9;
+}
+function isLineBreak(ch) {
+	return ch === 10 || ch === 13;
+}
+function isDigit(ch) {
+	return ch >= 48 && ch <= 57;
+}
+var CharacterCodes;
+(function(CharacterCodes) {
+	CharacterCodes[CharacterCodes["lineFeed"] = 10] = "lineFeed";
+	CharacterCodes[CharacterCodes["carriageReturn"] = 13] = "carriageReturn";
+	CharacterCodes[CharacterCodes["space"] = 32] = "space";
+	CharacterCodes[CharacterCodes["_0"] = 48] = "_0";
+	CharacterCodes[CharacterCodes["_1"] = 49] = "_1";
+	CharacterCodes[CharacterCodes["_2"] = 50] = "_2";
+	CharacterCodes[CharacterCodes["_3"] = 51] = "_3";
+	CharacterCodes[CharacterCodes["_4"] = 52] = "_4";
+	CharacterCodes[CharacterCodes["_5"] = 53] = "_5";
+	CharacterCodes[CharacterCodes["_6"] = 54] = "_6";
+	CharacterCodes[CharacterCodes["_7"] = 55] = "_7";
+	CharacterCodes[CharacterCodes["_8"] = 56] = "_8";
+	CharacterCodes[CharacterCodes["_9"] = 57] = "_9";
+	CharacterCodes[CharacterCodes["a"] = 97] = "a";
+	CharacterCodes[CharacterCodes["b"] = 98] = "b";
+	CharacterCodes[CharacterCodes["c"] = 99] = "c";
+	CharacterCodes[CharacterCodes["d"] = 100] = "d";
+	CharacterCodes[CharacterCodes["e"] = 101] = "e";
+	CharacterCodes[CharacterCodes["f"] = 102] = "f";
+	CharacterCodes[CharacterCodes["g"] = 103] = "g";
+	CharacterCodes[CharacterCodes["h"] = 104] = "h";
+	CharacterCodes[CharacterCodes["i"] = 105] = "i";
+	CharacterCodes[CharacterCodes["j"] = 106] = "j";
+	CharacterCodes[CharacterCodes["k"] = 107] = "k";
+	CharacterCodes[CharacterCodes["l"] = 108] = "l";
+	CharacterCodes[CharacterCodes["m"] = 109] = "m";
+	CharacterCodes[CharacterCodes["n"] = 110] = "n";
+	CharacterCodes[CharacterCodes["o"] = 111] = "o";
+	CharacterCodes[CharacterCodes["p"] = 112] = "p";
+	CharacterCodes[CharacterCodes["q"] = 113] = "q";
+	CharacterCodes[CharacterCodes["r"] = 114] = "r";
+	CharacterCodes[CharacterCodes["s"] = 115] = "s";
+	CharacterCodes[CharacterCodes["t"] = 116] = "t";
+	CharacterCodes[CharacterCodes["u"] = 117] = "u";
+	CharacterCodes[CharacterCodes["v"] = 118] = "v";
+	CharacterCodes[CharacterCodes["w"] = 119] = "w";
+	CharacterCodes[CharacterCodes["x"] = 120] = "x";
+	CharacterCodes[CharacterCodes["y"] = 121] = "y";
+	CharacterCodes[CharacterCodes["z"] = 122] = "z";
+	CharacterCodes[CharacterCodes["A"] = 65] = "A";
+	CharacterCodes[CharacterCodes["B"] = 66] = "B";
+	CharacterCodes[CharacterCodes["C"] = 67] = "C";
+	CharacterCodes[CharacterCodes["D"] = 68] = "D";
+	CharacterCodes[CharacterCodes["E"] = 69] = "E";
+	CharacterCodes[CharacterCodes["F"] = 70] = "F";
+	CharacterCodes[CharacterCodes["G"] = 71] = "G";
+	CharacterCodes[CharacterCodes["H"] = 72] = "H";
+	CharacterCodes[CharacterCodes["I"] = 73] = "I";
+	CharacterCodes[CharacterCodes["J"] = 74] = "J";
+	CharacterCodes[CharacterCodes["K"] = 75] = "K";
+	CharacterCodes[CharacterCodes["L"] = 76] = "L";
+	CharacterCodes[CharacterCodes["M"] = 77] = "M";
+	CharacterCodes[CharacterCodes["N"] = 78] = "N";
+	CharacterCodes[CharacterCodes["O"] = 79] = "O";
+	CharacterCodes[CharacterCodes["P"] = 80] = "P";
+	CharacterCodes[CharacterCodes["Q"] = 81] = "Q";
+	CharacterCodes[CharacterCodes["R"] = 82] = "R";
+	CharacterCodes[CharacterCodes["S"] = 83] = "S";
+	CharacterCodes[CharacterCodes["T"] = 84] = "T";
+	CharacterCodes[CharacterCodes["U"] = 85] = "U";
+	CharacterCodes[CharacterCodes["V"] = 86] = "V";
+	CharacterCodes[CharacterCodes["W"] = 87] = "W";
+	CharacterCodes[CharacterCodes["X"] = 88] = "X";
+	CharacterCodes[CharacterCodes["Y"] = 89] = "Y";
+	CharacterCodes[CharacterCodes["Z"] = 90] = "Z";
+	CharacterCodes[CharacterCodes["asterisk"] = 42] = "asterisk";
+	CharacterCodes[CharacterCodes["backslash"] = 92] = "backslash";
+	CharacterCodes[CharacterCodes["closeBrace"] = 125] = "closeBrace";
+	CharacterCodes[CharacterCodes["closeBracket"] = 93] = "closeBracket";
+	CharacterCodes[CharacterCodes["colon"] = 58] = "colon";
+	CharacterCodes[CharacterCodes["comma"] = 44] = "comma";
+	CharacterCodes[CharacterCodes["dot"] = 46] = "dot";
+	CharacterCodes[CharacterCodes["doubleQuote"] = 34] = "doubleQuote";
+	CharacterCodes[CharacterCodes["minus"] = 45] = "minus";
+	CharacterCodes[CharacterCodes["openBrace"] = 123] = "openBrace";
+	CharacterCodes[CharacterCodes["openBracket"] = 91] = "openBracket";
+	CharacterCodes[CharacterCodes["plus"] = 43] = "plus";
+	CharacterCodes[CharacterCodes["slash"] = 47] = "slash";
+	CharacterCodes[CharacterCodes["formFeed"] = 12] = "formFeed";
+	CharacterCodes[CharacterCodes["tab"] = 9] = "tab";
+})(CharacterCodes || (CharacterCodes = {}));
+
+// node_modules/jsonc-parser/lib/esm/impl/string-intern.js
+const cachedSpaces = new Array(20).fill(0).map((_, index) => {
+	return " ".repeat(index);
+});
+const maxCachedValues = 200;
+const cachedBreakLinesWithSpaces = {
+	" ": {
+		"\n": new Array(maxCachedValues).fill(0).map((_, index) => {
+			return "\n" + " ".repeat(index);
+		}),
+		"\r": new Array(maxCachedValues).fill(0).map((_, index) => {
+			return "\r" + " ".repeat(index);
+		}),
+		"\r\n": new Array(maxCachedValues).fill(0).map((_, index) => {
+			return "\r\n" + " ".repeat(index);
+		})
 	},
-	light: {
-		"10": "rgb:2727/2727/2a2a",
-		"11": "rgb:ffff/ffff/ffff"
+	"	": {
+		"\n": new Array(maxCachedValues).fill(0).map((_, index) => {
+			return "\n" + "	".repeat(index);
+		}),
+		"\r": new Array(maxCachedValues).fill(0).map((_, index) => {
+			return "\r" + "	".repeat(index);
+		}),
+		"\r\n": new Array(maxCachedValues).fill(0).map((_, index) => {
+			return "\r\n" + "	".repeat(index);
+		})
 	}
 };
+
+// node_modules/jsonc-parser/lib/esm/impl/parser.js
+var ParseOptions;
+(function(ParseOptions) {
+	ParseOptions.DEFAULT = { allowTrailingComma: false };
+})(ParseOptions || (ParseOptions = {}));
 /**
-* Claude Code and Codex ask the terminal for its colours when they start (OSC 10 and 11), to pick
-* light or dark. They ask before the panel has connected, and don't wait long, so the server
-* answers at once. (TermView drops xterm.js's own, later answer.)
+* Parses the given text and returns the object the JSON content represents. On invalid input, the parser tries to be as fault tolerant as possible, but still return a result.
+* Therefore always check the errors list to find out if the input was valid.
 */
-function answerColours(term, data) {
-	if (!data.includes("\x1B]1")) return;
-	for (const m of data.matchAll(/\x1b\]1([01]);\?(\x07|\x1b\\)/g)) {
-		const which = "1" + m[1];
-		term.proc.stdin.write(`\x1b]${which};${COLOURS[term.dark ? "dark" : "light"][which]}${m[2]}`);
+function parse$1(text, errors = [], options = ParseOptions.DEFAULT) {
+	let currentProperty = null;
+	let currentParent = [];
+	const previousParents = [];
+	function onValue(value) {
+		if (Array.isArray(currentParent)) currentParent.push(value);
+		else if (currentProperty !== null) currentParent[currentProperty] = value;
 	}
-}
-const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(n) || lo)));
-const info = (t) => ({
-	id: t.id,
-	box: t.box,
-	agent: t.agent,
-	title: t.title,
-	exited: t.exited
-});
-const listTerms = () => [...terms.values()].map(info);
-/** The processes that run the panel's sessions: an agent under one of them is in the panel. */
-const panelPids = () => [...terms.values()].filter((t) => !t.exited && t.proc.pid).map((t) => t.proc.pid);
-function getTerm(id) {
-	const t = terms.get(id);
-	if (!t) throw new Error("That terminal is gone. Open it again from the board’s Agents menu.");
-	return t;
-}
-function termInput(id, data) {
-	const t = getTerm(id);
-	if (!t.exited) t.proc.stdin.write(data);
-}
-/** Resize: set the size on the session's terminal, which tells the agent (SIGWINCH). */
-function termResize(id, cols, rows, dark) {
-	const t = getTerm(id);
-	if (dark !== void 0) t.dark = dark;
-	t.want = {
-		cols: clamp(cols, 20, 500),
-		rows: clamp(rows, 5, 300)
-	};
-	applySize(t);
+	visit(text, {
+		onObjectBegin: () => {
+			const object = {};
+			onValue(object);
+			previousParents.push(currentParent);
+			currentParent = object;
+			currentProperty = null;
+		},
+		onObjectProperty: (name) => {
+			currentProperty = name;
+		},
+		onObjectEnd: () => {
+			currentParent = previousParents.pop();
+		},
+		onArrayBegin: () => {
+			const array = [];
+			onValue(array);
+			previousParents.push(currentParent);
+			currentParent = array;
+			currentProperty = null;
+		},
+		onArrayEnd: () => {
+			currentParent = previousParents.pop();
+		},
+		onLiteralValue: onValue,
+		onError: (error, offset, length) => {
+			errors.push({
+				error,
+				offset,
+				length
+			});
+		}
+	}, options);
+	return currentParent[0];
 }
 /**
-* Give the session's terminal the size the panel shows. Until the session has said which terminal
-* it's on (it sets the size it was opened with first), try again shortly: a size lost here leaves
-* the agent drawing for more or fewer rows than the panel has (Codex's input over its text).
+* Parses the given text and invokes the visitor functions for each object, array and literal reached.
 */
-function applySize(t, tries = 0) {
-	const size = t.want;
-	if (!size || t.exited || size.cols === t.size.cols && size.rows === t.size.rows) return;
-	if (!t.tty) try {
-		t.tty = readFileSync(t.ttyFile, "utf8").trim() || void 0;
-	} catch {}
-	if (!t.tty) {
-		if (tries < 100) setTimeout(() => applySize(t, tries + 1), 50);
-		return;
+function visit(text, visitor, options = ParseOptions.DEFAULT) {
+	const _scanner = createScanner(text, false);
+	const _jsonPath = [];
+	let suppressedCallbacks = 0;
+	function toNoArgVisit(visitFunction) {
+		return visitFunction ? () => suppressedCallbacks === 0 && visitFunction(_scanner.getTokenOffset(), _scanner.getTokenLength(), _scanner.getTokenStartLine(), _scanner.getTokenStartCharacter()) : () => true;
 	}
-	if (!/^\/dev\/ttys\d+$/.test(t.tty)) return;
-	t.size = size;
-	execFile("stty", [
-		"-f",
-		t.tty,
-		"rows",
-		String(size.rows),
-		"cols",
-		String(size.cols)
-	], (err) => {
-		if (err) t.size = {
-			cols: 0,
-			rows: 0
-		};
-	});
-}
-/** Follow a session: everything it showed so far, then each new piece. Returns a function that stops. */
-function followTerm(t, fn) {
-	const out = typeof t.output === "string" ? t.output : t.output.join("");
-	if (out) fn({ data: out });
-	if (t.exited) fn({ exited: true });
-	t.listeners.add(fn);
-	return () => t.listeners.delete(fn);
-}
-/** Close a session: end the agent (as closing a Terminal window would) and forget it. */
-function closeTerm(id) {
-	const t = getTerm(id);
-	if (!t.exited) try {
-		process.kill(-t.proc.pid, "SIGHUP");
-	} catch {}
-	rmSync(t.ttyFile, { force: true });
-	terms.delete(id);
-}
-/** End every session when Pelota stops, so no agent is left running without a window. */
-function closeAllTerms() {
-	for (const id of [...terms.keys()]) closeTerm(id);
-}
-/** When Pelota stops (Ctrl+C, logout, a crash), its agents stop with it, as a closed Terminal window's would. */
-function endWithPelota() {
-	if (kept.pelotaTermsHooked) return;
-	kept.pelotaTermsHooked = true;
-	process.once("exit", () => closeAllTerms());
-	for (const sig of [
-		"SIGINT",
-		"SIGTERM",
-		"SIGHUP"
-	]) process.once(sig, () => {
-		closeAllTerms();
-		process.exit(128 + {
-			SIGINT: 2,
-			SIGTERM: 15,
-			SIGHUP: 1
-		}[sig]);
-	});
+	function toOneArgVisit(visitFunction) {
+		return visitFunction ? (arg) => suppressedCallbacks === 0 && visitFunction(arg, _scanner.getTokenOffset(), _scanner.getTokenLength(), _scanner.getTokenStartLine(), _scanner.getTokenStartCharacter()) : () => true;
+	}
+	function toOneArgVisitWithPath(visitFunction) {
+		return visitFunction ? (arg) => suppressedCallbacks === 0 && visitFunction(arg, _scanner.getTokenOffset(), _scanner.getTokenLength(), _scanner.getTokenStartLine(), _scanner.getTokenStartCharacter(), () => _jsonPath.slice()) : () => true;
+	}
+	function toBeginVisit(visitFunction) {
+		return visitFunction ? () => {
+			if (suppressedCallbacks > 0) suppressedCallbacks++;
+			else if (visitFunction(_scanner.getTokenOffset(), _scanner.getTokenLength(), _scanner.getTokenStartLine(), _scanner.getTokenStartCharacter(), () => _jsonPath.slice()) === false) suppressedCallbacks = 1;
+		} : () => true;
+	}
+	function toEndVisit(visitFunction) {
+		return visitFunction ? () => {
+			if (suppressedCallbacks > 0) suppressedCallbacks--;
+			if (suppressedCallbacks === 0) visitFunction(_scanner.getTokenOffset(), _scanner.getTokenLength(), _scanner.getTokenStartLine(), _scanner.getTokenStartCharacter());
+		} : () => true;
+	}
+	const onObjectBegin = toBeginVisit(visitor.onObjectBegin), onObjectProperty = toOneArgVisitWithPath(visitor.onObjectProperty), onObjectEnd = toEndVisit(visitor.onObjectEnd), onArrayBegin = toBeginVisit(visitor.onArrayBegin), onArrayEnd = toEndVisit(visitor.onArrayEnd), onLiteralValue = toOneArgVisitWithPath(visitor.onLiteralValue), onSeparator = toOneArgVisit(visitor.onSeparator), onComment = toNoArgVisit(visitor.onComment), onError = toOneArgVisit(visitor.onError);
+	const disallowComments = options && options.disallowComments;
+	const allowTrailingComma = options && options.allowTrailingComma;
+	function scanNext() {
+		while (true) {
+			const token = _scanner.scan();
+			switch (_scanner.getTokenError()) {
+				case 4:
+					handleError(14);
+					break;
+				case 5:
+					handleError(15);
+					break;
+				case 3:
+					handleError(13);
+					break;
+				case 1:
+					if (!disallowComments) handleError(11);
+					break;
+				case 2:
+					handleError(12);
+					break;
+				case 6: handleError(16);
+			}
+			switch (token) {
+				case 12:
+				case 13:
+					if (disallowComments) handleError(10);
+					else onComment();
+					break;
+				case 16:
+					handleError(1);
+					break;
+				case 15:
+				case 14: break;
+				default: return token;
+			}
+		}
+	}
+	function handleError(error, skipUntilAfter = [], skipUntil = []) {
+		onError(error);
+		if (skipUntilAfter.length + skipUntil.length > 0) {
+			let token = _scanner.getToken();
+			while (token !== 17) {
+				if (skipUntilAfter.indexOf(token) !== -1) {
+					scanNext();
+					break;
+				} else if (skipUntil.indexOf(token) !== -1) break;
+				token = scanNext();
+			}
+		}
+	}
+	function parseString(isValue) {
+		const value = _scanner.getTokenValue();
+		if (isValue) onLiteralValue(value);
+		else {
+			onObjectProperty(value);
+			_jsonPath.push(value);
+		}
+		scanNext();
+		return true;
+	}
+	function parseLiteral() {
+		switch (_scanner.getToken()) {
+			case 11:
+				const tokenValue = _scanner.getTokenValue();
+				let value = Number(tokenValue);
+				if (isNaN(value)) {
+					handleError(2);
+					value = 0;
+				}
+				onLiteralValue(value);
+				break;
+			case 7:
+				onLiteralValue(null);
+				break;
+			case 8:
+				onLiteralValue(true);
+				break;
+			case 9:
+				onLiteralValue(false);
+				break;
+			default: return false;
+		}
+		scanNext();
+		return true;
+	}
+	function parseProperty() {
+		if (_scanner.getToken() !== 10) {
+			handleError(3, [], [2, 5]);
+			return false;
+		}
+		parseString(false);
+		if (_scanner.getToken() === 6) {
+			onSeparator(":");
+			scanNext();
+			if (!parseValue()) handleError(4, [], [2, 5]);
+		} else handleError(5, [], [2, 5]);
+		_jsonPath.pop();
+		return true;
+	}
+	function parseObject() {
+		onObjectBegin();
+		scanNext();
+		let needsComma = false;
+		while (_scanner.getToken() !== 2 && _scanner.getToken() !== 17) {
+			if (_scanner.getToken() === 5) {
+				if (!needsComma) handleError(4, [], []);
+				onSeparator(",");
+				scanNext();
+				if (_scanner.getToken() === 2 && allowTrailingComma) break;
+			} else if (needsComma) handleError(6, [], []);
+			if (!parseProperty()) handleError(4, [], [2, 5]);
+			needsComma = true;
+		}
+		onObjectEnd();
+		if (_scanner.getToken() !== 2) handleError(7, [2], []);
+		else scanNext();
+		return true;
+	}
+	function parseArray() {
+		onArrayBegin();
+		scanNext();
+		let isFirstElement = true;
+		let needsComma = false;
+		while (_scanner.getToken() !== 4 && _scanner.getToken() !== 17) {
+			if (_scanner.getToken() === 5) {
+				if (!needsComma) handleError(4, [], []);
+				onSeparator(",");
+				scanNext();
+				if (_scanner.getToken() === 4 && allowTrailingComma) break;
+			} else if (needsComma) handleError(6, [], []);
+			if (isFirstElement) {
+				_jsonPath.push(0);
+				isFirstElement = false;
+			} else _jsonPath[_jsonPath.length - 1]++;
+			if (!parseValue()) handleError(4, [], [4, 5]);
+			needsComma = true;
+		}
+		onArrayEnd();
+		if (!isFirstElement) _jsonPath.pop();
+		if (_scanner.getToken() !== 4) handleError(8, [4], []);
+		else scanNext();
+		return true;
+	}
+	function parseValue() {
+		switch (_scanner.getToken()) {
+			case 3: return parseArray();
+			case 1: return parseObject();
+			case 10: return parseString(true);
+			default: return parseLiteral();
+		}
+	}
+	scanNext();
+	if (_scanner.getToken() === 17) {
+		if (options.allowEmptyContent) return true;
+		handleError(4, [], []);
+		return false;
+	}
+	if (!parseValue()) {
+		handleError(4, [], []);
+		return false;
+	}
+	if (_scanner.getToken() !== 17) handleError(9, [], []);
+	return true;
 }
 
-// server/launch.ts
-const ROOT$2 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
-const RUN = join(ROOT$2, "plugin/server/run.sh");
-const MCP = join(ROOT$2, "plugin/server/pelota-mcp.mjs");
-const IMPORTER = join(ROOT$2, "plugin/server/pelota-codex-import.mjs");
-const run$2 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e5 }, (err, stdout) => resolve({
-	ok: !err,
-	out: stdout.trim()
-})));
-const has = async (bin) => (await run$2("sh", ["-c", `command -v ${bin}`])).ok;
-/** Supported agents, and whether each is installed. */
-async function dockAgents() {
-	const [claude, codex, opencode] = await Promise.all([
-		has("claude"),
-		has("codex"),
-		has("opencode")
-	]);
-	return [
-		{
-			id: "claude-code",
-			name: "Claude Code",
-			installed: claude,
-			problem: claude ? agentProblem("claude-code") : void 0
-		},
-		{
-			id: "codex",
-			name: "Codex",
-			installed: codex,
-			problem: codex ? agentProblem("codex") : void 0
-		},
-		{
-			id: "opencode",
-			name: "OpenCode",
-			installed: opencode
-		}
-	];
-}
-const quote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
-/** A server name both agents accept. */
-const serverName = (m, taken) => {
-	let n = m.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "mcp";
-	if (n === "primer") n = "pelota-mcp";
-	for (let i = 2; taken.has(n); i++) n = `${n.replace(/-\d+$/, "")}-${i}`;
-	taken.add(n);
-	return n;
-};
-const envName = (m) => m.token && /^\$[A-Za-z_]\w*$/.test(m.token) ? m.token.slice(1) : null;
+// node_modules/jsonc-parser/lib/esm/main.js
+var ScanError;
+(function(ScanError) {
+	ScanError[ScanError["None"] = 0] = "None";
+	ScanError[ScanError["UnexpectedEndOfComment"] = 1] = "UnexpectedEndOfComment";
+	ScanError[ScanError["UnexpectedEndOfString"] = 2] = "UnexpectedEndOfString";
+	ScanError[ScanError["UnexpectedEndOfNumber"] = 3] = "UnexpectedEndOfNumber";
+	ScanError[ScanError["InvalidUnicode"] = 4] = "InvalidUnicode";
+	ScanError[ScanError["InvalidEscapeCharacter"] = 5] = "InvalidEscapeCharacter";
+	ScanError[ScanError["InvalidCharacter"] = 6] = "InvalidCharacter";
+})(ScanError || (ScanError = {}));
+var SyntaxKind;
+(function(SyntaxKind) {
+	SyntaxKind[SyntaxKind["OpenBraceToken"] = 1] = "OpenBraceToken";
+	SyntaxKind[SyntaxKind["CloseBraceToken"] = 2] = "CloseBraceToken";
+	SyntaxKind[SyntaxKind["OpenBracketToken"] = 3] = "OpenBracketToken";
+	SyntaxKind[SyntaxKind["CloseBracketToken"] = 4] = "CloseBracketToken";
+	SyntaxKind[SyntaxKind["CommaToken"] = 5] = "CommaToken";
+	SyntaxKind[SyntaxKind["ColonToken"] = 6] = "ColonToken";
+	SyntaxKind[SyntaxKind["NullKeyword"] = 7] = "NullKeyword";
+	SyntaxKind[SyntaxKind["TrueKeyword"] = 8] = "TrueKeyword";
+	SyntaxKind[SyntaxKind["FalseKeyword"] = 9] = "FalseKeyword";
+	SyntaxKind[SyntaxKind["StringLiteral"] = 10] = "StringLiteral";
+	SyntaxKind[SyntaxKind["NumericLiteral"] = 11] = "NumericLiteral";
+	SyntaxKind[SyntaxKind["LineCommentTrivia"] = 12] = "LineCommentTrivia";
+	SyntaxKind[SyntaxKind["BlockCommentTrivia"] = 13] = "BlockCommentTrivia";
+	SyntaxKind[SyntaxKind["LineBreakTrivia"] = 14] = "LineBreakTrivia";
+	SyntaxKind[SyntaxKind["Trivia"] = 15] = "Trivia";
+	SyntaxKind[SyntaxKind["Unknown"] = 16] = "Unknown";
+	SyntaxKind[SyntaxKind["EOF"] = 17] = "EOF";
+})(SyntaxKind || (SyntaxKind = {}));
 /**
-* The box's MCP servers, for an agent opened on it. Tokens stay in the environment: Claude Code
-* expands ${NAME} in --mcp-config itself, and Codex reads bearer_token_env_var.
+* Parses the given text and returns the object the JSON content represents. On invalid input, the parser tries to be as fault tolerant as possible, but still return a result.
+* Therefore, always check the errors list to find out if the input was valid.
 */
-function mcpArgs(agent, servers) {
-	if (!servers.length && agent !== "opencode") return {
-		args: "",
-		warn: ""
-	};
-	const taken = /* @__PURE__ */ new Set(["pelota"]);
-	const named = servers.map((m) => ({
-		m,
-		name: serverName(m, taken),
-		env: envName(m)
-	}));
-	const warn = named.filter((x) => x.env).map((x) => `[ -z "\${${x.env}:-}" ] && echo "Pelota: \\$${x.env} isn't set, so ${x.m.name.replace(/["$`\\]/g, "")} won't connect. Add export ${x.env}=… to ~/.zshrc."`).join("\n");
-	if (agent === "opencode") {
-		const remote = Object.fromEntries(named.map(({ m, name, env }) => {
-			if (m.url.includes("{")) throw new PrimerError("Encode braces in the MCP server URL before opening OpenCode.");
-			const auth = env ? {
-				headers: { Authorization: `Bearer {env:${env}}` },
-				oauth: false
-			} : {};
-			return [name, {
-				type: "remote",
-				url: m.url,
-				...auth
-			}];
-		}));
-		const config = {
-			plugin: [pathToFileURL(join(ROOT$2, "plugin/server/pelota-opencode.mjs")).href],
-			mcp: {
-				pelota: {
-					type: "local",
-					command: [
-						"sh",
-						RUN,
-						MCP
-					]
-				},
-				...remote
-			}
-		};
-		return {
-			args: `OPENCODE_CONFIG_CONTENT=${quote(JSON.stringify(config))}`,
-			warn
-		};
-	}
-	if (agent === "claude-code") {
-		const mcpServers = Object.fromEntries(named.map(({ m, name, env }) => [name, {
-			type: "http",
-			url: m.url,
-			...env ? { headers: { Authorization: `Bearer \${${env}}` } } : {}
-		}]));
-		return {
-			args: ` --mcp-config ${quote(JSON.stringify({ mcpServers }))}`,
-			warn
-		};
-	}
-	return {
-		args: named.flatMap(({ m, name, env }) => [`mcp_servers.${name}.url=${JSON.stringify(m.url)}`, ...env ? [`mcp_servers.${name}.bearer_token_env_var=${JSON.stringify(env)}`] : []]).map((c) => ` -c ${quote(c)}`).join(""),
-		warn
-	};
-}
-async function pickFolder(title, ask) {
-	if (process.env.PELOTA_LAUNCH_LOG) {
-		const file = process.env.PELOTA_PICK_FILE;
-		if (file && existsSync(file)) return readFileSync(file, "utf8").trim() || null;
-		return process.env.PELOTA_PICK_FOLDER ?? null;
-	}
-	const prompt = (ask ?? `Choose the folder for “${title || "Untitled"}”`).replace(/"/g, "\\\"");
-	const r = await run$2("osascript", ["-e", `POSIX path of (choose folder with prompt "${prompt}")`]);
-	return r.ok && r.out ? r.out.replace(/\/$/, "") : null;
-}
-/** Run an agent's command in the panel, or in a new Terminal window. */
-async function start(where, info, folder, command) {
-	if ("terminal" in where) {
-		await inTerminal(folder, command);
-		return {};
-	}
-	if (process.env.PELOTA_LAUNCH_LOG) appendFileSync(process.env.PELOTA_LAUNCH_LOG, `panel ${folder} :: ${command}\n`);
-	return { term: openTerm({
-		...info,
-		folder,
-		command,
-		...where.panel
-	}) };
-}
-/** Run a shell command in a new Terminal window (via a self-deleting .command file). */
-async function inTerminal(folder, command) {
-	const script = `#!/bin/sh\nrm -f "$0"\ncd ${quote(folder)} || { echo "Pelota: couldn't open ${folder.replace(/["$`\\]/g, "")}"; exit 1; }\nclear\n${command}\n`;
-	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `terminal ${folder} :: ${command}\n`);
-	const file = join(tmpdir(), `pelota-${Date.now()}.command`);
-	writeFileSync(file, script);
-	chmodSync(file, 493);
-	if (!(await run$2("open", [file])).ok) throw new PrimerError("Couldn't open Terminal.");
-}
-/**
-* Give a box a folder the person picks: one that already has a board is shown as it is, otherwise
-* the box's pelota/ folder moves there. Null if they cancelled.
-*/
-async function chooseFolder(boxId) {
-	const picked = await pickFolder(findBox(readState(), boxId).box.data.title);
-	if (!picked) return null;
-	return {
-		folder: picked,
-		how: setFolder(boxId, picked)
-	};
-}
-/** Open a file in its own app (a PDF in Preview, …). */
-async function openFile(path) {
-	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `open ${path}\n`);
-	if (!(await run$2("open", [path])).ok) throw new PrimerError(`Couldn't open ${path}.`);
-}
-/** Bring Terminal to the front (where agents opened outside the panel run). */
-async function showTerminal() {
-	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, "show Terminal\n");
-	if (!(await run$2("open", ["-a", "Terminal"])).ok) throw new PrimerError("Couldn't open Terminal.");
-}
-async function revealFile(path) {
-	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `select ${path}\n`);
-	if (!(await run$2("open", ["-R", path])).ok) throw new PrimerError(`Couldn't show ${path} in Finder.`);
-}
-function projectFile(root, name) {
-	try {
-		const target = realpathSync(resolve(root, name));
-		const rel = relative(root, target);
-		if (rel !== ".." && !rel.startsWith(".." + sep) && statSync(target).isFile()) return target;
-	} catch {}
-}
-/** Use the app's bundled CLI so no shell integration or extension is needed. */
-async function openEditor(folder, ref) {
-	const root = realpathSync(folder);
-	let args = [root];
-	if (ref) {
-		const target = projectFile(root, ref.file);
-		if (!target) throw new PrimerError("Can't open this file. Choose a file inside this project.");
-		args = ref.line ? ["--goto", `${target}:${ref.line}`] : [target];
-	}
-	const apps = [["Visual Studio Code", "code"], ["Cursor", "cursor"]];
-	const preferCursor = /(?:^|\/)cursor(?:\s|$)/i.test(process.env.VISUAL || process.env.EDITOR || "");
-	const log = process.env.PELOTA_LAUNCH_LOG;
-	const roots = [join(homedir(), "Applications"), ...log ? [] : ["/Applications"]];
-	for (const [app, bin] of preferCursor ? [...apps].reverse() : apps) for (const dir of roots) {
-		const cli = join(dir, app + ".app", "Contents/Resources/app/bin", bin);
-		if (!existsSync(cli)) continue;
-		if (log) return appendFileSync(log, `editor ${JSON.stringify([bin, ...args])}\n`);
-		if ((await run$2(cli, args)).ok) return;
-		throw new PrimerError(`Couldn't open ${app}. Try opening it from Applications.`);
-	}
-	throw new PrimerError("Install VS Code or Cursor in Applications to open this in an editor.");
-}
-/** Show a folder in Finder. */
-async function revealFolder(folder) {
-	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `reveal ${folder}\n`);
-	if (!(await run$2("open", [folder])).ok) throw new PrimerError(`Couldn't open ${folder}.`);
-}
-/** Open a local agent on a box. A box with no folder gets its own workspace folder first. */
-/** Remember that an agent was opened on a board, so its header shows it right away (not only once it signs a card). */
-function opened(boxId, name) {
-	try {
-		mutate((s) => {
-			const { box } = findBox(s, boxId);
-			if (!box.data.agents?.includes(name)) box.data.agents = [...box.data.agents ?? [], name];
-		});
-	} catch {}
-}
-function offerSetup({ board, box }) {
-	const d = box.data;
-	if (d.workspace || d.sample || d.agents?.length || d.archived || d.conflict || d.newer) return false;
-	if (childrenOf(board, box.id).some((n) => n.type !== "file" || !n.data.guide)) return false;
-	try {
-		return readdirSync(d.folder).some((name) => name !== "pelota" && !name.startsWith("."));
-	} catch {
-		return false;
-	}
-}
-const invitation = "Ask me if I want a few post-its on my Pelota board showing what this project does and where to start in the code. Wait for my answer.";
-async function launch(agent, boxId, where = { terminal: true }) {
-	if (process.platform !== "darwin" && !process.env.PELOTA_LAUNCH_LOG) throw new PrimerError("Opening agents from the canvas works on macOS for now.");
-	const ref = findBox(readState(), boxId);
-	const folder = ref.box.data.folder;
-	const title = ref.box.data.title || "Untitled";
-	if (!existsSync(folder)) {
-		if (folder.startsWith(workspaceRoot() + "/")) mkdirSync(folder, { recursive: true });
-		else throw new PrimerError(`“${title}” can't find its folder, ${folder.replace(homedir(), "~")}. Click Folder missing on the board to choose where it went.`);
-	}
-	const first = offerSetup(ref);
-	const linked = false;
-	const { args, warn } = mcpArgs(agent, boxSources(ref.board, boxId).filter((s) => s.kind === "mcp"));
-	const pre = warn ? `${warn}\n` : "";
-	if (agent === "opencode") {
-		const prompt = "Use pelota_get_board for the current folder. " + (first ? invitation : "Summarize the board briefly and wait for me.");
-		const command = `${pre}PELOTA_BOX=${quote(boxId)} ${args} opencode --prompt ${quote(prompt)}`;
-		const got = await start(where, {
-			box: boxId,
-			agent: "OpenCode",
-			title
-		}, folder, command);
-		opened(boxId, "OpenCode");
-		return {
-			folder,
-			linked,
-			...got
-		};
-	}
-	if (agent === "claude-code") {
-		let connected = !claudeConnected();
-		if (connected) await connectAgent("claude-code");
-		else await refreshClaudePlugin();
-		if (!connected && !claudeConnected()) {
-			await connectAgent("claude-code");
-			connected = true;
-		}
-		const got = await start(where, {
-			box: boxId,
-			agent: "Claude Code",
-			title
-		}, folder, `${pre}PELOTA_BOX=${quote(boxId)} claude${args}${first ? " " + quote(invitation) : ""}`);
-		opened(boxId, "Claude Code");
-		return {
-			folder,
-			linked,
-			connected,
-			...got
-		};
-	}
-	const connected = !codexConnected();
-	if (connected) await connectAgent("codex");
-	const quiet = codexHookTrusted();
-	const instructions = quiet || first ? [
-		`This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
-		`The board is in your context from Pelota's session hook (if it isn't, call the pelota get_board tool with board "${boxId}" before answering). Follow its AGENTS.md.`,
-		`Wait for the person to say what they want; don't change any files or the board until then. Once you're working on a request, keep the board's post-its current.`
-	].join(" ") : [
-		`This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
-		`Start by reading the board: it's in your context if Pelota's session hook ran; if not, call the pelota get_board tool with board "${boxId}". Follow its AGENTS.md.`,
-		`Then reply in one or two lines: that the board is loaded and what it holds (for example: "Loaded ${title}: 5 post-its, 2 sketches, 3 text files, GitHub."), plus the project's goal only if the board states one.`,
-		`If the board's context lists what changed since your last session, add one line saying what changed and who changed it (for example: "Since last time: Claude Code added 2 post-its; you changed 1.").`,
-		`Don't otherwise summarise or interpret the post-its, and don't suggest next steps. Ask what they'd like to work on, and wait for the person to say what they want; don't change any files or the board until then.`,
-		`Once you're working on a request, keep the board's post-its current.`
-	].join(" ");
-	const config = [
-		`mcp_servers.pelota.command="sh"`,
-		`mcp_servers.pelota.args=${JSON.stringify([RUN, MCP])}`,
-		`developer_instructions=${JSON.stringify(instructions)}`
-	];
-	if ("panel" in where) config.push("tui.show_tooltips=false", "tui.animations=false", "check_for_update_on_startup=false");
-	const primer = config.map((c) => ` -c ${quote(c)}`).join("");
-	const message = first ? invitation : quiet ? "" : `Load the Pelota board “${title}”.`;
-	const prompt = message ? " " + quote(message) : "";
-	const importer = `sh ${quote(RUN)} ${quote(IMPORTER)} ${quote(boxId)} "$started"`;
-	const got = await start(where, {
-		box: boxId,
-		agent: "Codex",
-		title
-	}, folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args}${prompt}\n${importer}`);
-	opened(boxId, "Codex");
-	return {
-		folder,
-		linked,
-		connected,
-		...got
-	};
-}
-const PLACES = [
-	"",
-	"Desktop",
-	"Documents",
-	"Downloads",
-	"Developer",
-	"code",
-	"Code",
-	"Projects",
-	"projects",
-	"src",
-	"dev",
-	"repos",
-	"Sites",
-	"GitHub",
-	"Documents/GitHub",
-	"Documents/Projects",
-	"Pelota"
-];
-/** Candidate folders named `name`. PELOTA_FIND_ROOTS (colon-separated) replaces the search in tests. */
-async function foldersNamed(name) {
-	const found = /* @__PURE__ */ new Set();
-	const look = (root, depth) => {
-		const direct = join(root, name);
-		if (isDir(direct)) found.add(direct);
-		if (depth > 0) for (const sub of dirsIn(root)) look(join(root, sub), depth - 1);
-	};
-	if (process.env.PELOTA_FIND_ROOTS) {
-		for (const root of process.env.PELOTA_FIND_ROOTS.split(":")) look(root, 2);
-		return [...found];
-	}
-	const home = homedir();
-	if (process.platform === "darwin") {
-		const q = `kMDItemFSName == "${name.replace(/["\\*]/g, "\\$&")}"c && kMDItemContentType == "public.folder"`;
-		const r = await new Promise((done) => execFile("mdfind", [
-			"-onlyin",
-			home,
-			q
-		], { timeout: 4e3 }, (_e, out) => done(out ?? "")));
-		for (const p of r.split("\n")) if (p && !p.includes("/.Trash/") && !p.includes("/Library/")) found.add(p);
-	}
-	for (const place of PLACES) look(join(home, place), place ? 1 : 0);
-	return [...found];
-}
-const isDir = (p) => {
-	try {
-		return statSync(p).isDirectory();
-	} catch {
-		return false;
-	}
-};
-const dirsIn = (dir) => {
-	try {
-		return readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith(".") && d.name !== "node_modules").map((d) => d.name);
-	} catch {
-		return [];
-	}
-};
-/** The folder on this Mac that the browser dropped: same name, same contents. Null if unsure. */
-async function findDroppedFolder(name, entries) {
-	const want = new Set(entries.filter((e) => e !== ".DS_Store"));
-	let best = null;
-	let tie = false;
-	for (const path of await foldersNamed(name)) {
-		let have;
-		try {
-			have = readdirSync(path).filter((e) => e !== ".DS_Store" && (e !== ".git" || want.has(".git")));
-		} catch {
-			continue;
-		}
-		const both = have.filter((e) => want.has(e)).length;
-		const all = (/* @__PURE__ */ new Set([...have, ...want])).size;
-		const score = all ? both / all : 1;
-		if (best && Math.abs(score - best.score) < 1e-9) tie = true;
-		else if (!best || score > best.score) {
-			best = {
-				path,
-				score
-			};
-			tie = false;
-		}
-	}
-	if (!best || tie || best.score < .8) return null;
-	return best.path;
-}
-/**
-* A folder dropped on the canvas becomes a board there (showing the board already in it, if any).
-* When the folder can't be found for sure, the folder picker asks. Null if the person cancelled.
-*/
-async function dropFolder(o) {
-	const folder = await findDroppedFolder(o.name, o.entries) ?? await pickFolder(o.name, `Where is “${o.name}”? Choose it to make it a board`);
-	if (!folder) return null;
-	const state = readState();
-	const owner = allBoxes(state).find((b) => b.box.data.folder === resolve(folder));
-	if (owner) return {
-		box: owner.box.id,
-		folder: owner.box.data.folder,
-		existed: true
-	};
-	const title = existingTitle(folder) || basename(folder);
-	const { result } = mutate((s) => {
-		const ref = createBox(s, {
-			title,
-			board: o.canvas,
-			folder
-		}).ref;
-		ref.box.position = {
-			x: Math.round(o.x),
-			y: Math.round(o.y)
-		};
-		return ref.box.id;
-	});
-	return {
-		box: result,
-		folder: resolve(folder),
-		existed: false
-	};
-}
+const parse = parse$1;
+var ParseErrorCode;
+(function(ParseErrorCode) {
+	ParseErrorCode[ParseErrorCode["InvalidSymbol"] = 1] = "InvalidSymbol";
+	ParseErrorCode[ParseErrorCode["InvalidNumberFormat"] = 2] = "InvalidNumberFormat";
+	ParseErrorCode[ParseErrorCode["PropertyNameExpected"] = 3] = "PropertyNameExpected";
+	ParseErrorCode[ParseErrorCode["ValueExpected"] = 4] = "ValueExpected";
+	ParseErrorCode[ParseErrorCode["ColonExpected"] = 5] = "ColonExpected";
+	ParseErrorCode[ParseErrorCode["CommaExpected"] = 6] = "CommaExpected";
+	ParseErrorCode[ParseErrorCode["CloseBraceExpected"] = 7] = "CloseBraceExpected";
+	ParseErrorCode[ParseErrorCode["CloseBracketExpected"] = 8] = "CloseBracketExpected";
+	ParseErrorCode[ParseErrorCode["EndOfFileExpected"] = 9] = "EndOfFileExpected";
+	ParseErrorCode[ParseErrorCode["InvalidCommentToken"] = 10] = "InvalidCommentToken";
+	ParseErrorCode[ParseErrorCode["UnexpectedEndOfComment"] = 11] = "UnexpectedEndOfComment";
+	ParseErrorCode[ParseErrorCode["UnexpectedEndOfString"] = 12] = "UnexpectedEndOfString";
+	ParseErrorCode[ParseErrorCode["UnexpectedEndOfNumber"] = 13] = "UnexpectedEndOfNumber";
+	ParseErrorCode[ParseErrorCode["InvalidUnicode"] = 14] = "InvalidUnicode";
+	ParseErrorCode[ParseErrorCode["InvalidEscapeCharacter"] = 15] = "InvalidEscapeCharacter";
+	ParseErrorCode[ParseErrorCode["InvalidCharacter"] = 16] = "InvalidCharacter";
+})(ParseErrorCode || (ParseErrorCode = {}));
 
 // server/files.ts
 const PREVIEW = 400;
@@ -9330,157 +9412,312 @@ function prepareCopies(state, boardId, upserts) {
 	return copies;
 }
 
-// server/sample.ts
-const TITLE = "Tip calculator";
-/** The sample's layout: the board's padding, the gap between cards, and where cards start under its header. */
-const PAD = 24;
-const GAP = 16;
-const TOP = 64;
-const FILES = {
-	"AGENTS.md": `# Tip calculator
-
-Pelota's sample project: a tiny tip calculator in plain JavaScript.
-
-- Keep it dependency-free.
-- Run the tests with \`node --test\` before you finish.
-- Keep the Pelota board current: when you finish a task, update its post-it with what's next.
-`,
-	"package.json": `${JSON.stringify({
-		name: "tip-calculator",
-		private: true,
-		type: "module",
-		scripts: { test: "node --test" }
-	}, null, 2)}\n`,
-	"tip.js": `// The tip on a bill, and the total with it, rounded to the cent.
-
-export function tip(bill, percent) {
-  if (bill < 0 || percent < 0) throw new RangeError('The bill and the percentage must not be negative')
-  return Math.round(bill * percent) / 100
-}
-
-export function total(bill, percent) {
-  return Math.round((bill + tip(bill, percent)) * 100) / 100
-}
-`,
-	"tip.test.js": `import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import { tip, total } from './tip.js'
-
-test('18% of $50 is $9', () => assert.equal(tip(50, 18), 9))
-test('20% of $80 is $16', () => assert.equal(tip(80, 20), 16))
-test('the total includes the tip', () => assert.equal(total(50, 18), 59))
-test('a negative bill is refused', () => assert.throws(() => tip(-1, 18), RangeError))
-`
-};
-/** The conversation that left the next step on the board, as Pelota saves Claude Code's. */
-function conversation(at) {
-	return `# Claude Code — ${at.toLocaleString("en-US", {
-		month: "short",
-		day: "numeric",
-		year: "numeric",
-		hour: "numeric",
-		minute: "2-digit"
-	})}
-
-**You:** make a tip calculator: the tip and the total, rounded to the cent
-
-**Claude Code:** Added \`tip()\` and \`total()\` in tip.js, with 4 tests. They pass with \`node --test\`, and there are no dependencies.
-
-**You:** what's next?
-
-**Claude Code:** A default tip, so \`tip(50)\` works without a percentage. I've put 15% on the board as the next step. If you'd tip differently, change the number on the post-it and whoever picks it up will use yours.
-`;
-}
-const pad = (n) => String(n).padStart(2, "0");
-/** Never reuse another canvas’s project. */
-function folderFor(used) {
-	for (let i = 1;; i++) {
-		const folder = join(workspaceRoot(), i === 1 ? TITLE : `${TITLE} ${i}`);
-		if (!used.has(folder) && !existsSync(folder)) return folder;
-	}
-}
-/** Make the sample board on a canvas, centred on `at`, or find the one already made. */
-function makeSample(o) {
-	const state = readState();
-	const canvas = findBoard(state, o.canvas);
-	const boxes = allBoxes(state);
-	const made = boxes.find((b) => b.board.id === canvas.id && b.box.data.sample);
-	if (made) return {
-		box: made.box.id,
-		existed: true
-	};
-	const folder = folderFor(new Set(boxes.map((b) => b.box.data.folder)));
-	mkdirSync(folder, { recursive: true });
-	for (const [name, text] of Object.entries(FILES)) writeFileSync(join(folder, name), text);
+// server/conversations.ts
+const MAX_CHARS = 4e5;
+const real = (p) => {
 	try {
-		const git = (...args) => execFileSync("git", args, {
-			cwd: folder,
-			stdio: "ignore"
-		});
-		git("init", "-q");
-		git("add", "AGENTS.md", "package.json", "tip.js", "tip.test.js");
-		git("-c", "user.name=Pelota", "-c", "user.email=sample@pelota.dev", "commit", "-q", "-m", "Tip and total, rounded to the cent");
-	} catch {}
-	const { result } = mutate((s) => {
-		const ref = createBox(s, {
-			title: basename(folder),
-			board: canvas.id,
-			folder
-		}).ref;
-		const mine = (text) => {
-			const made = addNote(s, ref.box.id, text, "You");
-			const note = ref.board.nodes.find((n) => n.id === made.id);
-			if (note) note.data = { text };
-		};
-		mine("Keep it dependency-free");
-		addNote(s, ref.box.id, "Rounding is in, 4 tests pass. Next: add a default tip of 15%", "Claude Code");
-		return ref.box.id;
-	});
-	mutate((s) => {
-		const { board, box } = findBox(s, result);
-		const at = /* @__PURE__ */ new Date(Date.now() - 36e5);
-		const name = `Claude Code ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`;
-		putFile(s, box.id, {
-			name,
-			kind: "conversation",
-			by: "Claude Code"
-		}, conversation(at));
-		const kids = childrenOf(board, box.id);
-		const row = (nodes, y) => {
-			let x = PAD;
-			let bottom = y;
-			for (const n of nodes) {
-				const { w, h } = estimateSize(n);
-				n.position = {
-					x,
-					y
-				};
-				x += w + GAP;
-				bottom = Math.max(bottom, y + h);
-			}
-			return {
-				right: x - GAP,
-				bottom
-			};
-		};
-		const notes = row(kids.filter((n) => n.type === "idea"), TOP);
-		const cards = row(kids.filter((n) => n.type !== "idea").sort((a, b) => Number(b.type === "file" && !!b.data.guide) - Number(a.type === "file" && !!a.data.guide)), notes.bottom + GAP);
-		box.width = Math.max(notes.right, cards.right) + PAD;
-		box.height = cards.bottom + PAD;
-		box.position = {
-			x: Math.round(o.x - (box.width ?? 420) / 2),
-			y: Math.round(o.y - (box.height ?? 260) / 2)
-		};
-	});
+		return realpathSync(p);
+	} catch {
+		return p;
+	}
+};
+const jsonLines = (file) => readFileSync(file, "utf8").split("\n").flatMap((l) => {
+	try {
+		return l.trim() ? [JSON.parse(l)] : [];
+	} catch {
+		return [];
+	}
+});
+/** Codex session file → turns (defensive: Codex's format may change). Also returns its cwd. */
+function codexTurns(file) {
+	let cwd;
+	const turns = [];
+	for (const line of jsonLines(file)) {
+		const p = line.payload ?? line;
+		if (typeof p.cwd === "string") cwd ??= p.cwd;
+		if (p.type === "message" && (p.role === "user" || p.role === "assistant")) {
+			const text = (Array.isArray(p.content) ? p.content : []).filter((c) => typeof c.text === "string").map((c) => c.text).join("\n").trim();
+			if (!text || /^<(user_instructions|environment_context|INSTRUCTIONS)/i.test(text) || text.startsWith("# AGENTS.md instructions")) continue;
+			turns.push({
+				who: p.role === "user" ? "You" : "Codex",
+				text
+			});
+		} else if (p.type === "function_call" && typeof p.name === "string") {
+			let detail = "";
+			try {
+				const args = JSON.parse(String(p.arguments ?? "{}"));
+				detail = Array.isArray(args.command) ? args.command.join(" ") : args.command ?? "";
+			} catch {}
+			turns.push({
+				who: "tool",
+				text: `${p.name}${detail ? `: ${detail.slice(0, 160)}` : ""}`
+			});
+		}
+	}
 	return {
-		box: result,
-		existed: false
+		cwd,
+		turns
 	};
+}
+/** Turns → a Markdown file. Consecutive tool lines fold into one. */
+function toMarkdown(agent, started, turns) {
+	const out = [`# ${agent} — ${started.toLocaleString([], {
+		dateStyle: "medium",
+		timeStyle: "short"
+	})}`, ""];
+	let tools = [];
+	const flushTools = () => {
+		if (tools.length) out.push(`> ${agent} used ${tools.length === 1 ? "a tool" : `${tools.length} tools`}: ${tools.join(" · ")}`, "");
+		tools = [];
+	};
+	for (const t of turns) {
+		if (t.who === "tool") {
+			tools.push(t.text);
+			continue;
+		}
+		flushTools();
+		out.push(`**${t.who}:** ${t.text}`, "");
+	}
+	flushTools();
+	const md = out.join("\n");
+	return md.length > MAX_CHARS ? `${md.slice(0, MAX_CHARS)}\n\n… (cut: the conversation was very long)\n` : md;
+}
+const fileName = (agent, at) => {
+	const pad = (n) => String(n).padStart(2, "0");
+	return `${agent} ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`;
+};
+/** Save (or update, for a resumed session) a conversation file in a box. */
+function saveConversation(boxId, agent, from, started, turns) {
+	const session = sessionKey(from);
+	if (!turns.some((t) => t.who === "You")) return null;
+	const md = toMarkdown(agent, started, turns);
+	if (archivedSession(findBox(readState(), boxId).box.data.folder, session)) return null;
+	const state = readState();
+	const saved = findBox(state, boxId).board.nodes.find((n) => n.type === "file" && n.data.session === session);
+	const path = saved && pathOfCard(state, saved.id);
+	try {
+		if (path && readFileSync(path, "utf8") === md) return null;
+	} catch {}
+	ignoreInBoard(findBox(state, boxId).box.data.folder, "conversations/");
+	return mutate((s) => putFile(s, boxId, {
+		name: fileName(agent, started),
+		kind: "conversation",
+		by: agent,
+		session
+	}, md)).result;
+}
+const lastSaved = /* @__PURE__ */ new Map();
+/**
+* Save one Codex session file to the board whose folder it ran in, if any. The Pelota server calls
+* this as Codex writes (`watchCodex` in watch.ts), so a session is saved even when its Terminal
+* window is closed and the importer that runs after Codex never gets to. Skips unchanged ones.
+*/
+function saveCodexSession(file) {
+	const { cwd, turns } = codexTurns(file);
+	if (!cwd) return false;
+	const state = readState();
+	const ref = boxForFolder(state, real(cwd)) ?? boxForFolder(state, cwd);
+	if (!ref || ref.box.data.missing) return false;
+	const key = JSON.stringify(turns);
+	if (lastSaved.get(file) === key) return false;
+	let started;
+	try {
+		started = new Date(statSync(file).birthtimeMs || Date.now());
+	} catch {
+		return false;
+	}
+	const saved = !!saveConversation(ref.box.id, "Codex", file, started, turns);
+	if (saved) lastSaved.set(file, key);
+	return saved;
+}
+
+// server/session.ts
+const dir = () => join(pelotaHome(), "sessions");
+const fileOf = (id) => join(dir(), `${id.replace(/[^\w.-]/g, "_")}.json`);
+const alive = (pid) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (e) {
+		return e.code === "EPERM";
+	}
+};
+/** How long after its last turn a session still counts as working in its folder. */
+const ACTIVE_MS = 18e5;
+/**
+* The other agent sessions working in a board's folder: those whose last turn there (or start) was
+* in the last half hour. `self` is the asking session's id, left out; without it, every session.
+*/
+/** `over`: also the ones that ended in that time, whose files are still theirs (for telling whose a change is). */
+function sessionsIn(folder, self, now = Date.now(), over = false) {
+	const out = [];
+	const mine = self ? fileOf(self) : "";
+	try {
+		for (const f of readdirSync(dir())) {
+			const p = join(dir(), f);
+			if (p === mine) continue;
+			const at = statSync(p).mtimeMs;
+			if (now - at > ACTIVE_MS) continue;
+			const s = JSON.parse(readFileSync(p, "utf8"));
+			if (s.folder === folder && s.agent && (over || !s.ended && !(s.pid && !alive(s.pid)))) out.push({
+				agent: s.agent,
+				at,
+				touched: s.touched ?? {},
+				heads: s.heads ?? []
+			});
+		}
+	} catch {}
+	return out.sort((a, b) => b.at - a.at);
+}
+
+// server/running.ts
+const AGENTS = {
+	claude: "Claude Code",
+	codex: "Codex",
+	opencode: "OpenCode"
+};
+const output = (cmd, args) => new Promise((done) => execFile(cmd, args, {
+	timeout: 3e3,
+	maxBuffer: 4e6
+}, (_e, out) => done(String(out ?? ""))));
+async function runningAgents() {
+	return (await sessions()).map(({ box, title, agent, changed }) => ({
+		box,
+		title,
+		agent,
+		changed
+	}));
+}
+async function sessionDevices(box, agent) {
+	const matches = (await sessions()).filter((s) => s.box === box && s.agent === agent);
+	if (!matches.length) return null;
+	return (await output("ps", [
+		"-o",
+		"tty=",
+		"-p",
+		matches.map((s) => s.pid).join(",")
+	])).trim().split(/\s+/).filter((tty) => /^ttys?\d+$/.test(tty)).map((tty) => "/dev/" + tty);
+}
+async function sessions() {
+	if (process.platform !== "darwin") return [];
+	const parent = /* @__PURE__ */ new Map();
+	const agents = /* @__PURE__ */ new Map();
+	for (const line of (await output("ps", ["-axo", "pid=,ppid=,comm="])).split("\n")) {
+		const m = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/);
+		if (!m) continue;
+		const pid = Number(m[1]);
+		parent.set(pid, Number(m[2]));
+		const agent = AGENTS[basename(m[3].trim())];
+		if (agent) agents.set(pid, agent);
+	}
+	if (!agents.size) return [];
+	const codex = [...agents].filter(([, a]) => a === "Codex").map(([p]) => p);
+	if (codex.length) {
+		for (const line of (await output("ps", [
+			"-o",
+			"pid=,args=",
+			"-p",
+			codex.join(",")
+		])).split("\n")) {
+			const m = line.match(/^\s*(\d+)\s+(.+)$/);
+			if (m && /\sapp-server(\s|$)/.test(m[2])) agents.delete(Number(m[1]));
+		}
+		if (!agents.size) return [];
+	}
+	const cwd = /* @__PURE__ */ new Map();
+	let pid = 0;
+	for (const line of (await output("lsof", [
+		"-a",
+		"-d",
+		"cwd",
+		"-Fpn",
+		"-p",
+		[...agents.keys()].join(",")
+	])).split("\n")) if (line.startsWith("p")) pid = Number(line.slice(1));
+	else if (line.startsWith("n") && pid) cwd.set(pid, line.slice(1));
+	const folders = readState().boards.flatMap((b) => b.nodes).filter((n) => n.type === "primer" && !n.data.missing).map((box) => {
+		try {
+			return {
+				box,
+				folder: realpathSync(box.data.folder)
+			};
+		} catch {
+			return {
+				box,
+				folder: box.data.folder
+			};
+		}
+	});
+	folders.sort((a, b) => b.folder.length - a.folder.length);
+	const out = [];
+	for (const [p, agent] of agents) {
+		const dir = cwd.get(p);
+		if (!dir) continue;
+		const box = folders.find((f) => dir === f.folder || dir.startsWith(f.folder + "/"))?.box;
+		if (!box) continue;
+		let up = parent.get(p), nested = false;
+		for (let hops = 0; up && up > 1 && hops < 30; up = parent.get(up), hops++) if (agents.get(up) === agent && cwd.get(up) === dir) nested = true;
+		if (nested) continue;
+		let changed = [];
+		try {
+			changed = Object.keys(sessionsIn(box.data.folder).find((s) => s.agent === agent)?.touched ?? {});
+		} catch {}
+		out.push({
+			pid: p,
+			box: box.id,
+			title: box.data.title || "Untitled",
+			agent,
+			changed
+		});
+	}
+	return out;
+}
+
+// server/editorAccess.ts
+function projects() {
+	return JSON.parse(readFileSync(join(pelotaHome(), "pelota.json"), "utf8")).canvases.flatMap((canvas) => canvas.boxes);
+}
+function marker(editor, project) {
+	const key = createHash("sha256").update(JSON.stringify([
+		editor,
+		project.id,
+		project.folder
+	])).digest("hex");
+	return join(pelotaHome(), "editor-access", key);
+}
+function editorAccess(editor, id) {
+	if (!id) return;
+	try {
+		const project = projects().find((p) => p.id === id);
+		if (!project) return;
+		const file = marker(editor, project);
+		if (Date.now() - statSync(file).mtimeMs > 864e5) return;
+		const status = readFileSync(file, "utf8");
+		if (status === "verified" || status === "denied" || status === "documents") return {
+			id,
+			status
+		};
+	} catch {}
+}
+function activeEditors() {
+	const active = [];
+	try {
+		const files = new Set(readdirSync(join(pelotaHome(), "editor-access")));
+		const cutoff = Date.now() - 3e4;
+		for (const project of projects()) for (const agent of ["Cursor", "VS Code"]) {
+			const file = marker(agent, project);
+			if (files.has(basename(file)) && statSync(file).mtimeMs >= cutoff && readFileSync(file, "utf8") === "verified") active.push({
+				box: project.id,
+				agent
+			});
+		}
+	} catch {}
+	return active;
 }
 
 // server/login.ts
 const LOGIN_LABEL = "dev.pelota.server";
-const ROOT$1 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const ROOT$2 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const agentsDir = () => process.env.PELOTA_LAUNCH_AGENTS ?? join(homedir(), "Library", "LaunchAgents");
 const loginPlist = () => join(agentsDir(), `${LOGIN_LABEL}.plist`);
 const home = pelotaHome;
@@ -9505,7 +9742,7 @@ function saveSettings(patch) {
 	} catch {}
 }
 /** Is this copy of Pelota inside npm's npx cache? npm may clear that, which would break the login item. */
-const inNpxCache = () => /[/\\]_npx[/\\]/.test(ROOT$1);
+const inNpxCache = () => /[/\\]_npx[/\\]/.test(ROOT$2);
 /** Where a Pelota run with npx keeps its own copy, for the login item to run. */
 const appDir = () => join(home(), "app");
 const PARTS = [
@@ -9547,11 +9784,11 @@ let copied = null;
 function stableCopy() {
 	if (copied) return copied;
 	if (!inNpxCache()) return copied = {
-		root: ROOT$1,
+		root: ROOT$2,
 		updated: false
 	};
 	const dest = appDir();
-	if (existsSync(join(dest, "bin", "pelota.mjs")) && (signature(dest) === signature(ROOT$1) || older(versionOf(ROOT$1), versionOf(dest)))) return copied = {
+	if (existsSync(join(dest, "bin", "pelota.mjs")) && (signature(dest) === signature(ROOT$2) || older(versionOf(ROOT$2), versionOf(dest)))) return copied = {
 		root: dest,
 		updated: false
 	};
@@ -9562,7 +9799,7 @@ function stableCopy() {
 			recursive: true,
 			force: true
 		});
-		for (const part of PARTS) if (existsSync(join(ROOT$1, part))) cpSync(join(ROOT$1, part), join(fresh, part), { recursive: true });
+		for (const part of PARTS) if (existsSync(join(ROOT$2, part))) cpSync(join(ROOT$2, part), join(fresh, part), { recursive: true });
 		if (existsSync(dest)) renameSync(dest, old);
 		renameSync(fresh, dest);
 		rmSync(old, {
@@ -9773,6 +10010,648 @@ async function handOffToLoginItem(url) {
 	return false;
 }
 
+// server/launch.ts
+const ROOT$1 = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const RUN = join(ROOT$1, "plugin/server/run.sh");
+const MCP = join(ROOT$1, "plugin/server/pelota-mcp.mjs");
+const IMPORTER = join(ROOT$1, "plugin/server/pelota-codex-import.mjs");
+const run$2 = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 6e5 }, (err, stdout) => resolve({
+	ok: !err,
+	out: stdout.trim()
+})));
+const has = async (bin) => (await run$2("sh", ["-c", `command -v ${bin}`])).ok;
+/** Supported agents, and whether each is installed. */
+async function dockAgents() {
+	const [claude, codex, opencode] = await Promise.all([
+		has("claude"),
+		has("codex"),
+		has("opencode")
+	]);
+	return [
+		{
+			id: "claude-code",
+			name: "Claude Code",
+			installed: claude,
+			configured: claude && claudeConnected(),
+			problem: claude ? agentProblem("claude-code") : void 0
+		},
+		{
+			id: "codex",
+			name: "Codex",
+			installed: codex,
+			configured: codex && codexConnected(),
+			problem: codex ? agentProblem("codex") : void 0
+		},
+		{
+			id: "opencode",
+			name: "OpenCode",
+			installed: opencode
+		}
+	];
+}
+const quote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+/** A server name both agents accept. */
+const serverName = (m, taken) => {
+	let n = m.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "mcp";
+	if (n === "primer") n = "pelota-mcp";
+	for (let i = 2; taken.has(n); i++) n = `${n.replace(/-\d+$/, "")}-${i}`;
+	taken.add(n);
+	return n;
+};
+const envName = (m) => m.token && /^\$[A-Za-z_]\w*$/.test(m.token) ? m.token.slice(1) : null;
+/**
+* The box's MCP servers, for an agent opened on it. Tokens stay in the environment: Claude Code
+* expands ${NAME} in --mcp-config itself, and Codex reads bearer_token_env_var.
+*/
+function mcpArgs(agent, servers) {
+	if (!servers.length && agent !== "opencode") return {
+		args: "",
+		warn: ""
+	};
+	const taken = /* @__PURE__ */ new Set(["pelota"]);
+	const named = servers.map((m) => ({
+		m,
+		name: serverName(m, taken),
+		env: envName(m)
+	}));
+	const warn = named.filter((x) => x.env).map((x) => `[ -z "\${${x.env}:-}" ] && echo "Pelota: \\$${x.env} isn't set, so ${x.m.name.replace(/["$`\\]/g, "")} won't connect. Add export ${x.env}=… to ~/.zshrc."`).join("\n");
+	if (agent === "opencode") {
+		const remote = Object.fromEntries(named.map(({ m, name, env }) => {
+			if (m.url.includes("{")) throw new PrimerError("Encode braces in the MCP server URL before opening OpenCode.");
+			const auth = env ? {
+				headers: { Authorization: `Bearer {env:${env}}` },
+				oauth: false
+			} : {};
+			return [name, {
+				type: "remote",
+				url: m.url,
+				...auth
+			}];
+		}));
+		const config = {
+			plugin: [pathToFileURL(join(ROOT$1, "plugin/server/pelota-opencode.mjs")).href],
+			mcp: {
+				pelota: {
+					type: "local",
+					command: [
+						"sh",
+						RUN,
+						MCP
+					]
+				},
+				...remote
+			}
+		};
+		return {
+			args: `OPENCODE_CONFIG_CONTENT=${quote(JSON.stringify(config))}`,
+			warn
+		};
+	}
+	if (agent === "claude-code") {
+		const mcpServers = Object.fromEntries(named.map(({ m, name, env }) => [name, {
+			type: "http",
+			url: m.url,
+			...env ? { headers: { Authorization: `Bearer \${${env}}` } } : {}
+		}]));
+		return {
+			args: ` --mcp-config ${quote(JSON.stringify({ mcpServers }))}`,
+			warn
+		};
+	}
+	return {
+		args: named.flatMap(({ m, name, env }) => [`mcp_servers.${name}.url=${JSON.stringify(m.url)}`, ...env ? [`mcp_servers.${name}.bearer_token_env_var=${JSON.stringify(env)}`] : []]).map((c) => ` -c ${quote(c)}`).join(""),
+		warn
+	};
+}
+async function pickFolder(title, ask) {
+	if (process.env.PELOTA_LAUNCH_LOG) {
+		const file = process.env.PELOTA_PICK_FILE;
+		if (file && existsSync(file)) return readFileSync(file, "utf8").trim() || null;
+		return process.env.PELOTA_PICK_FOLDER ?? null;
+	}
+	const prompt = (ask ?? `Choose the folder for “${title || "Untitled"}”`).replace(/"/g, "\\\"");
+	const r = await run$2("osascript", ["-e", `POSIX path of (choose folder with prompt "${prompt}")`]);
+	return r.ok && r.out ? r.out.replace(/\/$/, "") : null;
+}
+/** Run a shell command in a new Terminal window (via a self-deleting .command file). */
+async function inTerminal(folder, command) {
+	const script = `#!/bin/sh\nrm -f "$0"\ncd ${quote(folder)} || { echo "Pelota: couldn't open ${folder.replace(/["$`\\]/g, "")}"; exit 1; }\nclear\n${command}\n`;
+	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `terminal ${folder} :: ${command}\n`);
+	const file = join(tmpdir(), `pelota-${Date.now()}.command`);
+	writeFileSync(file, script);
+	chmodSync(file, 493);
+	if (!(await run$2("open", [file])).ok) throw new PrimerError("Couldn't open Terminal.");
+}
+/**
+* Give a box a folder the person picks: one that already has a board is shown as it is, otherwise
+* the box's pelota/ folder moves there. Null if they cancelled.
+*/
+async function chooseFolder(boxId) {
+	const picked = await pickFolder(findBox(readState(), boxId).box.data.title);
+	if (!picked) return null;
+	return {
+		folder: picked,
+		how: setFolder(boxId, picked)
+	};
+}
+/** Open a file in its own app (a PDF in Preview, …). */
+async function openFile(path) {
+	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `open ${path}\n`);
+	if (!(await run$2("open", [path])).ok) throw new PrimerError(`Couldn't open ${path}.`);
+}
+const focusSession = `on run devices
+  if application "Terminal" is not running then return "missing"
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with t in tabs of w
+        if (tty of t) is in devices then
+          set selected of t to true
+          set miniaturized of w to false
+          set index of w to 1
+          activate
+          return "found"
+        end if
+      end repeat
+    end repeat
+  end tell
+  return "missing"
+end run`;
+async function showTerminal(target) {
+	const log = process.env.PELOTA_LAUNCH_LOG;
+	if (target) {
+		const devices = await sessionDevices(target.box, target.agent);
+		if (!devices) throw new PrimerError("This session has ended. Reopen Agents to start a new one.");
+		if (log) return appendFileSync(log, `show Terminal ${target.box} ${target.agent}\n`);
+		if (devices.length) {
+			const result = await run$2("/usr/bin/osascript", [
+				"-e",
+				focusSession,
+				...devices
+			]);
+			if (!result.ok) throw new PrimerError("Couldn’t select the Terminal tab. Check Automation permissions in System Settings.");
+			if (result.out === "found") return;
+		}
+		throw new PrimerError("No matching tab in Apple Terminal. Check where the agent was started or Option-click to open a new session.");
+	}
+	if (log) return appendFileSync(log, "show Terminal\n");
+	if (!(await run$2("open", ["-a", "Terminal"])).ok) throw new PrimerError("Couldn't open Terminal.");
+}
+async function revealFile(path) {
+	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `select ${path}\n`);
+	if (!(await run$2("open", ["-R", path])).ok) throw new PrimerError(`Couldn't show ${path} in Finder.`);
+}
+function projectFile(root, name) {
+	try {
+		const target = realpathSync(resolve(root, name));
+		const rel = relative(root, target);
+		if (rel !== ".." && !rel.startsWith(".." + sep) && statSync(target).isFile()) return target;
+	} catch {}
+}
+const editors = {
+	"VS Code": ["Visual Studio Code", "code"],
+	Cursor: ["Cursor", "cursor"]
+};
+function editorApp(editor) {
+	const [app, bin] = editors[editor];
+	const roots = [join(homedir(), "Applications"), ...process.env.PELOTA_LAUNCH_LOG ? [] : ["/Applications"]];
+	const names = editor === "Cursor" ? ["Grok Build", app] : [app];
+	for (const name of names) for (const dir of roots) {
+		const path = join(dir, name + ".app");
+		const cli = join(path, "Contents/Resources/app/bin", bin);
+		if (existsSync(cli)) return {
+			path,
+			cli,
+			bin,
+			label: name === "Grok Build" ? name : editor
+		};
+	}
+}
+function editorConfigured(editor) {
+	const vscode = editor === "VS Code";
+	const path = join(homedir(), vscode ? "Library/Application Support/Code/User/mcp.json" : ".cursor/mcp.json");
+	try {
+		const errors = [];
+		const entry = parse(readFileSync(path, "utf8"), errors, { allowTrailingComma: true })?.[vscode ? "servers" : "mcpServers"]?.pelota;
+		return errors.length === 0 && typeof entry?.command === "string" && Array.isArray(entry.args) && entry.args.some((arg) => typeof arg === "string" && basename(arg) === "pelota-mcp.mjs" && existsSync(arg)) && (!entry.command.startsWith("/") || existsSync(entry.command));
+	} catch {
+		return false;
+	}
+}
+const editorStatuses = (box = "") => Object.keys(editors).map((name) => {
+	const app = editorApp(name);
+	return {
+		name,
+		label: app?.label ?? (name === "Cursor" ? "Grok Build" : name),
+		access: editorAccess(name, box),
+		status: !app ? "missing" : editorConfigured(name) ? "configured" : "available"
+	};
+});
+/** Hand the editor its own install prompt. Only Pelota supplies the executable and arguments. */
+async function connectEditor(editor) {
+	const app = editorApp(editor);
+	if (!app) throw new PrimerError(`Install ${editor} in Applications and try again.`);
+	const { root } = stableCopy();
+	const server = join(root, "plugin/server/pelota-mcp.mjs");
+	if (!existsSync(server)) throw new PrimerError("Pelota’s MCP server is missing. Reinstall Pelota and try again.");
+	const config = {
+		command: process.execPath,
+		args: [server]
+	};
+	const url = editor === "VS Code" ? "vscode:mcp/install?" + encodeURIComponent(JSON.stringify({
+		name: "pelota",
+		...config
+	})) : "cursor://anysphere.cursor-deeplink/mcp/install?name=pelota&config=" + encodeURIComponent(Buffer.from(JSON.stringify(config)).toString("base64"));
+	const log = process.env.PELOTA_LAUNCH_LOG;
+	if (log) return appendFileSync(log, `editor-mcp ${url}\n`);
+	if (!(await run$2("/usr/bin/open", [
+		"-a",
+		app.path,
+		url
+	])).ok) throw new PrimerError(`Couldn't open MCP setup. Update ${app.label} and try again.`);
+}
+/** Use the app's bundled CLI so no shell integration or extension is needed. */
+async function openEditor(folder, ref, selected) {
+	const root = realpathSync(folder);
+	let args = [root];
+	if (ref) {
+		const target = projectFile(root, ref.file);
+		if (!target) throw new PrimerError("Can't open this file. Choose a file inside this project.");
+		args = ref.line ? ["--goto", `${target}:${ref.line}`] : [target];
+	}
+	const preferCursor = /(?:^|\/)cursor(?:\s|$)/i.test(process.env.VISUAL || process.env.EDITOR || "");
+	const log = process.env.PELOTA_LAUNCH_LOG;
+	const order = selected ? [selected] : preferCursor ? ["Cursor", "VS Code"] : ["VS Code", "Cursor"];
+	for (const editor of order) {
+		const app = editorApp(editor);
+		if (!app) continue;
+		if (log) return appendFileSync(log, `editor ${JSON.stringify([app.bin, ...args])}\n`);
+		if ((await run$2(app.cli, args)).ok) return;
+		throw new PrimerError(`Couldn't open ${app.label}. Try opening it from Applications.`);
+	}
+	throw new PrimerError("Install VS Code or Grok Build in Applications to open this in an editor.");
+}
+/** Show a folder in Finder. */
+async function revealFolder(folder) {
+	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `reveal ${folder}\n`);
+	if (!(await run$2("open", [folder])).ok) throw new PrimerError(`Couldn't open ${folder}.`);
+}
+/** Open a local agent on a box. A box with no folder gets its own workspace folder first. */
+/** Remember that an agent was opened on a board, so its header shows it right away (not only once it signs a card). */
+function opened(boxId, name) {
+	try {
+		mutate((s) => {
+			const { box } = findBox(s, boxId);
+			if (!box.data.agents?.includes(name)) box.data.agents = [...box.data.agents ?? [], name];
+		});
+	} catch {}
+}
+function offerSetup({ board, box }) {
+	const d = box.data;
+	if (d.workspace || d.sample || d.agents?.length || d.archived || d.conflict || d.newer) return false;
+	if (childrenOf(board, box.id).some((n) => n.type !== "file" || !n.data.guide)) return false;
+	try {
+		return readdirSync(d.folder).some((name) => name !== "pelota" && !name.startsWith("."));
+	} catch {
+		return false;
+	}
+}
+const invitation = "Ask me if I want a few post-its on my Pelota board showing what this project does and where to start in the code. Wait for my answer.";
+async function launch(agent, boxId) {
+	if (process.platform !== "darwin" && !process.env.PELOTA_LAUNCH_LOG) throw new PrimerError("Opening agents from the canvas works on macOS for now.");
+	const ref = findBox(readState(), boxId);
+	const folder = ref.box.data.folder;
+	const title = ref.box.data.title || "Untitled";
+	if (!existsSync(folder)) {
+		if (folder.startsWith(workspaceRoot() + "/")) mkdirSync(folder, { recursive: true });
+		else throw new PrimerError(`“${title}” can't find its folder, ${folder.replace(homedir(), "~")}. Click Folder missing on the board to choose where it went.`);
+	}
+	const first = offerSetup(ref);
+	const linked = false;
+	const { args, warn } = mcpArgs(agent, boxSources(ref.board, boxId).filter((s) => s.kind === "mcp"));
+	const pre = warn ? `${warn}\n` : "";
+	if (agent === "opencode") {
+		const prompt = "Use pelota_get_board for the current folder. " + (first ? invitation : "If there are changes since your last session, say what changed and who changed it. Otherwise briefly summarize the board. Wait for me.");
+		await inTerminal(folder, `${pre}PELOTA_BOX=${quote(boxId)} ${args} opencode --prompt ${quote(prompt)}`);
+		opened(boxId, "OpenCode");
+		return {
+			folder,
+			linked
+		};
+	}
+	if (agent === "claude-code") {
+		let connected = !claudeConnected();
+		if (connected) await connectAgent("claude-code");
+		else await refreshClaudePlugin();
+		if (!connected && !claudeConnected()) {
+			await connectAgent("claude-code");
+			connected = true;
+		}
+		await inTerminal(folder, `${pre}PELOTA_BOX=${quote(boxId)} claude${args}${first ? " " + quote(invitation) : ""}`);
+		opened(boxId, "Claude Code");
+		return {
+			folder,
+			linked,
+			connected
+		};
+	}
+	const connected = !codexConnected();
+	if (connected) await connectAgent("codex");
+	const quiet = codexHookTrusted();
+	const instructions = quiet || first ? [
+		`This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
+		`The board is in your context from Pelota's session hook (if it isn't, call the pelota get_board tool with board "${boxId}" before answering). Follow its AGENTS.md.`,
+		`Wait for the person to say what they want; don't change any files or the board until then. Once you're working on a request, keep the board's post-its current.`
+	].join(" ") : [
+		`This session was opened from Pelota on the board "${title}" (id ${boxId}); you're in its folder.`,
+		`Start by reading the board: it's in your context if Pelota's session hook ran; if not, call the pelota get_board tool with board "${boxId}". Follow its AGENTS.md.`,
+		`Then reply in one or two lines: that the board is loaded and what it holds (for example: "Loaded ${title}: 5 post-its, 2 sketches, 3 text files, GitHub."), plus the project's goal only if the board states one.`,
+		`If the board's context lists what changed since your last session, add one line saying what changed and who changed it (for example: "Since last time: Claude Code added 2 post-its; you changed 1.").`,
+		`Don't otherwise summarise or interpret the post-its, and don't suggest next steps. Ask what they'd like to work on, and wait for the person to say what they want; don't change any files or the board until then.`,
+		`Once you're working on a request, keep the board's post-its current.`
+	].join(" ");
+	const primer = [
+		`mcp_servers.pelota.command="sh"`,
+		`mcp_servers.pelota.args=${JSON.stringify([RUN, MCP])}`,
+		`developer_instructions=${JSON.stringify(instructions)}`
+	].map((c) => ` -c ${quote(c)}`).join("");
+	const message = first ? invitation : quiet ? "" : `Load the Pelota board “${title}”.`;
+	const prompt = message ? " " + quote(message) : "";
+	const importer = `sh ${quote(RUN)} ${quote(IMPORTER)} ${quote(boxId)} "$started"`;
+	await inTerminal(folder, `${pre}started=$(($(date +%s) * 1000))\nPELOTA_BOX=${quote(boxId)} codex${primer}${args}${prompt}\n${importer}`);
+	opened(boxId, "Codex");
+	return {
+		folder,
+		linked,
+		connected
+	};
+}
+const PLACES = [
+	"",
+	"Desktop",
+	"Documents",
+	"Downloads",
+	"Developer",
+	"code",
+	"Code",
+	"Projects",
+	"projects",
+	"src",
+	"dev",
+	"repos",
+	"Sites",
+	"GitHub",
+	"Documents/GitHub",
+	"Documents/Projects",
+	"Pelota"
+];
+/** Candidate folders named `name`. PELOTA_FIND_ROOTS (colon-separated) replaces the search in tests. */
+async function foldersNamed(name) {
+	const found = /* @__PURE__ */ new Set();
+	const look = (root, depth) => {
+		const direct = join(root, name);
+		if (isDir(direct)) found.add(direct);
+		if (depth > 0) for (const sub of dirsIn(root)) look(join(root, sub), depth - 1);
+	};
+	if (process.env.PELOTA_FIND_ROOTS) {
+		for (const root of process.env.PELOTA_FIND_ROOTS.split(":")) look(root, 2);
+		return [...found];
+	}
+	const home = homedir();
+	if (process.platform === "darwin") {
+		const q = `kMDItemFSName == "${name.replace(/["\\*]/g, "\\$&")}"c && kMDItemContentType == "public.folder"`;
+		const r = await new Promise((done) => execFile("mdfind", [
+			"-onlyin",
+			home,
+			q
+		], { timeout: 4e3 }, (_e, out) => done(out ?? "")));
+		for (const p of r.split("\n")) if (p && !p.includes("/.Trash/") && !p.includes("/Library/")) found.add(p);
+	}
+	for (const place of PLACES) look(join(home, place), place ? 1 : 0);
+	return [...found];
+}
+const isDir = (p) => {
+	try {
+		return statSync(p).isDirectory();
+	} catch {
+		return false;
+	}
+};
+const dirsIn = (dir) => {
+	try {
+		return readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith(".") && d.name !== "node_modules").map((d) => d.name);
+	} catch {
+		return [];
+	}
+};
+/** The folder on this Mac that the browser dropped: same name, same contents. Null if unsure. */
+async function findDroppedFolder(name, entries) {
+	const want = new Set(entries.filter((e) => e !== ".DS_Store"));
+	let best = null;
+	let tie = false;
+	for (const path of await foldersNamed(name)) {
+		let have;
+		try {
+			have = readdirSync(path).filter((e) => e !== ".DS_Store" && (e !== ".git" || want.has(".git")));
+		} catch {
+			continue;
+		}
+		const both = have.filter((e) => want.has(e)).length;
+		const all = (/* @__PURE__ */ new Set([...have, ...want])).size;
+		const score = all ? both / all : 1;
+		if (best && Math.abs(score - best.score) < 1e-9) tie = true;
+		else if (!best || score > best.score) {
+			best = {
+				path,
+				score
+			};
+			tie = false;
+		}
+	}
+	if (!best || tie || best.score < .8) return null;
+	return best.path;
+}
+/**
+* A folder dropped on the canvas becomes a board there (showing the board already in it, if any).
+* When the folder can't be found for sure, the folder picker asks. Null if the person cancelled.
+*/
+async function dropFolder(o) {
+	const folder = await findDroppedFolder(o.name, o.entries) ?? await pickFolder(o.name, `Where is “${o.name}”? Choose it to make it a board`);
+	if (!folder) return null;
+	const state = readState();
+	const owner = allBoxes(state).find((b) => b.box.data.folder === resolve(folder));
+	if (owner) return {
+		box: owner.box.id,
+		folder: owner.box.data.folder,
+		existed: true
+	};
+	const title = existingTitle(folder) || basename(folder);
+	const { result } = mutate((s) => {
+		const ref = createBox(s, {
+			title,
+			board: o.canvas,
+			folder
+		}).ref;
+		ref.box.position = {
+			x: Math.round(o.x),
+			y: Math.round(o.y)
+		};
+		return ref.box.id;
+	});
+	return {
+		box: result,
+		folder: resolve(folder),
+		existed: false
+	};
+}
+
+// server/sample.ts
+const TITLE = "Tip calculator";
+/** The sample's layout: the board's padding, the gap between cards, and where cards start under its header. */
+const PAD = 24;
+const GAP = 16;
+const TOP = 64;
+const FILES = {
+	"AGENTS.md": `# Tip calculator
+
+Pelota's sample project: a tiny tip calculator in plain JavaScript.
+
+- Keep it dependency-free.
+- Run the tests with \`node --test\` before you finish.
+- Keep the Pelota board current: when you finish a task, update its post-it with what's next.
+`,
+	"package.json": `${JSON.stringify({
+		name: "tip-calculator",
+		private: true,
+		type: "module",
+		scripts: { test: "node --test" }
+	}, null, 2)}\n`,
+	"tip.js": `// The tip on a bill, and the total with it, rounded to the cent.
+
+export function tip(bill, percent) {
+  if (bill < 0 || percent < 0) throw new RangeError('The bill and the percentage must not be negative')
+  return Math.round(bill * percent) / 100
+}
+
+export function total(bill, percent) {
+  return Math.round((bill + tip(bill, percent)) * 100) / 100
+}
+`,
+	"tip.test.js": `import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { tip, total } from './tip.js'
+
+test('18% of $50 is $9', () => assert.equal(tip(50, 18), 9))
+test('20% of $80 is $16', () => assert.equal(tip(80, 20), 16))
+test('the total includes the tip', () => assert.equal(total(50, 18), 59))
+test('a negative bill is refused', () => assert.throws(() => tip(-1, 18), RangeError))
+`
+};
+/** The conversation that left the next step on the board, as Pelota saves Claude Code's. */
+function conversation(at) {
+	return `# Claude Code — ${at.toLocaleString("en-US", {
+		month: "short",
+		day: "numeric",
+		year: "numeric",
+		hour: "numeric",
+		minute: "2-digit"
+	})}
+
+**You:** make a tip calculator: the tip and the total, rounded to the cent
+
+**Claude Code:** Added \`tip()\` and \`total()\` in tip.js, with 4 tests. They pass with \`node --test\`, and there are no dependencies.
+
+**You:** what's next?
+
+**Claude Code:** A default tip, so \`tip(50)\` works without a percentage. I've put 15% on the board as the next step. If you'd tip differently, change the number on the post-it and whoever picks it up will use yours.
+`;
+}
+const pad = (n) => String(n).padStart(2, "0");
+/** Never reuse another canvas’s project. */
+function folderFor(used) {
+	for (let i = 1;; i++) {
+		const folder = join(workspaceRoot(), i === 1 ? TITLE : `${TITLE} ${i}`);
+		if (!used.has(folder) && !existsSync(folder)) return folder;
+	}
+}
+/** Make the sample board on a canvas, centred on `at`, or find the one already made. */
+function makeSample(o) {
+	const state = readState();
+	const canvas = findBoard(state, o.canvas);
+	const boxes = allBoxes(state);
+	const made = boxes.find((b) => b.board.id === canvas.id && b.box.data.sample);
+	if (made) return {
+		box: made.box.id,
+		existed: true
+	};
+	const folder = folderFor(new Set(boxes.map((b) => b.box.data.folder)));
+	mkdirSync(folder, { recursive: true });
+	for (const [name, text] of Object.entries(FILES)) writeFileSync(join(folder, name), text);
+	try {
+		const git = (...args) => execFileSync("git", args, {
+			cwd: folder,
+			stdio: "ignore"
+		});
+		git("init", "-q");
+		git("add", "AGENTS.md", "package.json", "tip.js", "tip.test.js");
+		git("-c", "user.name=Pelota", "-c", "user.email=sample@pelota.dev", "commit", "-q", "-m", "Tip and total, rounded to the cent");
+	} catch {}
+	const { result } = mutate((s) => {
+		const ref = createBox(s, {
+			title: basename(folder),
+			board: canvas.id,
+			folder
+		}).ref;
+		const mine = (text) => {
+			const made = addNote(s, ref.box.id, text, "You");
+			const note = ref.board.nodes.find((n) => n.id === made.id);
+			if (note) note.data = { text };
+		};
+		mine("Keep it dependency-free");
+		addNote(s, ref.box.id, "Rounding is in, 4 tests pass. Next: add a default tip of 15%", "Claude Code");
+		return ref.box.id;
+	});
+	mutate((s) => {
+		const { board, box } = findBox(s, result);
+		const at = /* @__PURE__ */ new Date(Date.now() - 36e5);
+		const name = `Claude Code ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`;
+		putFile(s, box.id, {
+			name,
+			kind: "conversation",
+			by: "Claude Code"
+		}, conversation(at));
+		const kids = childrenOf(board, box.id);
+		const row = (nodes, y) => {
+			let x = PAD;
+			let bottom = y;
+			for (const n of nodes) {
+				const { w, h } = estimateSize(n);
+				n.position = {
+					x,
+					y
+				};
+				x += w + GAP;
+				bottom = Math.max(bottom, y + h);
+			}
+			return {
+				right: x - GAP,
+				bottom
+			};
+		};
+		const notes = row(kids.filter((n) => n.type === "idea"), TOP);
+		const cards = row(kids.filter((n) => n.type !== "idea").sort((a, b) => Number(b.type === "file" && !!b.data.guide) - Number(a.type === "file" && !!a.data.guide)), notes.bottom + GAP);
+		box.width = Math.max(notes.right, cards.right) + PAD;
+		box.height = cards.bottom + PAD;
+		box.position = {
+			x: Math.round(o.x - (box.width ?? 420) / 2),
+			y: Math.round(o.y - (box.height ?? 260) / 2)
+		};
+	});
+	return {
+		box: result,
+		existed: false
+	};
+}
+
 // server/links.ts
 async function projectPaths(root) {
 	try {
@@ -9955,253 +10834,6 @@ async function contributors(state, canvas) {
 		if (cards.size) result.push(credits(box.data.folder, cards));
 	}
 	return Object.fromEntries((await Promise.all(result)).flat());
-}
-
-// server/conversations.ts
-const MAX_CHARS = 4e5;
-const real = (p) => {
-	try {
-		return realpathSync(p);
-	} catch {
-		return p;
-	}
-};
-const jsonLines = (file) => readFileSync(file, "utf8").split("\n").flatMap((l) => {
-	try {
-		return l.trim() ? [JSON.parse(l)] : [];
-	} catch {
-		return [];
-	}
-});
-/** Codex session file → turns (defensive: Codex's format may change). Also returns its cwd. */
-function codexTurns(file) {
-	let cwd;
-	const turns = [];
-	for (const line of jsonLines(file)) {
-		const p = line.payload ?? line;
-		if (typeof p.cwd === "string") cwd ??= p.cwd;
-		if (p.type === "message" && (p.role === "user" || p.role === "assistant")) {
-			const text = (Array.isArray(p.content) ? p.content : []).filter((c) => typeof c.text === "string").map((c) => c.text).join("\n").trim();
-			if (!text || /^<(user_instructions|environment_context|INSTRUCTIONS)/i.test(text) || text.startsWith("# AGENTS.md instructions")) continue;
-			turns.push({
-				who: p.role === "user" ? "You" : "Codex",
-				text
-			});
-		} else if (p.type === "function_call" && typeof p.name === "string") {
-			let detail = "";
-			try {
-				const args = JSON.parse(String(p.arguments ?? "{}"));
-				detail = Array.isArray(args.command) ? args.command.join(" ") : args.command ?? "";
-			} catch {}
-			turns.push({
-				who: "tool",
-				text: `${p.name}${detail ? `: ${detail.slice(0, 160)}` : ""}`
-			});
-		}
-	}
-	return {
-		cwd,
-		turns
-	};
-}
-/** Turns → a Markdown file. Consecutive tool lines fold into one. */
-function toMarkdown(agent, started, turns) {
-	const out = [`# ${agent} — ${started.toLocaleString([], {
-		dateStyle: "medium",
-		timeStyle: "short"
-	})}`, ""];
-	let tools = [];
-	const flushTools = () => {
-		if (tools.length) out.push(`> ${agent} used ${tools.length === 1 ? "a tool" : `${tools.length} tools`}: ${tools.join(" · ")}`, "");
-		tools = [];
-	};
-	for (const t of turns) {
-		if (t.who === "tool") {
-			tools.push(t.text);
-			continue;
-		}
-		flushTools();
-		out.push(`**${t.who}:** ${t.text}`, "");
-	}
-	flushTools();
-	const md = out.join("\n");
-	return md.length > MAX_CHARS ? `${md.slice(0, MAX_CHARS)}\n\n… (cut: the conversation was very long)\n` : md;
-}
-const fileName = (agent, at) => {
-	const pad = (n) => String(n).padStart(2, "0");
-	return `${agent} ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.md`;
-};
-/** Save (or update, for a resumed session) a conversation file in a box. */
-function saveConversation(boxId, agent, from, started, turns) {
-	const session = sessionKey(from);
-	if (!turns.some((t) => t.who === "You")) return null;
-	const md = toMarkdown(agent, started, turns);
-	if (archivedSession(findBox(readState(), boxId).box.data.folder, session)) return null;
-	const state = readState();
-	const saved = findBox(state, boxId).board.nodes.find((n) => n.type === "file" && n.data.session === session);
-	const path = saved && pathOfCard(state, saved.id);
-	try {
-		if (path && readFileSync(path, "utf8") === md) return null;
-	} catch {}
-	ignoreInBoard(findBox(state, boxId).box.data.folder, "conversations/");
-	return mutate((s) => putFile(s, boxId, {
-		name: fileName(agent, started),
-		kind: "conversation",
-		by: agent,
-		session
-	}, md)).result;
-}
-const lastSaved = /* @__PURE__ */ new Map();
-/**
-* Save one Codex session file to the board whose folder it ran in, if any. The Pelota server calls
-* this as Codex writes (`watchCodex` in watch.ts), so a session is saved even when its Terminal
-* window is closed and the importer that runs after Codex never gets to. Skips unchanged ones.
-*/
-function saveCodexSession(file) {
-	const { cwd, turns } = codexTurns(file);
-	if (!cwd) return false;
-	const state = readState();
-	const ref = boxForFolder(state, real(cwd)) ?? boxForFolder(state, cwd);
-	if (!ref || ref.box.data.missing) return false;
-	const key = JSON.stringify(turns);
-	if (lastSaved.get(file) === key) return false;
-	let started;
-	try {
-		started = new Date(statSync(file).birthtimeMs || Date.now());
-	} catch {
-		return false;
-	}
-	const saved = !!saveConversation(ref.box.id, "Codex", file, started, turns);
-	if (saved) lastSaved.set(file, key);
-	return saved;
-}
-
-// server/session.ts
-const dir = () => join(pelotaHome(), "sessions");
-const fileOf = (id) => join(dir(), `${id.replace(/[^\w.-]/g, "_")}.json`);
-const alive = (pid) => {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (e) {
-		return e.code === "EPERM";
-	}
-};
-/** How long after its last turn a session still counts as working in its folder. */
-const ACTIVE_MS = 18e5;
-/**
-* The other agent sessions working in a board's folder: those whose last turn there (or start) was
-* in the last half hour. `self` is the asking session's id, left out; without it, every session.
-*/
-/** `over`: also the ones that ended in that time, whose files are still theirs (for telling whose a change is). */
-function sessionsIn(folder, self, now = Date.now(), over = false) {
-	const out = [];
-	const mine = self ? fileOf(self) : "";
-	try {
-		for (const f of readdirSync(dir())) {
-			const p = join(dir(), f);
-			if (p === mine) continue;
-			const at = statSync(p).mtimeMs;
-			if (now - at > ACTIVE_MS) continue;
-			const s = JSON.parse(readFileSync(p, "utf8"));
-			if (s.folder === folder && s.agent && (over || !s.ended && !(s.pid && !alive(s.pid)))) out.push({
-				agent: s.agent,
-				at,
-				touched: s.touched ?? {},
-				heads: s.heads ?? []
-			});
-		}
-	} catch {}
-	return out.sort((a, b) => b.at - a.at);
-}
-
-// server/running.ts
-const AGENTS = {
-	claude: "Claude Code",
-	codex: "Codex",
-	opencode: "OpenCode"
-};
-const output = (cmd, args) => new Promise((done) => execFile(cmd, args, {
-	timeout: 3e3,
-	maxBuffer: 4e6
-}, (_e, out) => done(String(out ?? ""))));
-async function runningAgents() {
-	if (process.platform !== "darwin") return [];
-	const parent = /* @__PURE__ */ new Map();
-	const agents = /* @__PURE__ */ new Map();
-	for (const line of (await output("ps", ["-axo", "pid=,ppid=,comm="])).split("\n")) {
-		const m = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/);
-		if (!m) continue;
-		const pid = Number(m[1]);
-		parent.set(pid, Number(m[2]));
-		const agent = AGENTS[basename(m[3].trim())];
-		if (agent) agents.set(pid, agent);
-	}
-	if (!agents.size) return [];
-	const codex = [...agents].filter(([, a]) => a === "Codex").map(([p]) => p);
-	if (codex.length) {
-		for (const line of (await output("ps", [
-			"-o",
-			"pid=,args=",
-			"-p",
-			codex.join(",")
-		])).split("\n")) {
-			const m = line.match(/^\s*(\d+)\s+(.+)$/);
-			if (m && /\sapp-server(\s|$)/.test(m[2])) agents.delete(Number(m[1]));
-		}
-		if (!agents.size) return [];
-	}
-	const cwd = /* @__PURE__ */ new Map();
-	let pid = 0;
-	for (const line of (await output("lsof", [
-		"-a",
-		"-d",
-		"cwd",
-		"-Fpn",
-		"-p",
-		[...agents.keys()].join(",")
-	])).split("\n")) if (line.startsWith("p")) pid = Number(line.slice(1));
-	else if (line.startsWith("n") && pid) cwd.set(pid, line.slice(1));
-	const folders = readState().boards.flatMap((b) => b.nodes).filter((n) => n.type === "primer" && !n.data.missing).map((box) => {
-		try {
-			return {
-				box,
-				folder: realpathSync(box.data.folder)
-			};
-		} catch {
-			return {
-				box,
-				folder: box.data.folder
-			};
-		}
-	});
-	const panel = new Set(panelPids());
-	const inPanel = (p) => {
-		for (let at = p, hops = 0; at > 1 && hops < 30; at = parent.get(at) ?? 0, hops++) if (panel.has(at)) return true;
-		return false;
-	};
-	const out = [];
-	for (const [p, agent] of agents) {
-		const dir = cwd.get(p);
-		if (!dir) continue;
-		const box = folders.find((f) => dir === f.folder || dir.startsWith(f.folder + "/"))?.box;
-		if (!box) continue;
-		let up = parent.get(p), nested = false;
-		for (let hops = 0; up && up > 1 && hops < 30; up = parent.get(up), hops++) if (agents.get(up) === agent && cwd.get(up) === dir) nested = true;
-		if (nested) continue;
-		let changed = [];
-		try {
-			changed = Object.keys(sessionsIn(box.data.folder).find((s) => s.agent === agent)?.touched ?? {});
-		} catch {}
-		out.push({
-			box: box.id,
-			title: box.data.title || "Untitled",
-			agent,
-			inPanel: inPanel(p),
-			changed
-		});
-	}
-	return out;
 }
 
 // server/watch.ts
@@ -10558,7 +11190,10 @@ const handler = async (req, res, next) => {
 			root: ROOT
 		});
 		if (req.method === "GET" && path === "/agents") return send(res, 200, { agents: await agentStatuses() });
-		if (req.method === "GET" && path === "/dock") return send(res, 200, { agents: await dockAgents() });
+		if (req.method === "GET" && path === "/dock") return send(res, 200, {
+			agents: await dockAgents(),
+			editors: editorStatuses(param("box"))
+		});
 		if (req.method === "GET" && path === "/login-item") return send(res, 200, {
 			on: startsAtLogin(),
 			auto: takeAutoNotice()
@@ -10584,23 +11219,16 @@ const handler = async (req, res, next) => {
 				return onVersion((version) => emit({ version }));
 			});
 		}
-		if (req.method === "GET" && path === "/terms") return send(res, 200, { terms: listTerms() });
-		if (req.method === "GET" && path === "/running") return send(res, 200, { running: await runningAgents() });
+		if (req.method === "GET" && path === "/running") return send(res, 200, {
+			running: await runningAgents(),
+			editors: activeEditors()
+		});
 		if (req.method === "GET" && path === "/contributors") return send(res, 200, await contributors(readState(), param("canvas")));
 		if (req.method === "GET" && path === "/git") {
 			const { box } = findBox(readState(), param("box"));
 			return send(res, 200, { state: gitState(box.data.folder) });
 		}
 		if (req.method === "GET" && path === "/archive") return send(res, 200, { notes: archivedOn(param("box")) });
-		if (req.method === "GET" && path === "/term/stream") {
-			let term;
-			try {
-				term = getTerm(param("id"));
-			} catch (e) {
-				return send(res, 404, { error: e.message });
-			}
-			return eventStream(res, (emit) => followTerm(term, emit));
-		}
 		if (req.method === "GET" && path === "/version") {
 			ensureWatching();
 			return send(res, 200, { version: readVersion() });
@@ -10681,6 +11309,11 @@ const handler = async (req, res, next) => {
 				await (off ? disconnectAgent(id) : connectAgent(id));
 				return send(res, 200, { agents: await agentStatuses() });
 			}
+			if (path === "/editor/mcp") {
+				const { editor } = object({ editor: _enum(["VS Code", "Cursor"]) }).strict().parse(body);
+				await connectEditor(editor);
+				return send(res, 200, {});
+			}
 			if (path === "/launch") {
 				const o = object({
 					agent: _enum([
@@ -10688,41 +11321,21 @@ const handler = async (req, res, next) => {
 						"codex",
 						"opencode"
 					]),
-					box: string(),
-					panel: object({
-						cols: number(),
-						rows: number(),
-						dark: boolean().optional()
-					}).optional()
+					box: string()
 				}).parse(body);
-				return send(res, 200, await launch(o.agent, o.box, o.panel ? { panel: o.panel } : { terminal: true }));
+				return send(res, 200, await launch(o.agent, o.box));
 			}
 			if (path === "/running/show") {
-				await showTerminal();
+				const target = union([object({
+					box: string().min(1),
+					agent: _enum([
+						"Claude Code",
+						"Codex",
+						"OpenCode"
+					])
+				}).strict(), object({}).strict().transform(() => void 0)]).parse(body);
+				await showTerminal(target);
 				return send(res, 200, {});
-			}
-			if (path === "/term/input") {
-				const { id, data } = object({
-					id: string(),
-					data: string().max(1e6)
-				}).parse(body);
-				termInput(id, data);
-				return send(res, 200, {});
-			}
-			if (path === "/term/resize") {
-				const { id, cols, rows, dark } = object({
-					id: string(),
-					cols: number(),
-					rows: number(),
-					dark: boolean().optional()
-				}).parse(body);
-				termResize(id, cols, rows, dark);
-				return send(res, 200, {});
-			}
-			if (path === "/term/close") {
-				const { id } = object({ id: string() }).parse(body);
-				closeTerm(id);
-				return send(res, 200, { terms: listTerms() });
 			}
 			if (path === "/sample") {
 				const o = object({
@@ -10769,12 +11382,15 @@ const handler = async (req, res, next) => {
 				return send(res, 200, await noteLinks(readState(), op.box, op.files));
 			}
 			if (path === "/editor") {
-				const op = union([object({ box: string() }), object({
+				const op = union([object({
+					box: string(),
+					editor: _enum(["VS Code", "Cursor"]).optional()
+				}), object({
 					note: string(),
 					value: string()
 				})]).parse(body);
 				const state = readState();
-				if ("box" in op) await openEditor(findBox(state, op.box).box.data.folder);
+				if ("box" in op) await openEditor(findBox(state, op.box).box.data.folder, void 0, op.editor);
 				else {
 					const { node } = findNote(state, op.note);
 					const ref = postItRefs(node.data.text).find((r) => r.value === op.value);
@@ -10893,6 +11509,7 @@ async function uninstall(port) {
 }
 
 // server/serve.ts
+const desktop = process.argv[2] === "--desktop";
 const flag = process.argv.slice(2).find((a) => a === "--login" || a === "--install" || a === "--no-login" || a === "--uninstall");
 if (flag === "--uninstall") process.exit(await uninstall(Number(process.env.PELOTA_PORT) || 4417));
 if (flag) try {
@@ -10959,7 +11576,7 @@ const server = createServer(async (req, res) => {
 	res.end("Pelota isn’t built. Run: npm run build");
 });
 server.on("error", async (e) => {
-	if (e.code !== "EADDRINUSE") throw e;
+	if (desktop || e.code !== "EADDRINUSE") throw e;
 	try {
 		await fetch(`${URL_}/api/version`);
 		console.log(`Pelota is already running at ${URL_}`);
@@ -10970,15 +11587,21 @@ server.on("error", async (e) => {
 		process.exit(1);
 	}
 });
-await retirePrimerLoginItem();
-const autoOn = await autoStartAtLogin();
-if (await handOffToLoginItem(URL_)) {
+if (!desktop) await retirePrimerLoginItem();
+const autoOn = !desktop && await autoStartAtLogin();
+if (!desktop && await handOffToLoginItem(URL_)) {
 	console.log(`Pelota is running in the background at ${URL_}. You can close this window.\n` + (autoOn ? "It now starts when you log in, so it’s always running. To turn that off: npx pelota --no-login" : "It starts when you log in. To turn that off: npx pelota --no-login"));
 	openBrowser();
 	process.exit(0);
 }
 server.listen(PORT, "127.0.0.1", () => {
 	ensureWatching();
+	if (desktop) {
+		process.stdin.once("end", () => process.exit(0));
+		process.stdin.resume();
+		console.log("PELOTA_READY");
+		return;
+	}
 	agentsFromPrimer().then(refreshClaudePlugin);
 	if (isLoginInstance()) console.log(`Pelota started at login (${loginPlist()}), at ${URL_}`);
 	else console.log(`Pelota is running at ${URL_}\nKeep this window open while you use it, or run npx pelota --login to start it at login. Press Ctrl+C to stop.`);
