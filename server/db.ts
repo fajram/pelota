@@ -190,15 +190,6 @@ export function renameIfFree(): boolean {
   return true
 }
 
-/** Cheap check for changes: the index's modification time. */
-export function lastModified(): number {
-  try {
-    return statSync(dataFile()).mtimeMs
-  } catch {
-    return 0
-  }
-}
-
 // Save identities under the same lock as the index. Finder can move a new
 // folder before the watcher sees the link, including during an MCP session.
 function saveFolderRefs(index: Index) {

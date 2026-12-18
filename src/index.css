@@ -1,4 +1,3 @@
-/* UI face: Familjen Grotesk (open source, OFL), bundled from @fontsource-variable/familjen-grotesk. The landing site keeps Du Nord. */
 :root {
   color-scheme: light dark;
   --meta-size: 10.5px;
@@ -16,9 +15,6 @@
   --accent-soft: hsl(214, 84%, 56%, 12%);
   --idea-bg: hsl(0, 0%, 100%);
   --note: #fff3bc;
-  --active: #30a46c;
-  --paused: #f5a524;
-  --done: #a1a1a6;
   --r-panel: 11px;
   --r-menu: 9px;
   --r-button: 8px;
@@ -151,8 +147,6 @@ button { cursor: pointer; }
   white-space: nowrap;
 }
 .card-author { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
-.card-author .avatar { pointer-events: none; translate: 0 1px; }
-.idea footer .avatar.tiny { width: 14px; height: 14px; font-size: 6.5px; }
 .idea-by { overflow: hidden; text-overflow: ellipsis; }
 .idea-at { margin-left: auto; flex: none; }
 
@@ -194,7 +188,6 @@ form.source input:focus { border-color: var(--accent); }
 }
 .source-kinds button[aria-checked='true'] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 form.source .button { justify-self: end; }
-.source-glyph { display: inline-grid; place-items: center; font-size: 11px; color: var(--accent); width: 12px; height: 12px; }
 
 /* ---------- Pelota (box) ---------- */
 .primer {
@@ -219,18 +212,6 @@ form.source .button { justify-self: end; }
   text-overflow: ellipsis;
 }
 .primer-title-input { border: 0; outline: 0; padding: 0; background: none; }
-@keyframes pulse { 50% { transform: scale(0.82); opacity: 0.6; } }
-.chip {
-  flex: none;
-  border: 0;
-  border-radius: 99px;
-  padding: 3px 10px;
-  background: var(--line);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-2);
-}
-.chip:hover { background: var(--accent-soft); color: var(--accent); }
 .frame-resize-line { border-color: transparent !important; }
 .frame-resize-handle {
   width: 7px !important;
@@ -378,30 +359,6 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 }
 .toolbar button:hover { background: var(--hover); }
 
-/* ---------- Panel ---------- */
-.panel {
-  position: fixed;
-  top: 12px;
-  right: 12px;
-  bottom: 12px;
-  width: min(440px, calc(100vw - 24px));
-  display: flex;
-  flex-direction: column;
-  border-radius: 20px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-lg);
-  z-index: 20;
-  animation: panel-in 260ms var(--ease);
-}
-@keyframes panel-in { from { opacity: 0; translate: 16px 0; } }
-.panel-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 12px 12px 16px;
-  border-bottom: 1px solid var(--line);
-}
 .button {
   padding: 5px 12px;
   border-radius: 8px;
@@ -428,9 +385,6 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .icon-button:hover { background: var(--hover); color: var(--ink); }
 .icon-button.small { width: 22px; height: 22px; font-size: 16px; flex: none; }
 
-.panel-title-block { flex: 1; min-width: 0; display: grid; }
-.panel-sub { font-size: 11.5px; color: var(--ink-3); }
-.chip.file { font-family: var(--font-mono); font-size: 11px; }
 .modal.doc { width: min(760px, calc(100vw - 32px)); height: min(640px, calc(100vh - 64px)); }
 .doc-editor {
   flex: 1;
@@ -445,12 +399,9 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
   line-height: 1.6;
   border-radius: 0 0 20px 20px;
 }
-.modal-foot .hint { color: var(--ink-3); font-size: 12px; margin-right: 12px; }
-.panel-bar h2 { margin: 0; font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .button:disabled { opacity: 0.4; cursor: default; }
 
-.avatar.tiny { width: 18px; height: 18px; font-size: 8.5px; flex: none; }
 .link.subtle { color: var(--ink-3); font-size: 12px; font-weight: 400; }
 .menu {
   position: absolute;
@@ -477,7 +428,6 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
   text-align: left;
 }
 .menu button:hover { background: var(--hover); }
-.hint-line { margin: 0; font-size: 12px; color: var(--ink-3); }
 
 /* ---------- Toast ---------- */
 .toast {
@@ -507,22 +457,6 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .toast.is-error { background: #c9302c; color: white; max-width: min(640px, calc(100vw - 40px)); border-radius: 16px; }
 .toast.is-error .link { color: white; opacity: 0.85; }
 
-/* ---------- Avatars ---------- */
-.avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: white;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.2px;
-  transition: box-shadow 140ms;
-}
-.menu-text { display: grid; }
-.menu-text small { color: var(--ink-3); font-size: 11.5px; }
-
 /* ---------- Modals ---------- */
 .modal-backdrop {
   position: fixed;
@@ -547,24 +481,6 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .modal-bar { display: flex; align-items: baseline; gap: 10px; padding: 16px 14px 4px 20px; }
 .modal-bar h2 { margin: 0; font-size: 17px; }
 .modal-bar .hint { flex: 1; color: var(--ink-3); font-size: 12.5px; }
-.modal-body { overflow-y: auto; padding: 8px 20px; }
-.modal-foot { display: flex; justify-content: space-between; align-items: center; padding: 12px 20px; border-top: 1px solid var(--line); }
-.agent-row { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
-.agent-row:first-child { border-top: 0; }
-.agent-fields { flex: 1; min-width: 0; display: grid; gap: 6px; }
-.agent-line { display: flex; gap: 6px; align-items: center; }
-.agent-line input, .agent-line select {
-  height: 30px;
-  padding: 0 8px;
-  border-radius: 8px;
-  border: 1px solid var(--line-2);
-  background: var(--card-2);
-  font-size: 13px;
-  min-width: 0;
-}
-.agent-name-input { flex: 1; font-weight: 600; }
-.model-input { width: 150px; }
-.agent-warning { margin: 0; font-size: 12px; color: var(--paused); }
 
 /* ---------- Box header extras ---------- */
 .folder-badge {
@@ -585,17 +501,6 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 .folder-wrap { position: relative; flex: none; }
 .menu.folder-menu { position: fixed; bottom: auto; min-width: 220px; max-width: 320px; z-index: 40; display: grid; }
 .folder-menu .danger { color: #e5484d; }
-.chip.add-folder { opacity: 0; transition: opacity 120ms; }
-.primer:hover .chip.add-folder, .chip.add-folder:focus-visible { opacity: 1; }
-
-.hint-line code, .small code, .connect code {
-  font-family: var(--font-mono);
-  font-size: 0.92em;
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--line);
-}
-
 /* ---------- Board bar extras ---------- */
 /* Pelota's server isn't reachable: said under the top bar, and the agents can't be opened. */
 .offline { position: fixed; top: 72px; left: 50%; translate: -50% 0; margin: 0; z-index: 15; font-size: 12px; color: #e5484d; white-space: nowrap; pointer-events: none; }
@@ -662,7 +567,6 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 }
 .file-preview.is-empty { color: var(--ink-3); }
 .file-card footer { display: flex; align-items: center; gap: 5px; font-size: var(--meta-size); font-weight: 500; color: var(--ink-3); white-space: nowrap; }
-.file-card footer .avatar.tiny { width: 14px; height: 14px; font-size: 6.5px; }
 .file-card.kind-image { padding: 0; background: none; border: 0; box-shadow: none; overflow: visible; }
 .file-card.kind-image:hover { box-shadow: none; }
 .file-card.kind-image img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; border-radius: var(--r-card); }
@@ -822,13 +726,12 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 /* The canvas menu hangs off the top bar, so it shares the bars' shadow. */
 .menu.board-menu { box-shadow: var(--shadow-lg); }
 .menu button, .folder-menu button { border-radius: 6px; }
-.modal, .panel { border-radius: var(--r-panel); border: 0; box-shadow: var(--shadow-menu); }
+.modal { border-radius: var(--r-panel); border: 0; box-shadow: var(--shadow-menu); }
 .doc-editor { border-radius: 0 0 var(--r-panel) var(--r-panel); }
 .button { border-radius: var(--r-button); font-weight: 500; }
 .folder-badge { border-radius: 50%; }
-/* Leave 6px between agents and the button, 10px to the board edge. */
 .folder-badge:not(.is-missing) { margin-inline: -2px -6px; }
-.chip, .folder-badge.is-missing { border-radius: var(--r-shape); }
+.folder-badge.is-missing { border-radius: var(--r-shape); }
 
 /* Boxes: like tldraw frames — a crisp 1px outline, small radius, no drop shadow */
 .primer { border-radius: var(--r-shape); border: 1px solid var(--line-2); box-shadow: none; background: var(--idea-bg); }
@@ -882,21 +785,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .react-flow__node-drawing, .react-flow__node-drawing:focus, .react-flow__node-drawing:focus-visible { outline: none; box-shadow: none; background: none; border: 0; }
 
-/* Real agent marks (top bar): the logo alone, no tile or circle. */
-.avatar.agent-mark { border-radius: 0; background: none; }
-.avatar.agent-mark svg { width: 100%; height: 100%; display: block; }
-.avatar.agent-mark.is-claude-code { color: #d97757; }
-.avatar.agent-mark.is-claude-code svg { width: calc(88% - 2px); height: calc(88% - 2px); }
-/* On a board, Claude Code and Codex sign with a plain dot in their color. */
-.avatar.agent-dot.tiny, :is(.idea, .file-card) footer .avatar.agent-dot.tiny { width: 10px; height: 10px; margin-inline: 0; } /* flush left, with the text above; the footer gap alone sets the space to the name */
-.agent-dot.is-you { background: #333; }
-.agent-dot.is-contributor { background: #888d91; }
-/* Dark file cards: #333 would vanish, so the light ink; post-its stay yellow, so #333 there. */
-@media (prefers-color-scheme: dark) { .file-card .agent-dot.is-you { background: var(--ink); } }
-
-
-/* What changed since you last looked (seen.ts): a small blue triangle in the card's top-right corner
-   (dots are for signatures), in the accent, like the count by the board title. */
+/* Unseen changes (seen.ts) */
 .changed-mark {
   position: absolute;
   top: 0;
@@ -911,21 +800,6 @@ input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
 }
 .title-group { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
 .title-group .primer-title { flex: 0 1 auto; }
-.changes-count {
-  flex: none;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--accent);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.changes-count { transition: color 120ms; }
-/* Like N archived beside it, the count gets stronger when pointed at: its blue, towards the ink */
-.changes-count:hover { color: color-mix(in srgb, var(--accent) 78%, var(--ink)); }
 /* A tooltip drawn on the page, above every card (FloatingTip.tsx). */
 .tip.is-floating { position: fixed; transform: none; opacity: 1; z-index: 1000; white-space: pre-line; }
 
@@ -1000,9 +874,7 @@ body.copying, body.copying * { cursor: copy !important; }
 .file-card.kind-image .card-pin, .react-flow__node-drawing .card-pin { top: -6px; left: -6px; padding: 3px; border-radius: 50%; background: var(--card); box-shadow: var(--shadow); }
 .card-menu .danger { color: #e5484d; }
 .menu.card-menu { position: fixed; bottom: auto; min-width: 150px; z-index: 40; display: grid; }
-.archived-count { flex: none; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 500; color: var(--ink-3); cursor: pointer; }
-.archived-count:hover, .archived-count[aria-expanded='true'] { color: var(--ink); }
-/* The icons beside a board's title, the nav's size: changes (a book with a blue dot, like a running agent's green one), pinned, archived (a folder) */
+/* Board header: changes, pinned, archived */
 .head-icons { display: flex; flex: none; align-items: center; gap: 4px; align-self: center; height: 0; } /* no height of their own: coming in, they can't move the title, and they centre on its line */
 .head-icon { position: relative; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--ink-3); cursor: pointer; transition: color 120ms; }
 /* The pin's drawing sits low in its square: lifted a pixel so the three look level */

@@ -173,11 +173,6 @@ export function nextBoardName(boards: { name: string }[]): string {
   return `Canvas #${Math.max(boards.length, ...used) + 1}`
 }
 
-/** A fresh install: one empty canvas. The welcome screen makes the first board from a project. */
-export function seedState(): PrimerState {
-  return { version: 1, boards: [{ id: 'board-1', name: 'Canvas #1', nodes: [] }] }
-}
-
 // ---------- Reading a box (what agents get) ----------
 
 const boxesOf = (b: Board) => b.nodes.filter((n): n is Extract<StoredNode, { type: 'primer' }> => n.type === 'primer')

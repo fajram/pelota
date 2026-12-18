@@ -5369,6 +5369,12 @@ const selectionGuide = `For a request that may refer to cards, including a short
 
 // server/taskGuide.ts
 const taskGuide = "When finishing a task, keep the original request intact. Use update_note with the full request followed by one short outcome on a new line. Include a verified PR link when relevant. Replace any previous outcome instead of adding a log. Then use move_note for Done or Completed if present, otherwise archive_note. Add a follow-up only if agreed.";
+const boardUpdateGuide = [
+	"Keep the board current for the next agent. Check existing post-its first. Skip unchanged points. Respect pins, human corrections and headings. Only change others’ notes when clearly out of date.",
+	"Use update_note on the original id for a revised decision. Use add_note only for new facts, decisions or agreed next steps. Keep each post-it to one short point (under ~200 characters).",
+	taskGuide,
+	"Update the board before finishing meaningful work. Leave it alone after questions or trivial changes. Keep suggestions in your reply and never record that nothing is planned."
+].join(" ");
 
 // src/codeRefs.ts
 function codeRefs(text) {
@@ -5511,7 +5517,7 @@ When the \`pelota\` MCP tools are available:
 - At the start of a task, unless the board is already in your context, call \`get_board\` with \`folder\` set to the current working directory (or the board named in the request) and follow the board's AGENTS.md. Its post-its are the project's current state.
 - ${selectionGuide}
 - ${codeReferenceGuide}
-- Keep the board current as you work. Check existing post-its first. Skip unchanged points, use update_note for a revised decision and add_note only for a new decision or agreed next step. Respect pins, human corrections and headings. ${taskGuide} Do this before you finish a meaningful piece of work; leave the board alone after a question or a trivial change, and keep your own suggestions for next steps in your reply (with no next step agreed, write none: don't note that there isn't one).
+- ${boardUpdateGuide}
 - If no board is linked to this folder and the work belongs to a project, offer to link one (\`link_folder\`).
 - When the person asks to tidy, save or organize the board, use the \`pelota-tidy\` skill; to stack it (or the cards selected on it), \`pelota-stack\`.
 <!-- pelota:end -->`;

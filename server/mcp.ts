@@ -17,7 +17,7 @@ import { existingTitle, IMAGE_MIME, extOf, safeName } from './folders.ts'
 import { arrange, estimateSize, stackBoard } from './place.ts'
 import { archiveCards, PINNED } from './archive.ts'
 import { selectionGuide, selectionIntent, selectionOn } from './selection.ts'
-import { taskGuide } from './taskGuide.ts'
+import { boardUpdateGuide } from './taskGuide.ts'
 import { codeReferenceGuide } from '../src/codeRefs.ts'
 import { sinceLastSession } from './since.ts'
 import { workingHere } from './session.ts'
@@ -45,9 +45,7 @@ const server = new McpServer(
       codeReferenceGuide,
       'Pelota stores the person\'s projects as "boards" on a canvas, like desktops. A board is a project folder: its AGENTS.md holds standing instructions, and its pelota/ subfolder holds the post-its, text files, images, sketches, sources and saved past conversations, each a plain file. Claude Code and Codex share these boards, so either can pick up where the other stopped.',
       "When you start work on a project, call get_board (with the board, or the folder you're working in) and follow its AGENTS.md. The post-its are the project's current state.",
-      'Keep the board current, so the next agent (possibly a different tool) can continue: read existing post-its before adding anything. Skip unchanged points. Use update_note on the original id for a revised decision. Add only new facts, decisions and agreed next steps. One short point per post-it (under ~200 characters).',
-      taskGuide,
-      'Do this before you finish a meaningful piece of work. Leave the board as it is after a question or a trivial change (a typo, a rename). Write down a next step only when the person asked for it or agreed to it: keep your own suggestions in your reply, and never record that nothing is planned. Change post-its others wrote only when they are clearly out of date.',
+      boardUpdateGuide,
       `Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${TIDY_OVER} post-its, or ones unchanged for ${STALE_DAYS} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
       'Look at the board\'s images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail.',
       'Some boards have headings (sections like Todo, In progress, Done); get_board lists post-its under them. Keep post-its under the right one: pass add_note the heading a new post-it belongs under, and move_note one when its work starts or finishes. Add headings (add_heading) only when the person asks for sections.',

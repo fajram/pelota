@@ -1329,9 +1329,6 @@ export function adoptPrimerFolder(folder: string) {
 
 export const hasBoard = (folder: string) => (adoptPrimerFolder(folder), list(join(folder, DIR))).some((n) => !ignored(n) || n === META)
 
-/** Folders to watch for changes made outside Pelota (Finder, editors, agents, git). */
-export const watchedFolders = (index: Index) => index.canvases.flatMap((c) => c.boxes.map((b) => b.folder))
-
 // ---------- From the old format (one pelota.json, files in ~/.pelota/files) ----------
 
 type OldBox = { id: string; type: 'primer'; position: { x: number; y: number }; width?: number; height?: number; data: { title?: string; folders?: string[]; agentsMd?: string } }

@@ -2565,6 +2565,12 @@ const fromCodex = (transcript) => !!transcript && /\/rollout-[^/]+\.jsonl$/.test
 
 // server/taskGuide.ts
 const taskGuide = "When finishing a task, keep the original request intact. Use update_note with the full request followed by one short outcome on a new line. Include a verified PR link when relevant. Replace any previous outcome instead of adding a log. Then use move_note for Done or Completed if present, otherwise archive_note. Add a follow-up only if agreed.";
+const boardUpdateGuide = [
+	"Keep the board current for the next agent. Check existing post-its first. Skip unchanged points. Respect pins, human corrections and headings. Only change others’ notes when clearly out of date.",
+	"Use update_note on the original id for a revised decision. Use add_note only for new facts, decisions or agreed next steps. Keep each post-it to one short point (under ~200 characters).",
+	taskGuide,
+	"Update the board before finishing meaningful work. Leave it alone after questions or trivial changes. Keep suggestions in your reply and never record that nothing is planned."
+].join(" ");
 
 // src/codeRefs.ts
 const codeReferenceGuide = "When a code link clarifies an implementation decision, include one verified project-relative file and line (src/app.ts:42) on that post-it. Use backticks for paths with spaces. Never create a post-it just for a link.";
@@ -2690,7 +2696,7 @@ function main() {
 			`This session is for the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`,
 			selectionGuide,
 			codeReferenceGuide,
-			`Keep this board current as you work, so the next agent (any tool) can continue: check existing post-its first. Skip unchanged points, use update_note on the original id for a revised decision, and add_note only for a new decision or agreed next step. Respect pins, human corrections and headings. ${taskGuide} Do it before you finish a meaningful piece of work; leave the board alone after a question or a trivial change, and keep your own suggestions for next steps in your reply (with no next step agreed, write none: don't note that there isn't one).`
+			boardUpdateGuide
 		].join("\n");
 		const codex = fromCodex(input.transcript_path);
 		let since = "";

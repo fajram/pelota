@@ -6,7 +6,7 @@
 // ~/.codex/AGENTS.md telling it to load the box at the start of a task and keep it current
 // (Codex has no session hooks, so this is how it gets the same behavior).
 import { selectionGuide } from './selection.ts'
-import { taskGuide } from './taskGuide.ts'
+import { boardUpdateGuide } from './taskGuide.ts'
 import { codeReferenceGuide } from '../src/codeRefs.ts'
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -74,7 +74,7 @@ When the \`pelota\` MCP tools are available:
 - At the start of a task, unless the board is already in your context, call \`get_board\` with \`folder\` set to the current working directory (or the board named in the request) and follow the board's AGENTS.md. Its post-its are the project's current state.
 - ${selectionGuide}
 - ${codeReferenceGuide}
-- Keep the board current as you work. Check existing post-its first. Skip unchanged points, use update_note for a revised decision and add_note only for a new decision or agreed next step. Respect pins, human corrections and headings. ${taskGuide} Do this before you finish a meaningful piece of work; leave the board alone after a question or a trivial change, and keep your own suggestions for next steps in your reply (with no next step agreed, write none: don't note that there isn't one).
+- ${boardUpdateGuide}
 - If no board is linked to this folder and the work belongs to a project, offer to link one (\`link_folder\`).
 - When the person asks to tidy, save or organize the board, use the \`pelota-tidy\` skill; to stack it (or the cards selected on it), \`pelota-stack\`.
 ${END}`

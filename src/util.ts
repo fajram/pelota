@@ -7,27 +7,6 @@ export const today = () => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
-/** "Claude Code" → "CC", "Claude (API)" → "CA". */
-export const initials = (name: string) =>
-  name
-    .split(/\s+/)
-    .map((w) => w.match(/[\p{L}\p{N}]/u)?.[0] ?? '')
-    .filter(Boolean)
-    .slice(0, 2)
-    .join('')
-    .toUpperCase()
-
-/** A stable color per agent name (known tools get their brand-ish color). */
-export function agentColor(name: string): string {
-  const known: Record<string, string> = { 'claude code': '#d97757', claude: '#d97757', 'claude.ai': '#d97757', chatgpt: '#10a37f', codex: '#5468ff', opencode: '#333', cursor: '#888', 'vs code': '#888', you: '#3b82f6' }
-  const k = name.trim().toLowerCase()
-  if (known[k]) return known[k]
-  const palette = ['#8b5cf6', '#0ea5e9', '#f59e0b', '#ec4899', '#14b8a6', '#64748b']
-  let h = 0
-  for (const c of k) h = (h * 31 + c.charCodeAt(0)) >>> 0
-  return palette[h % palette.length]!
-}
-
 /** "just now", "5m ago", "3h ago", "Dec 6". */
 export function ago(at: string): string {
   const s = (Date.now() - new Date(at).getTime()) / 1000

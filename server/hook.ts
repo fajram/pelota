@@ -9,7 +9,7 @@ import { readState } from './db.ts'
 import { boxForFolder, findBox } from './ops.ts'
 import { agentPid, codexCalls, fingerprint, fromCodex, notesPrint, pruneSessions, saveSession, toolUses, workingHere } from './session.ts'
 import { selectionGuide } from './selection.ts'
-import { taskGuide } from './taskGuide.ts'
+import { boardUpdateGuide } from './taskGuide.ts'
 import { codeReferenceGuide } from '../src/codeRefs.ts'
 import { sinceLastSession } from './since.ts'
 
@@ -82,7 +82,7 @@ function main() {
       `This session is for the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`,
       selectionGuide,
       codeReferenceGuide,
-      `Keep this board current as you work, so the next agent (any tool) can continue: check existing post-its first. Skip unchanged points, use update_note on the original id for a revised decision, and add_note only for a new decision or agreed next step. Respect pins, human corrections and headings. ${taskGuide} Do it before you finish a meaningful piece of work; leave the board alone after a question or a trivial change, and keep your own suggestions for next steps in your reply (with no next step agreed, write none: don't note that there isn't one).`,
+      boardUpdateGuide,
     ].join('\n')
     const codex = fromCodex(input.transcript_path)
     let since = ''
