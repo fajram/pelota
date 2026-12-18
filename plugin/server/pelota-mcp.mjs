@@ -25166,6 +25166,9 @@ function archiveCards(ids, who = "person") {
 	}).result;
 }
 
+// server/taskGuide.ts
+const taskGuide = "When finishing a task, keep the original request intact. Use update_note with the full request followed by one short outcome on a new line. Include a verified PR link when relevant. Replace any previous outcome instead of adding a log. Then use move_note for Done or Completed if present, otherwise archive_note. Add a follow-up only if agreed.";
+
 // src/codeRefs.ts
 const codeReferenceGuide = "When a code link clarifies an implementation decision, include one verified project-relative file and line (src/app.ts:42) on that post-it. Use backticks for paths with spaces. Never create a post-it just for a link.";
 
@@ -25292,7 +25295,7 @@ const server = new McpServer({
 	"Pelota stores the person's projects as \"boards\" on a canvas, like desktops. A board is a project folder: its AGENTS.md holds standing instructions, and its pelota/ subfolder holds the post-its, text files, images, sketches, sources and saved past conversations, each a plain file. Claude Code and Codex share these boards, so either can pick up where the other stopped.",
 	"When you start work on a project, call get_board (with the board, or the folder you're working in) and follow its AGENTS.md. The post-its are the project's current state.",
 	"Keep the board current, so the next agent (possibly a different tool) can continue: read existing post-its before adding anything. Skip unchanged points. Use update_note on the original id for a revised decision. Add only new facts, decisions and agreed next steps. One short point per post-it (under ~200 characters).",
-	"A post-it is one point, not a log. When the step on a post-it is finished, move it to the board’s Done or Completed section with move_note if present, otherwise archive it (archive_note: it leaves the board and is kept in pelota/archive/, where search finds it) and add a follow-up only if agreed. Never rewrite it into a status report of what was done.",
+	taskGuide,
 	"Do this before you finish a meaningful piece of work. Leave the board as it is after a question or a trivial change (a typo, a rename). Write down a next step only when the person asked for it or agreed to it: keep your own suggestions in your reply, and never record that nothing is planned. Change post-its others wrote only when they are clearly out of date.",
 	`Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${12} post-its, or ones unchanged for ${7} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
 	"Look at the board's images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail.",
@@ -25497,7 +25500,7 @@ server.registerTool("move_note", {
 }));
 server.registerTool("update_note", {
 	title: "Update a post-it",
-	description: "Revise an existing point in place (e.g. \"Use npm\" → \"Use pnpm\"). Leave unchanged points alone. Ids come from get_board.",
+	description: "Revise an existing point in place (e.g. \"Use npm\" → \"Use pnpm\"). Leave unchanged points alone. For completed tasks send the full original request plus one short outcome. Ids come from get_board.",
 	inputSchema: {
 		id: string(),
 		text: noteText,

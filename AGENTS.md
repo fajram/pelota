@@ -225,7 +225,7 @@ the one it came from (`archive/documents/…`), with when and its whole layout e
 conversations stay out of git (`archive/conversations/` is added to `pelota/.gitignore`), and a
 session whose conversation is archived isn't saved onto the board again (`archivedSession`). It's
 "archived", not "done": some people keep a Done section on the board, and agents move finished
-post-its there instead when a board has one. Agents archive post-its only (`archive_note`); the
+post-its there instead when a board has one. Keep the original request and append one short outcome, replacing any prior outcome. Include a verified PR link when relevant. Agents archive post-its only (`archive_note`); the
 person archives any card but AGENTS.md. A folder icon beside the board's title says how many in its tooltip (`data.archived`,
 `ArchiveList`): the list, the latest first, each with **Restore**. `search` finds archived
 post-its and the text of archived documents and conversations, and `get_board` says how many there

@@ -2563,6 +2563,9 @@ function notesPrint(folder) {
 /** A Codex hook: its transcript is a Codex rollout file. */
 const fromCodex = (transcript) => !!transcript && /\/rollout-[^/]+\.jsonl$/.test(transcript);
 
+// server/taskGuide.ts
+const taskGuide = "When finishing a task, keep the original request intact. Use update_note with the full request followed by one short outcome on a new line. Include a verified PR link when relevant. Replace any previous outcome instead of adding a log. Then use move_note for Done or Completed if present, otherwise archive_note. Add a follow-up only if agreed.";
+
 // src/codeRefs.ts
 const codeReferenceGuide = "When a code link clarifies an implementation decision, include one verified project-relative file and line (src/app.ts:42) on that post-it. Use backticks for paths with spaces. Never create a post-it just for a link.";
 
@@ -2687,7 +2690,7 @@ function main() {
 			`This session is for the Pelota board "${ref.box.data.title}" (id ${ref.box.id}). Its context is below; follow its AGENTS.md.`,
 			selectionGuide,
 			codeReferenceGuide,
-			`Keep this board current as you work, so the next agent (any tool) can continue: check existing post-its first. Skip unchanged points, use update_note on the original id for a revised decision, and add_note only for a new decision or agreed next step. Respect pins, human corrections and headings. When a post-it's step is finished, move it to the board’s Done or Completed section with move_note if present, otherwise archive it (archive_note: it's kept, off the board) and add a follow-up only if agreed: a post-it is one point, never a log of what was done. Do it before you finish a meaningful piece of work; leave the board alone after a question or a trivial change, and keep your own suggestions for next steps in your reply (with no next step agreed, write none: don't note that there isn't one).`
+			`Keep this board current as you work, so the next agent (any tool) can continue: check existing post-its first. Skip unchanged points, use update_note on the original id for a revised decision, and add_note only for a new decision or agreed next step. Respect pins, human corrections and headings. ${taskGuide} Do it before you finish a meaningful piece of work; leave the board alone after a question or a trivial change, and keep your own suggestions for next steps in your reply (with no next step agreed, write none: don't note that there isn't one).`
 		].join("\n");
 		const codex = fromCodex(input.transcript_path);
 		let since = "";

@@ -797,6 +797,8 @@ try {
   check(guide.includes('Use British spelling.') && guide.includes('call `get_board`') && guide.includes('add_note'), "Codex's AGENTS.md tells it to load the box and keep it current, keeping the person's rules")
   const { codeReferenceGuide, codeRefs } = await import('../src/codeRefs.ts')
   check(codeRefs('src/app.ts:42: handle input. src/view.ts: render. src/app.ts:0').map(r => r.value).join('|') === 'src/app.ts:42|src/view.ts', 'a trailing colon ends a code reference without accepting invalid line numbers')
+  const { taskGuide } = await import('../server/taskGuide.ts')
+  check(guide.includes(taskGuide) && agent.getInstructions()?.includes(taskGuide), 'Codex and MCP preserve the task request with one outcome')
   const [example] = codeRefs(codeReferenceGuide)
   check(example?.file === 'src/app.ts' && example.line === 42 && guide.includes(codeReferenceGuide) && agent.getInstructions()?.includes(codeReferenceGuide), 'Codex fallback and MCP instructions give a clickable file and line example')
   const skill = readFileSync(join(FAKE_HOME, '.codex', 'skills', 'pelota-tidy', 'SKILL.md'), 'utf8')
