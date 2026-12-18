@@ -4,11 +4,13 @@
 
 Pelota is a local, open-source canvas for macOS. Sketch an idea, pin a decision or leave a post-it for the next person or coding agent. Everything stays in your project folder.
 
-[Download the Mac beta](https://www.pelota.dev/docs#install) · Apple Silicon, macOS 14 or later. No account required.
+[Download the Mac beta](https://www.pelota.dev/docs#install) for Apple Silicon Macs running macOS 14 or later. No account required.
 
 [![A checkout board in Pelota, its files in Finder and two agents working from the same decision](docs/pelota-board-v4.png)](https://www.pelota.dev/)
 
-**Watch** · [Organize your board](https://www.pelota.dev/Pelota-tidy-v2.mp4) · [Send a note from VS Code](https://www.pelota.dev/Pelota-editor.mp4) · [Build with agents](https://www.pelota.dev/Pelota-terminal-v5.mp4) · [Move a task forward](https://www.pelota.dev/Pelota-tasks-v6.mp4) · [See what changed](https://www.pelota.dev/Pelota-changes-v1.mp4)
+**Watch**
+
+[Organize your board](https://www.pelota.dev/Pelota-tidy-v2.mp4)&emsp;[Send a note from VS Code](https://www.pelota.dev/Pelota-editor.mp4)&emsp;[Build with agents](https://www.pelota.dev/Pelota-terminal-v5.mp4)&emsp;[Move a task forward](https://www.pelota.dev/Pelota-tasks-v6.mp4)&emsp;[See what changed](https://www.pelota.dev/Pelota-changes-v1.mp4)
 
 ## Try it
 
@@ -42,7 +44,7 @@ Pelota adds the snippet once Obsidian has opened the vault, and preserves custom
 
 Working with others? [Share your board through Git](https://www.pelota.dev/docs#sharing) so teammates get the sketches and decisions behind the code.
 
-[Docs](https://www.pelota.dev/docs) · [Privacy and storage](https://www.pelota.dev/privacy) · [Changelog](https://www.pelota.dev/changelog) · [MIT license](LICENSE) · [Trademarks](TRADEMARKS.md)
+[Docs](https://www.pelota.dev/docs)&emsp;[Privacy and storage](https://www.pelota.dev/privacy)&emsp;[Changelog](https://www.pelota.dev/changelog)&emsp;[MIT license](LICENSE)&emsp;[Trademarks](TRADEMARKS.md)
 
 ## Development
 
