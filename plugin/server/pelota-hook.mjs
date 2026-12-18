@@ -895,6 +895,22 @@ const archivedCount = (folder) => {
 	const f = archivedFiles(folder);
 	return f.notes.length + f.cards.length;
 };
+/**
+* Move any other card's file to pelota/archive/<its subfolder>/, keeping its layout entry (id,
+* place, size, who signed it) in .board.json's `archived`. Returns its path inside the archive.
+*/
+/**
+* A line in pelota/.gitignore, added if it isn't there. Conversations can hold secrets, so the line
+* that keeps them out of git is checked whenever one is saved, not only when the folder is made
+* (the file may have been deleted, or the folder may have come from somewhere without it).
+*/
+function ignoreInBoard(folder, line) {
+	const ignore = join(folder, DIR, ".gitignore");
+	const was = existsSync(ignore) ? readFileSync(ignore, "utf8") : "";
+	if (was.split("\n").includes(line)) return;
+	mkdirSync(join(folder, DIR), { recursive: true });
+	writeFileSync(ignore, `${was}${was && !was.endsWith("\n") ? "\n" : ""}${line}\n`);
+}
 const weblocFile = (url) => `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n\t<key>URL</key>\n\t<string>${XML(url)}</string>\n</dict>\n</plist>\n`;
 /** The URL in a .webloc (XML or binary plist) or a .url file. */
 function parseLink(bytes) {
@@ -1075,10 +1091,6 @@ function readCard(folder, rel, id, layout, st, guide) {
 		x: layout?.x ?? 0,
 		y: layout?.y ?? 0
 	};
-	const size = {
-		...layout?.w ? { width: layout.w } : {},
-		...layout?.h ? { height: layout.h } : {}
-	};
 	const small = st.size <= 1e6;
 	try {
 		if (sub === "notes" && (ext === "md" || ext === "txt") && small) return {
@@ -1155,8 +1167,7 @@ function readCard(folder, rel, id, layout, st, guide) {
 		position: pos,
 		width: layout?.w ?? dims.w,
 		height: layout?.h ?? dims.h,
-		data,
-		...size
+		data
 	};
 }
 /** A diagram card's size until it's resized. */
@@ -1353,7 +1364,7 @@ function projectPath(file) {
 function oldFrame(n, group, prev) {
 	if (!group || n.type !== "group" || n.id === group.id) return false;
 	if (n.pelotaBoard === true) return true;
-	return prev.nodes?.at(-1) === n && n.x === group.x && n.y === group.y && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(n.id) && !!n.label && (group.label === n.label || group.label?.startsWith(n.label + " ")) && Object.keys(n).every((key) => [
+	return n.x === group.x && n.y === group.y && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(n.id) && !!n.label && (group.label === n.label || group.label?.startsWith(n.label + " ")) && Object.keys(n).every((key) => [
 		"id",
 		"type",
 		"x",
@@ -1362,6 +1373,12 @@ function oldFrame(n, group, prev) {
 		"height",
 		"label"
 	].includes(key)) && !prev.edges?.some((e) => e?.fromNode === n.id || e?.toNode === n.id);
+}
+function wholeFile(n) {
+	return n.type === "file" && typeof n.file === "string" && !n.subpath ? projectPath(n.file) : void 0;
+}
+function importedText(text) {
+	return text.replace(/^```[^\n]*\n[\s\S]*?^```[ \t]*$|`[^`\n]*`|(\]\(<?)(?![a-z][\w+.-]*:|[/#?>])([^\s)>]+)/gim, (match, prefix, target) => prefix ? prefix + "../" + target.replace(/^\.\//, "") : match);
 }
 /** Where board.canvas puts each card, relative to the board (its group node, if it was moved): by card id, and by file. */
 function canvasPlaces(folder, boxId, title) {
@@ -1380,19 +1397,53 @@ function canvasPlaces(folder, boxId, title) {
 	});
 	const byId = /* @__PURE__ */ new Map();
 	const byFile = /* @__PURE__ */ new Map();
+	const placements = /* @__PURE__ */ new Map();
 	for (const n of nodes) {
 		if (n === group) continue;
-		byId.set(n.id, at(n));
-		if (n.type === "file" && typeof n.file === "string" && !byFile.has(projectPath(n.file))) byFile.set(projectPath(n.file), at(n));
+		const view = at(n);
+		byId.set(n.id, view);
+		const rel = wholeFile(n);
+		if (!rel) continue;
+		const views = placements.get(rel) ?? [];
+		views.push(view);
+		placements.set(rel, views);
+		byFile.set(rel, view);
 	}
 	return {
 		byId,
 		byFile,
+		placements,
 		group
 	};
 }
-/** Cards whose size is their own (files, sketches); post-its, links and MCP servers have a fixed one. */
-const sizedRel = (rel) => !/^pelota\/(notes|links|mcp)\//.test(rel);
+function importGeometry(box, node, at, repeatedDrop = false) {
+	const { w, h } = estimateSize(node);
+	const fits = (width, height) => at.x >= 0 && at.y >= 0 && at.x + width <= (box.width ?? 420) && at.y + height <= (box.height ?? 260);
+	if (node.type === "file" && at.w && at.h && fits(at.w, at.h)) {
+		const image = node.data.kind === "image" && at.w >= 60 && at.h >= 40 && Math.abs(at.w * h - at.h * w) <= Math.max(w, h);
+		const diagram = node.data.diagram && at.w >= 160 && at.h >= 120;
+		if (image || diagram) {
+			node.width = at.w;
+			node.height = at.h;
+		}
+	}
+	const size = estimateSize(node);
+	if (!fits(size.w, size.h)) {
+		const width = box.width ?? 420;
+		const height = box.height ?? 260;
+		if (!repeatedDrop || size.w > width || size.h > height) return false;
+		node.position = {
+			x: Math.max(0, Math.min(at.x, width - size.w)),
+			y: Math.max(0, Math.min(at.y, height - size.h))
+		};
+		return true;
+	}
+	node.position = {
+		x: at.x,
+		y: at.y
+	};
+	return true;
+}
 function workspaceIdentity(folder) {
 	try {
 		const st = lstatSync(folder);
@@ -1445,6 +1496,7 @@ function readBox(entry, cache, now) {
 	adoptPrimerFolder(folder);
 	const there = statOf(folder)?.isDirectory() ?? false;
 	if (there) healMerge(folder);
+	if (there) ensureObsidianSnippet(folder);
 	const conflict = there && unreadable(folder);
 	const archived = there ? archivedCount(folder) : 0;
 	const meta = readMeta(folder);
@@ -1512,33 +1564,25 @@ function readBox(entry, cache, now) {
 		cards[guideRel] = cards[g];
 		delete cards[g];
 	}
-	const { byId, byFile, group } = canvasPlaces(folder, entry.id, meta.title);
+	const { byId, byFile, placements, group } = canvasPlaces(folder, entry.id, meta.title);
 	if (firstRead && group && group.id !== entry.id) {
 		if (Number.isFinite(group.width) && group.width > 0) box.width = group.width;
 		if (Number.isFinite(group.height) && group.height > 0) box.height = group.height;
 	}
 	if (!isFile(join(folder, CANVAS)) && isFile(join(folder, META))) dirty = true;
-	if (byId.size) {
-		const taken = new Set(Object.values(cards).map((l) => l.id));
-		for (const rel of /* @__PURE__ */ new Set([...Object.keys(cards), ...rels])) {
-			const had = cards[rel];
-			const at = (had && byId.get(had.id)) ?? byFile.get(rel);
-			if (!at || !had && taken.has(at.id)) continue;
-			const sized = sizedRel(rel);
-			const next = {
-				...had ?? { id: at.id },
-				x: at.x,
-				y: at.y
-			};
-			if (sized && at.w && at.h) Object.assign(next, {
-				w: at.w,
-				h: at.h
-			});
-			if (had && had.x === next.x && had.y === next.y && had.w === next.w && had.h === next.h) continue;
-			cards[rel] = next;
-			taken.add(next.id);
-			dirty = true;
-		}
+	const taken = new Set(Object.values(cards).map((l) => l.id));
+	const imported = /* @__PURE__ */ new Set();
+	for (const rel of rels) {
+		const at = byFile.get(rel);
+		if (cards[rel] || !at || taken.has(at.id)) continue;
+		cards[rel] = {
+			id: at.id,
+			x: at.x,
+			y: at.y
+		};
+		taken.add(at.id);
+		imported.add(at.id);
+		dirty = true;
 	}
 	const stats = new Map(rels.map((r) => [r, statSync(join(folder, r))]));
 	const hash = (rel) => {
@@ -1636,6 +1680,19 @@ function readBox(entry, cache, now) {
 			rel
 		});
 		if (node.type === "file" && !node.data.guide && fileDestination(folder, rel) !== rel) dirty = true;
+		const added = placements.get(rel)?.findLast((view) => view.id !== id && !taken.has(view.id));
+		const at = added ?? byId.get(id) ?? byFile.get(rel);
+		if (added) dirty = true;
+		if (layout && at) {
+			if (!importGeometry(box, node, at, !!added) && imported.has(id)) {
+				unplaced.push(node);
+				continue;
+			}
+			const size = estimateSize(node);
+			const moved = at.x !== layout.x || at.y !== layout.y;
+			const resized = node.type === "file" && (size.w !== layout.w || size.h !== layout.h);
+			if (moved || resized || at.w !== Math.round(size.w) || at.h !== Math.round(size.h)) dirty = true;
+		}
 		if (layout) kids.push(node);
 		else unplaced.push(node);
 	}
@@ -1643,39 +1700,54 @@ function readBox(entry, cache, now) {
 		const c = byId.get(id);
 		const title = c?.text !== void 0 ? headingText(c.text) : h.text;
 		const text = c?.h === 32 && !h.h && h.text === title && c.pelotaHeading?.startsWith(title + "\n") ? c.pelotaHeading : title;
-		const height = Math.max(c?.h ?? h.h ?? 32, headingHeight(text));
-		const x = c?.x ?? h.x;
-		const y = c?.y ?? h.y;
-		const w = c?.w ?? h.w;
-		if (text !== h.text || x !== h.x || y !== h.y || w !== h.w) dirty = true;
-		kids.push({
+		const node = {
 			id,
 			type: "heading",
 			parentId: entry.id,
 			position: {
-				x,
-				y
+				x: h.x,
+				y: h.y
 			},
-			...w ? { width: w } : {},
-			height,
+			...h.w ? { width: h.w } : {},
+			height: headingHeight(text),
 			data: { text }
-		});
+		};
+		if (c) importGeometry(box, node, c);
+		if (text !== h.text || c && (c.x !== h.x || c.y !== h.y || c.w !== estimateSize(node).w || c.h !== node.height)) dirty = true;
+		kids.push(node);
 	}
 	for (const c of byId.values()) {
-		if (meta.headings[c.id] || c.text === void 0 || !/^#{1,6}\s+\S/.test(c.text.trim())) continue;
-		const text = headingText(c.text);
-		kids.push({
+		if (!c.text?.trim() || seen.has(c.id) || meta.headings[c.id] || c.id === entry.id) continue;
+		const base = {
 			id: c.id,
-			type: "heading",
 			parentId: entry.id,
 			position: {
 				x: c.x,
 				y: c.y
-			},
-			...c.w ? { width: c.w } : {},
-			height: Math.max(c.h ?? 0, headingHeight(text)),
-			data: { text }
-		});
+			}
+		};
+		let node;
+		if (/^#{1,6}\s+\S/.test(c.text.trim())) {
+			const text = headingText(c.text);
+			node = {
+				...base,
+				type: "heading",
+				height: headingHeight(text),
+				data: { text }
+			};
+		} else {
+			if (conflict || box.data.newer || !c.id || Object.values(cache.boxes).some((b) => b.trashed?.[c.id])) continue;
+			node = {
+				...base,
+				type: "idea",
+				data: {
+					text: importedText(c.text),
+					edited: new Date(now).toISOString()
+				}
+			};
+		}
+		if (importGeometry(box, node, c)) kids.push(node);
+		else unplaced.push(node);
 		dirty = true;
 	}
 	if (unplaced.length) {
@@ -1949,7 +2021,7 @@ function persist(before, after, index, cache, now = Date.now()) {
 		canvases
 	};
 }
-const obsidianCards = `/* Only unfocused Markdown cards in this vault's canvases. */
+const obsidianCards0135 = `/* Only unfocused Markdown cards in this vault's canvases. */
 .canvas-node:not(.is-focused) .canvas-node-content.markdown-embed :is(.inline-title, .metadata-container, .frontmatter-container) {
   display: none !important;
 }
@@ -1963,17 +2035,63 @@ const obsidianCards = `/* Only unfocused Markdown cards in this vault's canvases
   --p-spacing: 0.5em;
 }
 `;
-function ensureObsidianSnippet(primer) {
+const pelotaHeading = ".canvas-node:not(.is-focused):not(.is-editing):not(:has(> .canvas-node-label)):has(.markdown-preview-sizer > .el-h2):not(:has(.markdown-preview-sizer > :is(.el-ul, .el-ol, .el-pre, .el-table, .el-blockquote)))";
+const obsidianCards = `${obsidianCards0135}/* Keep the editor focused on the note's body. */
+.canvas-node :is(.inline-title, .metadata-container, .frontmatter-container),
+.markdown-source-view.mod-inside-iframe :is(.inline-title, .metadata-container, .frontmatter-container) {
+  display: none !important;
+}
+/* Compact Markdown titles inside cards, including live preview. */
+.canvas-node .canvas-node-content.markdown-embed .markdown-preview-view,
+.markdown-source-view.mod-inside-iframe {
+  --h1-size: 16px;
+  --h2-size: 16px;
+  --h3-size: 16px;
+  --h1-line-height: 1.25;
+  --h2-line-height: 1.25;
+  --h3-line-height: 1.25;
+}
+/* Keep heading text and its continuation lines visible. */
+${pelotaHeading} > .canvas-node-container {
+  contain: none;
+  overflow: visible;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+${pelotaHeading} :is(.canvas-node-content, .markdown-embed-content, .markdown-preview-view) {
+  overflow: visible !important;
+  background: none;
+}
+${pelotaHeading} .markdown-preview-view {
+  padding: 3px 4px !important;
+}
+${pelotaHeading} :is(h2, p) {
+  margin: 0;
+  font-size: 21px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: pre;
+}
+`;
+function ensureObsidianSnippet(folder) {
 	try {
-		let dir = primer;
+		const settings = join(folder, DIR, ".obsidian");
+		if (!lstatSync(settings, { throwIfNoEntry: false })?.isDirectory()) return;
+		ignoreInBoard(folder, ".obsidian/workspace*.json");
+		const dir = join(settings, "snippets");
+		if (!lstatSync(dir, { throwIfNoEntry: false })) mkdirSync(dir);
 		if (!lstatSync(dir).isDirectory()) return;
-		for (const name of [".obsidian", "snippets"]) {
-			dir = join(dir, name);
-			if (!lstatSync(dir, { throwIfNoEntry: false })) mkdirSync(dir);
-			if (!lstatSync(dir).isDirectory()) return;
-		}
 		const file = join(dir, "pelota-cards.css");
-		if (!lstatSync(file, { throwIfNoEntry: false })) writeFileSync(file, obsidianCards, { flag: "wx" });
+		const there = lstatSync(file, { throwIfNoEntry: false });
+		if (!there) writeFileSync(file, obsidianCards, { flag: "wx" });
+		else if (there.isFile()) {
+			const css = readFileSync(file, "utf8");
+			if (css === obsidianCards) return;
+			const previous = createHash("sha256").update(css).digest("hex");
+			if (css === obsidianCards0135 || previous === "18c2233d619adc0e4d36920b46176038286a6c60cbc557fe1a5847bb66ac1608" || previous === "51fc28e6c6383b34ccf3f9984bcc40e39cc697528d706a16b6d2ddb352b0f363" || previous === "f18040d042af0c3c48092f8a0087ce8fe0e487f887ca77f1faf244922ef1fd14" || previous === "525b76f6f43f386f4f237eaa4b3814f40cd815ce63ebd2f7e75dc6c91023cd3c") writeIfChanged(file, obsidianCards);
+		}
 	} catch {}
 }
 function writeBox(box, board, o) {
@@ -2115,7 +2233,7 @@ function writeBox(box, board, o) {
 		headings
 	})));
 	writeCanvas(folder, box, placed, before, was.title);
-	ensureObsidianSnippet(primer);
+	ensureObsidianSnippet(folder);
 }
 /**
 * The board as JSON Canvas, in pelota/board.canvas: a group for the board, and a node for each
@@ -2160,20 +2278,30 @@ function writeCanvas(folder, box, placed, before, previousTitle) {
 			id: kid.id,
 			type: node.type
 		}, what, geo, kid.type === "idea" ? { color: "3" } : {});
+		if (kid.type === "idea") delete node.text;
 		if (heading && kid.data.text.trim().includes("\n")) node.pelotaHeading = kid.data.text.trim();
 		else delete node.pelotaHeading;
 		nodes.push(node);
 	}
 	const ours = new Set(nodes.map((n) => n.id));
-	const pelotaFile = (n) => n.type === "file" && typeof n.file === "string" && (n.file.startsWith(`${"pelota"}/`) || GUIDES.includes(n.file));
-	const frames = /* @__PURE__ */ new Set();
+	function missingCard(n) {
+		if (n.type !== "file" || typeof n.file !== "string") return false;
+		const rel = projectPath(n.file);
+		const parts = rel.split("/");
+		return parts.length === 3 && SUBS.includes(parts[1]) && !existsSync(join(folder, rel));
+	}
+	const files = new Map(placed.map(({ kid, rel }) => [rel, kid.id]));
+	const redirects = /* @__PURE__ */ new Map();
 	for (const n of prevNodes) {
-		if (ours.has(n.id) || before.has(n.id) || pelotaFile(n)) continue;
-		if (prev && oldFrame(n, group, prev)) frames.add(n.id);
+		if (ours.has(n.id) || before.has(n.id) || missingCard(n)) continue;
+		const rel = wholeFile(n);
+		const original = rel && files.get(rel);
+		if (original && ours.has(original)) redirects.set(n.id, original);
+		else if (prev && group && oldFrame(n, group, prev)) redirects.set(n.id, group.id);
 		else nodes.push(n);
 	}
 	const ids = new Set(nodes.map((n) => n.id));
-	const endpoint = (id) => frames.has(id) && group ? group.id : id;
+	const endpoint = (id) => redirects.get(id) ?? id;
 	const edges = (prev?.edges ?? []).filter(Boolean).map((e) => ({
 		...e,
 		fromNode: endpoint(e.fromNode),

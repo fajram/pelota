@@ -98,7 +98,7 @@ no content (see Storage). It has:
    Preview renders the current text without loading external images or raw HTML.
 5. **Sketches** (`type: 'drawing'`): `pelota/sketches/*.svg` with
    `data-pelota-sketch` (or the older `data-primer-sketch`) on the root (any other SVG is an image).
-6. **Conversations**: `pelota/conversations/*.md` (gitignored by a
+6. **Conversations** open read-only in Preview by default. Source shows the raw Markdown. The last choice is stored separately in `pelota.conversationView`. Files live in `pelota/conversations/*.md` (gitignored by a
    `pelota/.gitignore` Pelota writes, and the line is put back whenever a conversation is saved: `ignoreInBoard`). Claude Code's plugin runs
    `pelota-session-end.mjs` on SessionEnd (transcript → Markdown, no thinking;
    one file per session, updated on resume). For Codex, the
@@ -151,13 +151,13 @@ Positions, sizes and file signatures live in `pelota/.board.json` (with the
 title), so it changes in git only when cards move. The same layout is also
 written as **JSON Canvas** (jsoncanvas.org), `pelota/board.canvas`, so the board
 opens in Obsidian and other canvas apps. Open `pelota/` as the vault. The guide stays outside it.
-On save, Pelota supplies `pelota/.obsidian/snippets/pelota-cards.css` if missing. Only the user enables it in Obsidian’s Appearance settings.
+Once Obsidian has opened the board (it makes `pelota/.obsidian`; Pelota never does), Pelota supplies `pelota/.obsidian/snippets/pelota-cards.css` if missing. Only the user enables it in Obsidian’s Appearance settings. It also shows a heading as plain text, as Pelota does (an untouched 0.1.35 copy is replaced, `obsidianCards0135`), and `.obsidian/workspace*.json` goes in `pelota/.gitignore`.
 Canvas file paths are vault-relative on save. Reads accept older project-relative paths too.
 The board is a group (`pelotaBoard: true`), each ordinary file card a
 `file` node (a link card a `link` node; post-its are color `"3"`). Its
-positions win when read (`canvasPlaces`), so moving cards there moves them here;
-the rest stays in `.board.json`, so nothing depends on another app keeping our
-fields. Nodes and edges another app added are kept (`writeCanvas`). **A layout git left in conflict is merged
+positions transfer only when the full card fits inside the board (`importGeometry`). Only images (proportional) and diagrams accept external resizing. Use fenced Mermaid blocks in Markdown for diagrams shared with Obsidian.
+Additional layout data stays in `.board.json`, so nothing depends on another app keeping our
+fields. Nonempty plain text nodes become post-its with the same IDs. A new whole-file placement moves the existing card and redirects its arrows. Section embeds and unrelated nodes stay separate (`writeCanvas`). **A layout git left in conflict is merged
 by Pelota** (`healMerge` in `server/folders.ts`, when a board is read): two people changing a board conflict in
 `.board.json` and `board.canvas`, and Pelota writes both without markers, keeping every card and heading from both sides
 (for one both changed, the incoming side's). `git add` stays the person's. A layout file that's there but can't be read

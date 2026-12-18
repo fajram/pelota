@@ -32,9 +32,13 @@ You can also [connect your editor through MCP](https://www.pelota.dev/docs#edito
 
 Your notes and sketches live alongside your code in `pelota/` as Markdown and SVG files. Board layouts use [JSON Canvas](https://jsoncanvas.org/), an open format originally created for Obsidian. New boards stay out of Git by default. Uninstall Pelota and keep your files.
 
-**Using Obsidian** — Open the project's `pelota/` folder as a vault, then open `board.canvas`. For more room to read cards, open **Settings → Appearance → CSS snippets**, refresh the list and enable **pelota-cards** once per vault. It hides titles and properties on unfocused Markdown cards across that vault’s canvases. Hover to see the filename. Turn it off there anytime.
+**Using Obsidian** — Open the project's `pelota/` folder as a vault, then open `board.canvas`. For more room to read cards, open **Settings → Appearance → CSS snippets**, refresh the list and enable **pelota-cards** once per vault. It hides inline titles and properties on Markdown cards, including while you edit, and shows simple headings as plain text. Hover to see the filename. Turn it off there anytime.
 
-Pelota adds the snippet on save and leaves existing copies and Obsidian preferences alone. The project guide stays outside the vault. Older boards switch to vault-relative paths on the next Pelota save. If you share a board through Git, upgrade together so older versions don't rewrite those paths.
+New nonempty text cards become Markdown post-its. Markdown headings stay headings. Dropping a file that already has a card moves that card and keeps its arrows. If the new spot crosses the board edge, the card moves to the nearest spot inside. Links to a specific section stay separate.
+
+Keep cards inside the board frame when moving them in Obsidian. Pelota accepts size changes for diagrams and proportional resizing for images. For a diagram that opens in both apps, use a fenced `mermaid` block in a Markdown file.
+
+Pelota adds the snippet once Obsidian has opened the vault, and preserves customized copies and Obsidian preferences. A board you never open in Obsidian gets no `.obsidian` folder. The project guide stays outside the vault. Older boards switch to vault-relative paths on the next Pelota save. If you share a board through Git, upgrade together so older versions don't rewrite those paths.
 
 Working with others? [Share your board through Git](https://www.pelota.dev/docs#sharing) so teammates get the sketches and decisions behind the code.
 

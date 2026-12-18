@@ -7,7 +7,6 @@ import type { FileNode } from '../types'
 import { conversationTitle } from '../util'
 
 const SAVE_MS = 400
-const VIEW_KEY = 'pelota.markdownView'
 
 function MarkdownPreview({ text }: { text: string }) {
   const [html, setHtml] = useState<string | null>(null)
@@ -39,11 +38,16 @@ function Viewer({ file }: { file: FileNode }) {
   const pending = useRef<string | null>(null)
   const id = file.id
   const editor = useRef<HTMLTextAreaElement>(null)
-  const markdown = file.data.kind === 'text' && /\.(md|markdown)$/i.test(file.data.name)
-  const [preview, setPreview] = useState(() => !useStore.getState().openInSource && localStorage.getItem(VIEW_KEY) === 'preview')
+  const conversation = file.data.kind === 'conversation'
+  const markdown = conversation || (file.data.kind === 'text' && /\.(md|markdown)$/i.test(file.data.name))
+  const viewKey = conversation ? 'pelota.conversationView' : 'pelota.markdownView'
+  const [preview, setPreview] = useState(() => {
+    const saved = localStorage.getItem(viewKey)
+    return conversation ? saved !== 'source' : !useStore.getState().openInSource && saved === 'preview'
+  })
   const showingPreview = markdown && preview && !!text
   const switchView = (next: boolean) => {
-    localStorage.setItem(VIEW_KEY, next ? 'preview' : 'source')
+    localStorage.setItem(viewKey, next ? 'preview' : 'source')
     setPreview(next)
     if (!next) requestAnimationFrame(() => editor.current?.focus())
   }
@@ -127,12 +131,12 @@ function Viewer({ file }: { file: FileNode }) {
           placeholder={
             text === null
               ? 'Loading…'
-              : agentsMd
+              : conversation ? 'Empty conversation' : agentsMd
                 ? '# AGENTS.md\n\nWhat should every agent know here? Goals, decisions, how you like to work…'
                 : 'Write…'
           }
           readOnly={text === null || kind === 'conversation'}
-          onChange={(e) => {
+          onChange={conversation ? undefined : (e) => {
             setText(e.target.value)
             pending.current = e.target.value
             if (timer.current) clearTimeout(timer.current)

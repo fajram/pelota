@@ -436,9 +436,24 @@ try {
   const vaultSettings = join(REPO, 'pelota', '.obsidian')
   const snippet = join(vaultSettings, 'snippets', 'pelota-cards.css')
   const appearance = join(vaultSettings, 'appearance.json')
-  check(readFileSync(snippet, 'utf8').includes('.canvas-node-content.markdown-embed') && !existsSync(appearance), 'boards include the optional Obsidian snippet without enabling it')
-  writeFileSync(snippet, '/* customized */')
+  check(!existsSync(vaultSettings), "a board Obsidian hasn't opened gets no .obsidian folder")
+  // As Obsidian does when the board is opened as a vault: its settings folder, with the person's preferences.
+  mkdirSync(vaultSettings)
   writeFileSync(appearance, '{"enabledCssSnippets":["mine"]}')
+  check(await until(() => existsSync(snippet) && readFileSync(snippet, 'utf8').includes('.canvas-node-content.markdown-embed')) && readFileSync(appearance, 'utf8') === '{"enabledCssSnippets":["mine"]}' &&
+    readFileSync(join(REPO, 'pelota', '.gitignore'), 'utf8').split('\n').includes('.obsidian/workspace*.json'), "once Obsidian has opened a board, Pelota adds the optional snippet without enabling it and keeps Obsidian's window layout out of git")
+  // Obsidian relays snippet CSS into a separate document during canvas editing.
+  const vaultPage = await b.newPage()
+  const fields = '<div class="inline-title">Title</div><div class="metadata-container">Properties</div><div contenteditable>Body</div>'
+  await vaultPage.setContent(`<div class="markdown-source-view">${fields}</div><div class="canvas-node"><iframe></iframe></div>`)
+  const editorFrame = vaultPage.frames()[1]
+  await editorFrame.setContent(`<div class="markdown-source-view mod-inside-iframe">${fields}</div>`)
+  for (const target of [vaultPage, editorFrame]) await target.addStyleTag({ path: snippet })
+  check(await editorFrame.locator('.inline-title').isHidden() && await editorFrame.locator('.metadata-container').isHidden() &&
+    await editorFrame.locator('[contenteditable]').isVisible() && await vaultPage.locator('.inline-title').isVisible() &&
+    await vaultPage.locator('.metadata-container').isVisible(), 'the embedded Obsidian editor hides title and properties while regular tabs keep both')
+  await vaultPage.close()
+  writeFileSync(snippet, '/* customized */')
   const cv = readCanvas()
   const cvNote = cv.nodes.find((n) => n.file === noteRel)
   const diskNote = diskNodes().find((n) => n.id === cvNote?.id)
@@ -454,9 +469,16 @@ try {
   cv.nodes.push({ id: 'obsidian-text', type: 'text', text: 'Added in Obsidian', x: 1000, y: 900, width: 200, height: 60 })
   const customGroup = 'a1234567-1234-4321-8123-123456789abc'
   cv.nodes.push({ ...cv.nodes[0], pelotaBoard: undefined, id: customGroup, label: 'My section' })
-  cv.nodes.push({ ...cv.nodes[0], pelotaBoard: undefined, id: 'b1234567-1234-4321-8123-123456789abc', label: 'Website' })
+  // The board's frame from before it was marked, where Obsidian puts groups when it saves: first.
+  cv.nodes.splice(1, 0, { ...cv.nodes[0], pelotaBoard: undefined, id: 'b1234567-1234-4321-8123-123456789abc', label: 'Website' })
+  mkdirSync(join(REPO, 'pelota', 'research'))
+  writeFileSync(join(REPO, 'pelota', 'research', 'reference.md'), 'Reference')
+  const reference = { id: 'obsidian-ref', type: 'file', file: 'research/reference.md', x: 1110, y: 980, width: 210, height: 140 }
+  const arrow = { id: 'obsidian-arrow', fromNode: 'obsidian-text', toNode: reference.id, label: 'Read this' }
+  cv.nodes.push(reference, { ...reference, id: 'duplicate-view', file: noteRel, subpath: '#Summary' })
+  cv.nodes.push({ id: 'obsidian-file', type: 'file', file: 'notes/long-gone.md', x: 1200, y: 900, width: 200, height: 132 })
   cv.nodes.find((n) => n.id === cvNote.id).file = 'pelota/' + noteRel
-  cv.edges = [{ id: 'obsidian-edge', fromNode: 'obsidian-text', toNode: cvNote.id }]
+  cv.edges = [arrow, { id: 'obsidian-edge', fromNode: 'obsidian-text', toNode: cvNote.id }]
   writeFileSync(canvasFile, JSON.stringify(cv, null, '\t'))
   const others = diskNodes().filter((n) => n.parentId === 'site' && n.id !== cvNote.id).map((n) => [n.id, n.position.x, n.position.y])
   check(
@@ -469,9 +491,17 @@ try {
   check(await until(() => { const c = readCanvas(); return c.nodes.some((n) => n.id === 'obsidian-text') && c.edges.some((e) => e.id === 'obsidian-edge') && c.nodes[0].x === cv.nodes[0].x }), "a later save keeps the text card, the arrow and the board's place from the other app")
   // Put the post-it back, so the tests below find their cards where they expect.
   const back = readCanvas()
+  const converted = back.nodes.find(n => n.id === 'obsidian-text')
+  check(converted?.type === 'file' && converted.file.startsWith('notes/') && converted.text === undefined &&
+    readFileSync(join(REPO, 'pelota', converted.file), 'utf8').trim() === 'Added in Obsidian' &&
+    await until(() => page.locator('.idea', { hasText: 'Added in Obsidian' }).count().then(count => count === 1)),
+    'a new Obsidian text card becomes one visible Markdown post-it with the same id')
   check(readFileSync(snippet, 'utf8') === '/* customized */' && readFileSync(appearance, 'utf8') === '{"enabledCssSnippets":["mine"]}', 'saving preserves custom CSS and Obsidian preferences')
+  check(back.nodes.some((n) => JSON.stringify(n) === JSON.stringify(reference)) &&
+    back.nodes.some((n) => n.id === 'duplicate-view' && n.subpath === '#Summary') &&
+    back.edges.some((e) => JSON.stringify(e) === JSON.stringify(arrow)), 'Obsidian references, arrows and alternate views of a note survive a Pelota save')
   check(back.nodes.filter((n) => n.type === 'group').length === 2 && back.nodes.some((n) => n.id === customGroup) &&
-    back.nodes.some((n) => n.id === cvNote.id && n.file === noteRel), 'legacy paths and stale frames migrate while custom UUID groups survive')
+    back.nodes.some((n) => n.id === cvNote.id && n.file === noteRel) && !back.nodes.some((n) => n.id === 'obsidian-file'), 'legacy paths and stale frames migrate, a file node for no card goes, and custom UUID groups survive')
   back.nodes = back.nodes.map((n) => (n.id === cvNote.id ? { ...n, x: back.nodes[0].x + diskNote.position.x, y: back.nodes[0].y + diskNote.position.y } : n))
   writeFileSync(canvasFile, JSON.stringify(back, null, '\t'))
   await until(() => diskNodes().find((m) => m.id === cvNote.id)?.position.x === diskNote.position.x)
@@ -1605,6 +1635,36 @@ try {
   const talk = diskNodes().find((n) => n.data.kind === 'conversation')
   const talkText = readFileSync(join(PICKED, 'pelota', 'conversations', talk.data.name), 'utf8')
   check(talk.parentId === 'app' && talkText.includes('**You:** Add Sign in with Apple') && talkText.includes('Edit: app/login.tsx') && !talkText.includes('private'), 'as readable text: what was said and what was done, no hidden thinking')
+  {
+    const openTalk = () => page.evaluate(id => window.primerStore.getState().setOpenFile(id), talk.id)
+    const docView = () => page.evaluate(() => localStorage.getItem('pelota.markdownView'))
+    const originalView = await docView()
+    await openTalk()
+    await page.locator('.doc-preview strong').first().waitFor()
+    check(await page.locator('.doc-preview strong', { hasText: 'You:' }).count() > 0 &&
+      !await page.locator('.doc-preview').evaluate(el => el.isContentEditable), 'conversations default to read-only Preview with formatted speakers')
+    if (process.env.PELOTA_TALK_SHOTS) {
+      for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme })
+        await page.locator('.modal.doc').screenshot({ path: process.env.PELOTA_TALK_SHOTS + '-' + colorScheme + '.png' })
+      }
+      await page.emulateMedia({ colorScheme: null })
+    }
+    await page.getByRole('button', { name: 'Source', exact: true }).click()
+    const source = page.locator('.doc-editor')
+    check(await source.inputValue() === talkText && !await source.isEditable(), 'conversation Source shows the exact read-only transcript')
+    await page.keyboard.press('Escape')
+    await source.waitFor({ state: 'detached' })
+    await openTalk()
+    check(await until(async () => await source.isVisible() && await source.inputValue() === talkText) &&
+      await docView() === originalView, 'conversation view is remembered separately from document view')
+    await page.getByRole('button', { name: 'Preview', exact: true }).click()
+    await page.locator('.doc-preview').waitFor()
+    await page.keyboard.press('Escape')
+    await source.waitFor({ state: 'detached' })
+    check(await docView() === originalView && readFileSync(join(PICKED, 'pelota', 'conversations', talk.data.name), 'utf8') === talkText,
+      'switching conversation views leaves the transcript and document preference intact')
+  }
   spawnSync('node', ['server/session-end.ts'], { env, input: JSON.stringify({ transcript_path: transcript, cwd: PICKED, session_id: 'sess-1' }) })
   check(diskNodes().filter((n) => n.data.kind === 'conversation').length === 1, 'a resumed session updates its file instead of adding another')
   check((await call('get_board', { board: 'app' })).text.includes('## Past conversations'), 'agents see past conversations listed in the box')

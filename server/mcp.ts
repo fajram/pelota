@@ -51,7 +51,7 @@ const server = new McpServer(
       `Keep boards small enough to read at a glance. When get_board says a board needs tidying (more than ${TIDY_OVER} post-its, or ones unchanged for ${STALE_DAYS} days), call tidy_board and clean it up as part of your update. Don't rearrange the cards unless the person asks: they may have placed them on purpose.`,
       'Look at the board\'s images and sketches when they matter to the task (read_file, or open the path). Past conversations are saved as files: read one only when you need its detail.',
       'Some boards have headings (sections like Todo, In progress, Done); get_board lists post-its under them. Keep post-its under the right one: pass add_note the heading a new post-it belongs under, and move_note one when its work starts or finishes. Add headings (add_heading) only when the person asks for sections.',
-      'To show a structure (architecture, a flow, states), write a Mermaid diagram into a board file (write_file, a .mmd file or a ```mermaid block in Markdown): its card draws it.',
+      'To show a structure (architecture, a flow, states), use write_file with a Markdown (.md) file containing a fenced ```mermaid block so Pelota and Obsidian can both draw it.',
     ].join('\n'),
   },
 )
