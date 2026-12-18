@@ -8,6 +8,7 @@ import type { Board, PrimerState } from '../src/model.ts'
 import { assemble, fromOldState, hasBoard, locsOf, move, moveBoard, persist, renameWaiting, type Cache, type Index } from './folders.ts'
 import { PrimerError } from './errors.ts'
 import { pelotaHome } from './home.ts'
+import { linkKey } from './lineLinks.ts'
 import { rememberRefs } from './refs.ts'
 import { migrateLogs } from './ops.ts'
 
@@ -64,6 +65,9 @@ const readCache = (): Cache => {
   const c = readJson(cacheFile()) as Cache | null
   return c && typeof c.boxes === 'object' ? c : { boxes: {} }
 }
+
+export const lineAnchor = (box: string, note: string, value: string) =>
+  readCache().boxes[box]?.lineLinks?.[linkKey(note, value)]
 
 /** A fresh install: one empty canvas. The welcome screen makes the first board from a project. */
 const seedIndex = (): Index => ({ format: 2, version: 1, canvases: [{ id: 'board-1', name: 'Canvas #1', boxes: [] }] })

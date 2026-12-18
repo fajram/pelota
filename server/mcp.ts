@@ -37,6 +37,8 @@ import {
   updateNote,
 } from './ops.ts'
 
+// Each stdio connection remembers the last wording this agent actually saw.
+const seenNotes = new Map<string, string>()
 const server = new McpServer(
   { name: 'pelota', version: '0.1.30' },
   {
@@ -148,6 +150,7 @@ server.registerTool(
           if (last?.type === 'text') last.text += `\n\n${line}`
           else content.push({ type: 'text', text: line })
         }
+        if (n.type === 'idea') seenNotes.set(n.id, n.data.text)
         if (n.type === 'idea') add(`Post-it${n.data.pinned ? ' (pinned)' : ''}: ${n.data.text}`)
         if (n.type === 'heading') add(`Heading: ${n.data.text}`)
         if (n.type === 'source') add(n.data.kind === 'link' ? n.data.url : `MCP server: ${n.data.name} ${n.data.url}`)
@@ -208,6 +211,7 @@ server.registerTool(
     // Who's working in its folder now, and what they changed (from the session hooks)
     const others = workingHere(ref.box.data.folder)
     const board = boxMarkdown(state, ref)
+    for (const n of childrenOf(ref.board, ref.box.id)) if (n.type === 'idea') seenNotes.set(n.id, n.data.text)
     let since = ''
     if (clientName() === 'OpenCode' && !openCodeBoards.has(ref.box.id)) {
       openCodeBoards.add(ref.box.id)
@@ -242,6 +246,7 @@ server.registerTool(
   tool(({ board: box, text: note, heading, near, agent }: { board: string; text: string; heading?: string; near?: string; agent?: string }) => {
     const { result } = mutate((s) => addNote(s, box, note, agent || clientName(), heading, near))
     boardRead(clientName(), result.ref)
+    seenNotes.set(result.id, note)
     if (result.existed) return `This post-it already exists on "${result.ref.box.data.title}" (id ${result.id}).`
     return `Added a post-it to "${result.ref.box.data.title}"${result.heading ? `, under "${result.heading}"` : ''} (id ${result.id}).`
   }),
@@ -285,7 +290,8 @@ server.registerTool(
     inputSchema: { id: z.string(), text: noteText, agent: byArg },
   },
   tool(({ id, text: note, agent }: { id: string; text: string; agent?: string }) => {
-    mutate((s) => updateNote(s, id, note, agent || clientName()))
+    mutate((s) => updateNote(s, id, note, agent || clientName(), seenNotes.get(id)))
+    seenNotes.set(id, note)
     return 'Updated the post-it.'
   }),
 )

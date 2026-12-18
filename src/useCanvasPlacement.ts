@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useReactFlow, type XYPosition, type ReactFlowInstance } from '@xyflow/react'
 import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, useStore } from './store'
 import { addFile, dropFolder } from './sync'
-import type { AppNode, PrimerNode } from './types'
+import type { AppNode } from './types'
 
 const NO_BOARD = 'Cards live on a board: add one first (B)'
 const TEXT_FILE = /\.(md|markdown|txt|text|json|csv|tsv|ya?ml|toml|xml|html?|css|js|jsx|ts|tsx|py|rb|go|rs|swift|kt|java|c|h|cpp|sh|sql|log)$/i
@@ -59,10 +59,12 @@ function createPlacement({ screenToFlowPosition, getInternalNode }: Pick<ReactFl
 
   /** The box at a canvas point, if any (topmost first). */
   function boxAt(cx: number, cy: number) {
-    const boxes = useStore.getState().nodes.filter((n): n is PrimerNode => n.type === 'primer')
-    for (let i = boxes.length - 1; i >= 0; i--) {
-      const b = boxRect(boxes[i]!.id)
-      if (b && cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h) return boxes[i]!
+    const { nodes } = useStore.getState()
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const node = nodes[i]!
+      if (node.type !== 'primer') continue
+      const b = boxRect(node.id)
+      if (b && cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h) return node
     }
     return null
   }

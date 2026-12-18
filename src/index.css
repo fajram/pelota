@@ -27,7 +27,7 @@
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --font-ui: 'Familjen Grotesk Variable', 'DM Sans Variable', 'Inter Variable', system-ui, -apple-system, sans-serif;
   --font-draw: 'Shantell Sans', 'Inter Variable', system-ui, sans-serif;
-  --font-mono: var(--font-ui); /* no mono: paths, AGENTS.md and the editor use the UI face too */
+  --font-mono: var(--font-ui);
 
   font-family: var(--font-ui);
   letter-spacing: 0;
@@ -63,6 +63,9 @@
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
 button, input, textarea { font: inherit; letter-spacing: inherit; color: inherit; }
+[data-pelota-mac] :is(input, textarea, [contenteditable]) {
+  caret-color: color-mix(in srgb, currentColor 65%, transparent);
+}
 /* Handwriting keeps its own spacing. */
 .idea { letter-spacing: 0; }
 button { cursor: pointer; }
@@ -607,7 +610,17 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
   font-weight: 600;
   outline: 0;
 }
-.file-title:hover:not(:focus) { background: var(--hover); }
+.modal:not(:has(.doc-views)) .file-title:hover:not(:focus) { background: var(--hover); }
+@font-face {
+  font-family: "Commit Mono";
+  src: url("/commit-mono/CommitMono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+.modal:has(.doc-views) .doc-editor {
+  font: 400 14px/1.5 "Commit Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  letter-spacing: normal;
+}
 .modal.doc.is-image { height: auto; max-height: calc(100vh - 64px); }
 .annotation-bar { align-items: center; flex-wrap: wrap; gap: 6px; }
 .annotation-bar .file-title { flex: 1; }

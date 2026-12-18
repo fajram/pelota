@@ -257,8 +257,13 @@ export const useStore = create<Store>()((set, get) => ({
     const before = get().nodes
     let nodes = changes.applyTo(before)
     // A card inside a box got its size (new or edited): make sure the box still fits it.
-    const resized = changes.getByType('dimensions').map((c) => nodes.find((n) => n.id === c.id)?.parentId)
-    if (resized.some(Boolean)) nodes = fitBoxes(nodes, resized.filter((id): id is string => !!id), get().editingId)
+    const dimensions = changes.getByType('dimensions')
+    if (dimensions.length) {
+      const resized = new Set(dimensions.map(c => c.id))
+      const parents = new Set<string>()
+      for (const n of nodes) if (n.parentId && resized.has(n.id)) parents.add(n.parentId)
+      if (parents.size) nodes = fitBoxes(nodes, parents, get().editingId)
+    }
     const removed = changes.getByType('remove').length
     // A deleted board takes all its cards, AGENTS.md too: React Flow skips undeletable ones,
     // which would leave it behind with no board. (Its file stays in the folder.)

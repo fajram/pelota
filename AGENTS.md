@@ -58,8 +58,16 @@ no content (see Storage). It has:
 2. **Post-its** (`type: 'idea'`): `pelota/notes/<slug>.md`, plain text, with
    front matter `by`/`at` when an agent signed one; an edit by the person
    clears it. The file name is chosen once (from the first words) and kept.
+   Pending post-it text stays in localStorage until the file save is confirmed
+   (src/drafts.ts). On startup, Web Locks keep live windows' drafts separate.
+   Abandoned drafts use the normal patch path so concurrent edits keep both
+   versions. Recovery is best effort and requires local storage and Web Locks.
    Post-its link exact board filenames first. Other paths like `src/App.tsx:42`
    are clickable only if the file exists inside the project (`/api/links`).
+   On save, line links keep fingerprints of the file, line and neighbors in
+   local cache.json only (server/lineLinks.ts). When clicked, a verified match
+   follows moved code. Missing or ambiguous matches open the file with a
+   warning. The original Markdown stays intact.
    While editing, ⌘K inserts a Markdown link to a card, file or website.
    Card and file links are relative to `pelota/notes/`. Plain HTTP(S) URLs
    are clickable. GitHub PRs and issues show compact labels on the canvas.

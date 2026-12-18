@@ -3,6 +3,7 @@
 // - changes from agents, Finder and editors are pushed by the server (/api/events) and appear at
 //   once; polling is only the fallback while that stream is down.
 import { nextBoardName, storedFields, type PrimerState, type StoredNode } from './model'
+import { confirmDrafts, recoverDrafts, trackDraft } from './drafts'
 import { LAYER_BAND, useStore } from './store'
 import type { AppNode } from './types'
 
@@ -22,6 +23,7 @@ let version = 0
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let inflight: Promise<void> | null = null
 let applyingRemote = false
+let saveFailed = false
 /** A board shown for the first time starts with everything seen. */
 function seeNewBoards() {
   const s = useStore.getState()
@@ -36,6 +38,11 @@ function seeFile(id: string) {
 
 /** The person's own canvas edits are seen: cards changed, removed or moved to another board. */
 function seeOwnEdits(nodes: AppNode[], prev: AppNode[]) {
+  // Moving, measuring and selecting cards leave their contents untouched.
+  if (nodes.length === prev.length && nodes.every((n, i) => {
+    const old = prev[i]!
+    return n === old || (n.id === old.id && n.data === old.data && n.parentId === old.parentId)
+  })) return
   const before = new Map(prev.map((n) => [n.id, n]))
   const byBox = new Map<string, string[]>()
   const add = (box: string | undefined, id: string) => box && byBox.set(box, [...(byBox.get(box) ?? []), id])
@@ -67,12 +74,16 @@ const sameButEdited = (a: string, b: string) => {
 export const NOT_RUNNING = "Pelota isn't running. Start it again with npx pelota, and your changes will save."
 
 export async function api<T>(path: string, body?: unknown): Promise<T> {
+  const payload = body === undefined ? undefined : JSON.stringify(body)
   let res: Response
   try {
     res = await fetch(`/api${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: payload,
+      // Let a final small patch finish across a browser reload. Leave room
+      // in the browser's 64 KiB keepalive budget for the selection beacon.
+      keepalive: path === '/patch' && !!payload && payload.length < 16000,
     })
   } catch {
     throw new Error(NOT_RUNNING) // a network error: nothing is listening
@@ -165,7 +176,14 @@ function applyBoard(state: PrimerState & { file?: string; root?: string }, board
   })
   applyingRemote = false
   seeNewBoards()
+  // An incoming edit was deliberately hidden under the cursor. Keep comparing
+  // against what the person actually saw until they save or leave the field.
+  const base = editing?.type === 'idea' ? synced.get(editing.id) : undefined
   synced = new Map(board.nodes.map((n) => [n.id, json(n)]))
+  if (editing && base && synced.get(editing.id) !== base) {
+    synced.set(editing.id, base)
+    refreshAfterSave = true
+  }
   version = state.version
   localStorage.setItem(LAST_BOARD_KEY, board.id)
 }
@@ -176,11 +194,12 @@ let refreshAfterSave = false
 let wantedBoard = ''
 /** Reload from the server. Only the latest call applies, so a slow refresh can't undo a board switch. */
 async function refresh(boardId?: string) {
+  if (saveFailed) return
   if (boardId) wantedBoard = boardId
   const seq = ++refreshSeq
   const edits = localEdits
   const state = await api<PrimerState & { file: string; root: string }>('/state')
-  if (seq !== refreshSeq) return
+  if (seq !== refreshSeq || saveFailed) return
   // The person changed something meanwhile (an Undo, a move): their pending save refreshes again.
   if (edits !== localEdits && !boardId) return
   refreshAfterSave = false
@@ -198,18 +217,27 @@ export function flush(): Promise<void> {
   const ids = new Set(nodes.map((n) => n.id))
   const removes = [...synced.keys()].filter((id) => !ids.has(id))
   if (!upserts.length && !removes.length) {
+    saveFailed = false
     if (refreshAfterSave || announced > version) return refresh()
     return Promise.resolve()
   }
 
   const editsAtSave = localEdits
-  inflight = api<{ version: number; copies?: StoredNode[] }>('/patch', { boardId, upserts, removes })
+  const bases: Record<string, string> = Object.create(null)
+  for (const n of upserts) {
+    const prior = synced.get(n.id)
+    if (n.type === 'idea' && prior) bases[n.id] = JSON.parse(prior).data.text
+  }
+  inflight = api<{ version: number; copies?: StoredNode[]; diverged?: boolean }>('/patch', { boardId, upserts, removes, bases })
     .then(async (res) => {
       const editedMeanwhile = editsAtSave !== localEdits
       const confirmed = new Set(res.copies?.map((n) => n.id))
       if (upserts.some((n) => n.type === 'file' && n.data.copyFrom && !confirmed.has(n.id))) {
         throw new Error('Pelota did not confirm the file copies. Restart the server and try again.')
       }
+      if (saveFailed) useStore.setState({ offline: false })
+      saveFailed = false
+      confirmDrafts(upserts)
       for (const n of upserts) synced.set(n.id, JSON.stringify(n))
       // Keep the server-assigned filenames in existing undo steps, without adding
       // a duplicate to steps before the paste or reviving one already undone.
@@ -229,10 +257,11 @@ export function flush(): Promise<void> {
       // renamed with its title): show that.
       // An Undo or another paste may already be queued, even when its timer has
       // fired and is waiting for this request. Don't reload over those changes.
-      if (missed || upserts.some((n) => n.type === 'primer')) refreshAfterSave = true
+      if (missed || res.diverged || upserts.some((n) => n.type === 'primer')) refreshAfterSave = true
       if (refreshAfterSave && !editedMeanwhile) await refresh()
     })
     .catch((e: unknown) => {
+      saveFailed = true
       useStore.setState({ offline: true })
       const message = e instanceof Error ? e.message : 'error'
       useStore.getState().showToast(message === NOT_RUNNING ? message : `Couldn't save: ${message}`, { tone: 'error' })
@@ -250,6 +279,7 @@ async function poll() {
     const wasLive = live
     const { version: v } = await api<{ version: number }>('/version')
     // With the stream up, its own reconnecting says the server is back; this look is only for versions
+    if (saveFailed && !saveTimer && !inflight) return flush()
     if (!wasLive && useStore.getState().offline) useStore.setState({ offline: false })
     announced = Math.max(announced, v) // a save that's pending picks it up when it finishes
     if (v > version && !saveTimer && !inflight) await refresh()
@@ -265,7 +295,7 @@ function listen() {
   const events = new EventSource('/api/events')
   events.onopen = () => {
     live = true
-    if (useStore.getState().offline) useStore.setState({ offline: false })
+    if (!saveFailed && useStore.getState().offline) useStore.setState({ offline: false })
   }
   events.onmessage = (e) => {
     const v = (JSON.parse(e.data as string) as { version: number }).version
@@ -278,7 +308,9 @@ function listen() {
 }
 
 export async function startSync() {
-  const state = await api<PrimerState & { file: string; root: string }>('/state')
+  const load = () => api<PrimerState & { file: string; root: string }>('/state')
+  let state = await load()
+  if (await recoverDrafts(state, patch => api('/patch', patch))) state = await load()
   const last = localStorage.getItem(LAST_BOARD_KEY)
   wantedBoard = state.boards.some((b) => b.id === last) ? last! : state.boards[0]!.id
   applyBoard(state, wantedBoard)
@@ -313,7 +345,9 @@ export async function startSync() {
   })
   addEventListener('pageshow', publishSelection)
   useStore.subscribe((s, prev) => {
+    if (prev.editingId && !s.editingId && refreshAfterSave && !applyingRemote) void flush()
     if (s.nodes === prev.nodes || applyingRemote || !s.loaded) return
+    trackDraft(s.nodes, s.editingId, synced)
     localEdits++
     seeOwnEdits(s.nodes, prev.nodes)
     seeNewBoards()
@@ -324,6 +358,8 @@ export async function startSync() {
     saveTimer = setTimeout(() => void flush(), SAVE_DELAY_MS)
   })
   listen()
+  // WebKit can suspend the event stream while the Mac sleeps or the window is hidden.
+  window.addEventListener('pelota-resume', () => void poll())
   // With the stream up, still look now and then: a version it never announced would otherwise wait for a reload
   let ticks = 0
   setInterval(() => {
@@ -345,6 +381,7 @@ export async function startSync() {
 
 export async function switchBoard(id: string) {
   await flush()
+  if (saveFailed) return
   useStore.setState({ editingId: null, openFileId: null, tool: 'select', toast: null })
   await refresh(id)
 }
@@ -371,6 +408,7 @@ export async function openProject(folder: string) {
 
 export async function newBoard() {
   await flush()
+  if (saveFailed) return
   const id = crypto.randomUUID()
   await api('/boards', { op: 'create', id, name: nextBoardName(useStore.getState().boards) })
   useStore.setState({ freshBoardId: id })
@@ -447,7 +485,8 @@ export async function trySample(at: { x: number; y: number }) {
 
 export async function openEditor(target: { box: string; editor?: 'VS Code' | 'Cursor' } | { note: string; value: string }) {
   await flush()
-  await api('/editor', target)
+  const { uncertain } = await api<{ uncertain?: boolean }>('/editor', target)
+  if (uncertain) useStore.getState().showToast('This code may have moved. Opened the file instead.')
 }
 
 export const revealFolder = (box: string) => api('/box', { op: 'reveal-folder', box })

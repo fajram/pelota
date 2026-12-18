@@ -7,11 +7,12 @@ import { parse, type ParseError } from 'jsonc-parser'
 import { execFile } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { basename, join, relative, resolve, sep } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { allBoxes, boxSources, childrenOf, type BoxRef, type Source } from '../src/model.ts'
 import { agentProblem, claudeConnected, codexConnected, codexHookTrusted, connectAgent, refreshClaudePlugin } from './connect.ts'
 import { sessionDevices, type Running } from './running.ts'
+import { projectFile, resolveLine, type Anchor } from './lineLinks.ts'
 import { editorAccess } from './editorAccess.ts'
 import { stableCopy } from './login.ts'
 import { mutate, readState, setFolder } from './db.ts'
@@ -175,16 +176,6 @@ export async function revealFile(path: string) {
   if (!(await run('open', ['-R', path])).ok) throw new PrimerError(`Couldn't show ${path} in Finder.`)
 }
 
-export function projectFile(root: string, name: string) {
-  try {
-    const target = realpathSync(resolve(root, name))
-    const rel = relative(root, target)
-    if (rel !== '..' && !rel.startsWith('..' + sep) && statSync(target).isFile()) return target
-  } catch {
-    // A missing or unreadable reference stays plain text.
-  }
-}
-
 const editors = { 'VS Code': ['Visual Studio Code', 'code'], Cursor: ['Cursor', 'cursor'] } as const
 type Editor = keyof typeof editors
 
@@ -266,13 +257,16 @@ export async function connectEditor(editor: Editor) {
 }
 
 /** Use the app's bundled CLI so no shell integration or extension is needed. */
-export async function openEditor(folder: string, ref?: { file: string; line?: number }, selected?: Editor) {
+export async function openEditor(folder: string, ref?: { file: string; line?: number; anchor?: Anchor | null }, selected?: Editor) {
   const root = realpathSync(folder)
   let args = [root]
+  let uncertain = false
   if (ref) {
     const target = projectFile(root, ref.file)
     if (!target) throw new PrimerError("Can't open this file. Choose a file inside this project.")
-    args = ref.line ? ['--goto', `${target}:${ref.line}`] : [target]
+    const line = ref.line && resolveLine(target, ref.line, ref.anchor)
+    uncertain = !!ref.line && !line
+    args = line ? ['--goto', `${target}:${line}`] : [target]
   }
 
   const preferCursor = /(?:^|\/)cursor(?:\s|$)/i.test(process.env.VISUAL || process.env.EDITOR || '')
@@ -281,9 +275,9 @@ export async function openEditor(folder: string, ref?: { file: string; line?: nu
   for (const editor of order) {
     const app = await editorApp(editor)
     if (!app) continue
-    if (log) return appendFileSync(log, `editor ${JSON.stringify([app.bin, ...args])}\n`)
-    if ((await run(app.cli, args)).ok) return
-    throw new PrimerError(`Couldn't open ${app.label}. Try opening it from Applications.`)
+    if (log) appendFileSync(log, `editor ${JSON.stringify([app.bin, ...args])}\n`)
+    else if (!(await run(app.cli, args)).ok) throw new PrimerError(`Couldn't open ${app.label}. Try opening it from Applications.`)
+    return { uncertain }
   }
   throw new PrimerError('Install VS Code or Grok Build in Applications to open this in an editor.')
 }

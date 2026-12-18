@@ -34,6 +34,8 @@ import { lastCard } from './seen'
 import type { AppNode } from './types'
 
 const nodeTypes: NodeTypes = { idea: IdeaNode, source: SourceNode, primer: PrimerNode, file: FileNode, drawing: DrawingNode, heading: HeadingNode }
+// React Flow reconfigures gesture handlers when this array changes.
+const PAN_BUTTONS = [1, 2]
 const TOAST_MS = 5000
 
 /** Where the top bar (canvas switcher and toolbar) ends, with a little air below it. */
@@ -153,23 +155,26 @@ function Board() {
 
   const emptyCanvas = useRef<string | null>(null)
   useEffect(() => {
-    if (nodes.length === 0) {
+    if (!nodes.length) {
       emptyCanvas.current = viewKey
-    } else if (emptyCanvas.current === viewKey && measured && !destination) {
-      emptyCanvas.current = null
-      requestAnimationFrame(
-        () =>
-          void fitView({ padding: 0.3, maxZoom: 1 }).then(() => {
-            // The sample board's banner sits above it: on a short window, keep it clear of the top bar
-            const tip = document.querySelector('.sample-tip')?.getBoundingClientRect()
-            const under = tip ? TOP_BAR - tip.top : 0
-            if (under > 0) {
-              const v = getViewport()
-              void setViewport({ ...v, y: v.y + under })
-            }
-          }),
-      )
+      return
     }
+    // A pending editor handoff takes precedence over fitting the whole board.
+    if (destination) emptyCanvas.current = null
+    if (emptyCanvas.current !== viewKey || !measured) return
+    const frame = requestAnimationFrame(() => {
+      emptyCanvas.current = null
+      void fitView({ padding: 0.3, maxZoom: 1 }).then(() => {
+        // Keep the sample banner clear of the top bar on short windows.
+        const tip = document.querySelector('.sample-tip')?.getBoundingClientRect()
+        const under = tip ? TOP_BAR - tip.top : 0
+        if (under > 0) {
+          const v = getViewport()
+          void setViewport({ ...v, y: v.y + under })
+        }
+      })
+    })
+    return () => cancelAnimationFrame(frame)
   }, [nodes.length, measured, fitView, getViewport, setViewport, viewKey, destination])
 
   const placement = useCanvasPlacement()
@@ -241,7 +246,7 @@ function Board() {
         panOnScroll
         panOnScrollSpeed={1}
         selectionOnDrag
-        panOnDrag={[1, 2]}
+        panOnDrag={PAN_BUTTONS}
         deleteKeyCode={['Backspace', 'Delete']}
         minZoom={0.2}
         maxZoom={1} // 100% at most: cards are made for their real size

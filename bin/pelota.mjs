@@ -4,7 +4,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, watch, writeFileSync } from "node:fs";
+import { accessSync, appendFileSync, chmodSync, closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -1036,6 +1036,7 @@ function datetime(args) {
 	return new RegExp(`^${dateSource}T(?:${timeRegex})$`);
 }
 const anyString = /^[\s\S]{0,}$/;
+const integer = /^-?\d+$/;
 const number$1 = /^-?\d+(?:\.\d+)?$/;
 const boolean$1 = /^(?:true|false)$/i;
 const lowercase = /^[^A-Z]*$/;
@@ -2441,6 +2442,138 @@ function handleIntersectionResults(result, left, right) {
 	result.value = merged.data;
 	return result;
 }
+const $ZodRecord = /*@__PURE__*/ $constructor("$ZodRecord", (inst, def) => {
+	$ZodType.init(inst, def);
+	const memo = globalConfig.memoizer;
+	memo?.attach(inst);
+	inst._zod.parse = (payload, ctx) => {
+		const input = payload.value;
+		if (!isPlainObject(input)) {
+			payload.issues.push({
+				expected: "record",
+				code: "invalid_type",
+				input,
+				inst
+			});
+			return payload;
+		}
+		const proms = [];
+		const values = def.keyType._zod.values;
+		if (values && !def.partial) {
+			payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+			const recordKeys = /* @__PURE__ */ new Set();
+			for (const key of values) if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
+				recordKeys.add(typeof key === "number" ? key.toString() : key);
+				if (key === "__proto__") continue;
+				const keyResult = def.keyType._zod.run({
+					value: key,
+					issues: []
+				}, ctx);
+				if (keyResult instanceof Promise) throw new Error("Async schemas not supported in object keys currently");
+				if (keyResult.issues.length) {
+					payload.issues.push({
+						code: "invalid_key",
+						origin: "record",
+						issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+						input: key,
+						path: [key],
+						inst
+					});
+					continue;
+				}
+				const outKey = keyResult.value;
+				if (outKey === "__proto__") continue;
+				const result = def.valueType._zod.run({
+					value: input[key],
+					issues: []
+				}, ctx);
+				if (result instanceof Promise) proms.push(result.then((result) => {
+					if (result.issues.length) payload.issues.push(...prefixIssues(key, result.issues));
+					payload.value[outKey] = result.value;
+				}));
+				else {
+					if (result.issues.length) payload.issues.push(...prefixIssues(key, result.issues));
+					payload.value[outKey] = result.value;
+				}
+			}
+			let unrecognized;
+			for (const key in input) if (!recordKeys.has(key)) {
+				if (def.mode === "loose") {
+					if (key === "__proto__") continue;
+					payload.value[key] = input[key];
+				} else {
+					unrecognized = unrecognized ?? [];
+					unrecognized.push(key);
+				}
+			}
+			if (unrecognized && unrecognized.length > 0) payload.issues.push({
+				code: "unrecognized_keys",
+				input,
+				inst,
+				keys: unrecognized,
+				continue: true
+			});
+		} else {
+			payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+			let unrecognized;
+			for (const key of Reflect.ownKeys(input)) {
+				if (key === "__proto__") continue;
+				if (!Object.prototype.propertyIsEnumerable.call(input, key)) continue;
+				let keyResult = def.keyType._zod.run({
+					value: key,
+					issues: []
+				}, ctx);
+				if (keyResult instanceof Promise) throw new Error("Async schemas not supported in object keys currently");
+				if (typeof key === "string" && number$1.test(key) && keyResult.issues.length) {
+					const retryResult = def.keyType._zod.run({
+						value: Number(key),
+						issues: []
+					}, ctx);
+					if (retryResult instanceof Promise) throw new Error("Async schemas not supported in object keys currently");
+					if (retryResult.issues.length === 0) keyResult = retryResult;
+				}
+				if (keyResult.issues.length) {
+					if (def.mode === "loose") payload.value[key] = input[key];
+					else if (values) {
+						unrecognized = unrecognized ?? [];
+						unrecognized.push(key);
+					} else payload.issues.push({
+						code: "invalid_key",
+						origin: "record",
+						issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+						input: key,
+						path: [key],
+						inst
+					});
+					continue;
+				}
+				const outKey = keyResult.value;
+				if (outKey === "__proto__") continue;
+				const result = def.valueType._zod.run({
+					value: input[key],
+					issues: []
+				}, ctx);
+				if (result instanceof Promise) proms.push(result.then((result) => {
+					if (result.issues.length) payload.issues.push(...prefixIssues(key, result.issues));
+					payload.value[outKey] = result.value;
+				}));
+				else {
+					if (result.issues.length) payload.issues.push(...prefixIssues(key, result.issues));
+					payload.value[outKey] = result.value;
+				}
+			}
+			if (unrecognized && unrecognized.length > 0) payload.issues.push({
+				code: "unrecognized_keys",
+				input,
+				inst,
+				keys: unrecognized,
+				continue: true
+			});
+		}
+		if (proms.length) return Promise.all(proms).then(() => payload);
+		return payload;
+	};
+});
 const $ZodEnum = /*@__PURE__*/ $constructor("$ZodEnum", (inst, def) => {
 	$ZodType.init(inst, def);
 	const values = getEnumValues(def.entries);
@@ -4331,6 +4464,107 @@ const intersectionProcessor = (schema, ctx, json, params) => {
 	json.allOf = allOf;
 	ctx.intersections.push(allOf);
 };
+/** JSON object keys are always strings, so a numeric record key schema is re-expressed over the
+* numeric-string form the record parser matches. Deferred to `finalize`, after the flatten: a key
+* behind a wrapper only carries its own `type` before then, and a union key only has its branches.
+*
+* A numeric bound cannot apply to a property name, so `minimum` and its siblings are dropped rather
+* than carried over: keeping them beside `type: "string"` reproduces the match-nothing schema this
+* exists to fix. A key that carries one therefore emits wider than the record parses — `z.record(z.number().min(5), V)`
+* accepts `"3"` — which is the deliberate trade, since throwing on it would reject an ordinary schema
+* outright. */
+function stringifyKeyNames(bySchema, json, visited) {
+	if (json.$ref) {
+		if (visited.has(json)) return json;
+		visited.add(json);
+		const def = bySchema.get(json)?.def;
+		if (!def) return json;
+		const inlined = stringifyKeyNames(bySchema, def, visited);
+		return inlined === def ? json : inlined;
+	}
+	for (const keyword of ["anyOf", "oneOf"]) {
+		const branches = json[keyword];
+		if (!Array.isArray(branches)) continue;
+		const mapped = branches.map((branch) => stringifyKeyNames(bySchema, branch, visited));
+		if (mapped.some((branch, i) => branch !== branches[i])) json = {
+			...json,
+			[keyword]: mapped
+		};
+	}
+	const types = Array.isArray(json.type) ? json.type : [json.type];
+	const numericType = !types.includes("string") && types.some((t) => t === "number" || t === "integer");
+	const values = json.enum ?? (json.const !== void 0 ? [json.const] : void 0);
+	if (!numericType && !values?.some((v) => typeof v === "number")) return json;
+	const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format, id, ...rest } = json;
+	if (rest.enum) rest.enum = rest.enum.map((v) => typeof v === "number" ? String(v) : v);
+	else if (typeof rest.const === "number") rest.const = String(rest.const);
+	if (!numericType) return rest;
+	rest.type = "string";
+	if (!values) rest.pattern = (types.includes("number") ? number$1 : integer).source;
+	return rest;
+}
+/** Every record of one conversion, so the carriers are found in a single pass rather than once per record. */
+const pendingRecords = /* @__PURE__ */ new WeakMap();
+function rewriteKeyNames(ctx) {
+	const bySchema = /* @__PURE__ */ new Map();
+	for (const entry of ctx.seen.values()) if (entry.def && !bySchema.has(entry.schema)) bySchema.set(entry.schema, entry);
+	const rewrites = /* @__PURE__ */ new Map();
+	for (const record of pendingRecords.get(ctx) ?? []) {
+		const seen = ctx.seen.get(record);
+		const names = (seen?.def ?? seen?.schema)?.propertyNames;
+		if (!names || names === true || rewrites.has(names)) continue;
+		const rewritten = stringifyKeyNames(bySchema, names, /* @__PURE__ */ new Set());
+		if (rewritten !== names) rewrites.set(names, rewritten);
+	}
+	if (!rewrites.size) return;
+	for (const entry of ctx.seen.values()) for (const carrier of [entry.schema, entry.def]) {
+		const rewritten = carrier && rewrites.get(carrier.propertyNames);
+		if (rewritten) carrier.propertyNames = rewritten;
+	}
+}
+const recordProcessor = (schema, ctx, _json, params) => {
+	const json = _json;
+	const def = schema._zod.def;
+	json.type = "object";
+	const keyType = def.keyType;
+	const patterns = aggregateChecks(keyType).patterns;
+	if (def.mode === "loose" && patterns && patterns.size > 0) {
+		const valueSchema = processSchema(def.valueType, ctx, {
+			...params,
+			path: [
+				...params.path,
+				"patternProperties",
+				"*"
+			]
+		});
+		json.patternProperties = {};
+		for (const pattern of patterns) assignProp(json.patternProperties, exactPattern(pattern).source, valueSchema);
+	} else {
+		if (ctx.target === "draft-07" || ctx.target === "draft-2020-12") {
+			json.propertyNames = processSchema(def.keyType, ctx, {
+				...params,
+				path: [...params.path, "propertyNames"]
+			});
+			let pending = pendingRecords.get(ctx);
+			if (!pending) {
+				pending = [];
+				pendingRecords.set(ctx, pending);
+				ctx.deferred.push(() => rewriteKeyNames(ctx));
+			}
+			pending.push(schema);
+		}
+		json.additionalProperties = processSchema(def.valueType, ctx, {
+			...params,
+			path: [...params.path, "additionalProperties"]
+		});
+	}
+	const keyValues = keyType._zod.values;
+	const omittableOnInput = ctx.io === "input" && inputOptin(def.valueType) !== void 0;
+	if (keyValues && !def.partial && !omittableOnInput) {
+		const validKeyValues = [...keyValues].filter((v) => typeof v === "string" || typeof v === "number");
+		if (validKeyValues.length > 0) json.required = validKeyValues.map(String);
+	}
+};
 const nullableProcessor = (schema, ctx, json, params) => {
 	const def = schema._zod.def;
 	const inner = processSchema(def.innerType, ctx, params);
@@ -5117,6 +5351,28 @@ function intersection(left, right) {
 		type: "intersection",
 		left,
 		right
+	});
+}
+const ZodRecord = /*@__PURE__*/ $constructor("ZodRecord", (inst, def) => {
+	_ensureDefaultMemoizer();
+	$ZodRecord.init(inst, def);
+	ZodType.init(inst, def);
+	inst._zod.processJSONSchema = (ctx, json, params) => recordProcessor(inst, ctx, json, params);
+	inst.keyType = def.keyType;
+	inst.valueType = def.valueType;
+});
+function record(keyType, valueType, params) {
+	if (!valueType || !valueType._zod) return new ZodRecord({
+		type: "record",
+		keyType: string(),
+		valueType: keyType,
+		...normalizeParams(valueType)
+	});
+	return new ZodRecord({
+		type: "record",
+		keyType,
+		valueType,
+		...normalizeParams(params)
 	});
 }
 const ZodEnum = /*@__PURE__*/ $constructor("ZodEnum", (inst, def) => {
@@ -6213,6 +6469,97 @@ function place(board, boxId, node, heading, near) {
 	});
 }
 
+// server/lineLinks.ts
+function projectFile(root, name) {
+	try {
+		const target = realpathSync(resolve(root, name));
+		const rel = relative(root, target);
+		if (rel !== ".." && !rel.startsWith(".." + sep) && statSync(target).isFile()) return target;
+	} catch {}
+}
+const digest = (s) => createHash("sha256").update(s).digest("base64url");
+const linkKey = (note, value) => digest(note + "\0" + value);
+function source(path) {
+	try {
+		const st = statSync(path);
+		if (st.size > 1048576) return;
+		const text = readFileSync(path, "utf8");
+		if (text.includes("\0") || text.includes("�")) return;
+		const lines = text.split(/\r\n?|\n/, 50001);
+		if (lines.length <= 5e4) return {
+			modified: Math.floor(st.mtimeMs),
+			fileHash: digest(text),
+			lines: lines.map((s) => s.trim())
+		};
+	} catch {}
+}
+const neighbor = (line) => line ? digest(line) : void 0;
+function capture(src, line, latest) {
+	if (!src || src.modified > latest) return null;
+	const i = line - 1;
+	const { fileHash, lines } = src;
+	const text = lines[i];
+	if (!text) return null;
+	const unique = lines.indexOf(text) === lines.lastIndexOf(text);
+	const distinctContext = unique || !lines.some((s, j) => j !== i && s === text && (!lines[i - 1] || lines[i - 1] === lines[j - 1]) && (!lines[i + 1] || lines[i + 1] === lines[j + 1]));
+	return {
+		fileHash,
+		lineHash: digest(text),
+		length: text.length,
+		before: neighbor(lines[i - 1]),
+		after: neighbor(lines[i + 1]),
+		unique,
+		distinctContext
+	};
+}
+function rememberLines(folder, previous = {}) {
+	const links = {};
+	const files = /* @__PURE__ */ new Map();
+	let budget = 256;
+	function remember(note, text, latest = 1e400) {
+		if (!/:\d/.test(text)) return;
+		for (const { file, line, value } of postItRefs(text)) {
+			if (!file || !line) continue;
+			const key = linkKey(note, value);
+			if (key in links) continue;
+			if (key in previous) {
+				links[key] = previous[key] ?? null;
+				continue;
+			}
+			if (budget-- <= 0) continue;
+			if (!files.has(file)) {
+				if (files.size >= 32) continue;
+				let target;
+				try {
+					target = projectFile(realpathSync(folder), file);
+				} catch {}
+				files.set(file, target ? source(target) : void 0);
+			}
+			links[key] = capture(files.get(file), line, latest);
+		}
+	}
+	return {
+		links,
+		remember
+	};
+}
+function resolveLine(path, line, anchor) {
+	if (!anchor) return;
+	const src = source(path);
+	if (!src) return;
+	if (src.fileHash === anchor.fileHash) return line;
+	const { lines } = src;
+	const matches = [];
+	for (let i = 0; i < lines.length; i++) {
+		const text = lines[i];
+		if (text.length === anchor.length && digest(text) === anchor.lineHash) matches.push(i);
+	}
+	if (anchor.unique && matches.length === 1 && /[\w$]{3}/.test(lines[matches[0]])) return matches[0] + 1;
+	if (!anchor.distinctContext || !anchor.before && !anchor.after) return;
+	const contextual = matches.filter((i) => (!anchor.before || neighbor(lines[i - 1]) === anchor.before) && (!anchor.after || neighbor(lines[i + 1]) === anchor.after));
+	if (contextual.length === 1) return contextual[0] + 1;
+}
+
 // server/refs.ts
 /** JavaScript for Automation: paths → references ("ref"), or references → current paths ("path"). */
 const JXA = `function run(argv) {
@@ -6432,7 +6779,20 @@ function writeIfChanged(abs, bytes) {
 		if (readFileSync(abs).equals(Buffer.from(bytes))) return;
 	} catch {}
 	mkdirSync(dirname(abs), { recursive: true });
-	writeFileSync(abs, bytes);
+	const target = lstatSync(abs, { throwIfNoEntry: false })?.isSymbolicLink() ? realpathSync(abs) : abs;
+	const existing = statSync(target, { throwIfNoEntry: false });
+	if (existing) accessSync(target, constants.W_OK);
+	const tmp = join(dirname(target), `.pelota-${randomUUID()}.tmp`);
+	try {
+		writeFileSync(tmp, bytes, {
+			flag: "wx",
+			mode: existing ? existing.mode & 511 : 438
+		});
+		renameSync(tmp, target);
+	} catch (error) {
+		rmSync(tmp, { force: true });
+		throw error;
+	}
 }
 /** Move a file or folder, across disks too. */
 function move(from, to) {
@@ -6613,7 +6973,7 @@ function archiveCard(folder, rel, now = /* @__PURE__ */ new Date()) {
 	move(join(folder, rel), join(folder, to));
 	const cards = { ...meta.cards };
 	delete cards[rel];
-	writeFileSync(join(folder, META), `${JSON.stringify({
+	writeIfChanged(join(folder, META), `${JSON.stringify({
 		...meta,
 		cards,
 		archived: {
@@ -6676,7 +7036,7 @@ function restoreArchived(folder, file) {
 		archived
 	};
 	if (!Object.keys(archived).length) delete next.archived;
-	writeFileSync(join(folder, META), `${JSON.stringify(next, null, 1)}\n`);
+	writeIfChanged(join(folder, META), `${JSON.stringify(next, null, 1)}\n`);
 	return { rel };
 }
 const weblocFile = (url) => `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n\t<key>URL</key>\n\t<string>${XML(url)}</string>\n</dict>\n</plist>\n`;
@@ -7046,7 +7406,7 @@ function healMerge(folder) {
 	const meta = sides(META);
 	if (meta) {
 		const { ours, theirs } = meta;
-		writeFileSync(meta.abs, metaJson({
+		writeIfChanged(meta.abs, metaJson({
 			title: typeof ours.title === "string" && ours.title || (typeof theirs.title === "string" ? theirs.title : ""),
 			cards: {
 				...ours.cards,
@@ -7079,7 +7439,7 @@ function healMerge(folder) {
 		}
 		const edges = [...Array.isArray(ours.edges) ? ours.edges : []];
 		for (const e of Array.isArray(theirs.edges) ? theirs.edges : []) if (e && !edges.some((o) => o?.id === e.id)) edges.push(e);
-		writeFileSync(canvas.abs, `${JSON.stringify({
+		writeIfChanged(canvas.abs, `${JSON.stringify({
 			...theirs,
 			...ours,
 			nodes,
@@ -7182,6 +7542,19 @@ function canvasPlaces(folder, boxId, title) {
 }
 /** Cards whose size is their own (files, sketches); post-its, links and MCP servers have a fixed one. */
 const sizedRel = (rel) => !/^pelota\/(notes|links|mcp)\//.test(rel);
+function workspaceIdentity(folder) {
+	try {
+		const st = lstatSync(folder);
+		if (st.isDirectory()) return `${st.dev}:${st.ino}:${st.birthtimeMs}`;
+	} catch {}
+}
+function renamedWorkspace(folder, identity) {
+	if (!identity || dirname(folder) !== workspaceRoot()) return;
+	for (const name of list(workspaceRoot())) {
+		const candidate = join(workspaceRoot(), name);
+		if (candidate !== folder && workspaceIdentity(candidate) === identity) return candidate;
+	}
+}
 const boxCache = (cache, id) => cache.boxes[id] ??= {
 	files: {},
 	orphans: [],
@@ -7222,6 +7595,7 @@ function readBox(entry, cache, now) {
 	const there = statOf(folder)?.isDirectory() ?? false;
 	if (there) healMerge(folder);
 	const conflict = there && unreadable(folder);
+	const archived = there ? archivedCount(folder) : 0;
 	const meta = readMeta(folder);
 	const firstRead = !cache.boxes[entry.id]?.seen;
 	const bc = boxCache(cache, entry.id);
@@ -7241,14 +7615,15 @@ function readBox(entry, cache, now) {
 			...conflict ? { conflict: true } : {},
 			...there && !conflict && newer(folder) ? { newer: true } : {},
 			...there && isSample(folder) ? { sample: true } : {},
-			...there && archivedCount(folder) ? { archived: archivedCount(folder) } : {},
+			...archived ? { archived } : {},
 			...inWorkspaces(folder) ? { workspace: true } : {},
 			...entry.agents?.length ? { agents: entry.agents } : {}
 		}
 	};
 	const locs = /* @__PURE__ */ new Map();
-	if (!there) {
-		const went = whereNow(entry.id, folder, trashDir());
+	const hasDirectory = existsSync(join(folder, DIR));
+	if (!there || !hasDirectory && !existsSync(folder)) {
+		const went = renamedWorkspace(folder, bc.workspaceIdentity) ?? whereNow(entry.id, folder, trashDir());
 		if (went && went !== "deleted" && statOf(went)?.isDirectory()) {
 			const r = readBox({
 				...entry,
@@ -7268,7 +7643,7 @@ function readBox(entry, cache, now) {
 			...went === "deleted" || inWorkspaces(folder) ? { gone: true } : {}
 		};
 	}
-	if (!existsSync(join(folder, "pelota"))) {
+	if (!hasDirectory) {
 		if ((bc.seen || Object.keys(bc.files).length > 0) && !tracked(folder)) return {
 			box,
 			kids: [],
@@ -7474,7 +7849,7 @@ function readBox(entry, cache, now) {
 			board.nodes.push(placed);
 			kids.push(placed);
 		}
-		dirty = true;
+		if (hasDirectory || firstRead) dirty = true;
 	}
 	const slots = kids.flatMap((n, i) => n.type === "idea" ? [i] : []);
 	const notes = slots.map((i) => kids[i]).sort((a, b) => edited(a).localeCompare(edited(b)));
@@ -7699,6 +8074,7 @@ function persist(before, after, index, cache, now = Date.now()) {
 				mkdirSync(d.folder, { recursive: true });
 			}
 			const kids = childrenOf(board, box.id);
+			if (cache.boxes[box.id]?.seen && !existsSync(join(d.folder, "pelota")) && kids.every((n) => n.type === "file" && n.data.guide) && tracked(d.folder)) continue;
 			if (!prevFolder.has(box.id) && existsSync(join(d.folder, META))) {
 				if (!kids.length) continue;
 				for (const [id, l] of readBox({
@@ -7747,6 +8123,9 @@ function writeBox(box, board, o) {
 		keepOutByDefault(folder);
 	}
 	const bc = boxCache(o.cache, box.id);
+	if (dirname(folder) === workspaceRoot()) bc.workspaceIdentity ??= workspaceIdentity(folder);
+	else delete bc.workspaceIdentity;
+	const refs = rememberLines(folder, bc.lineLinks);
 	const claimed = new Set([...o.locs.values()].filter((l) => l.box === box.id).map((l) => l.rel));
 	const cards = {};
 	const headings = {};
@@ -7770,6 +8149,7 @@ function writeBox(box, board, o) {
 		}
 		let loc = o.locs.get(kid.id);
 		const prev = o.prevNodes.get(kid.id);
+		const changed = !sameData(prev, kid);
 		if (loc && loc.box !== box.id) {
 			const from = join(o.folderOf(loc.box), loc.rel);
 			const rel = freeRel(folder, loc.rel, claimed);
@@ -7812,8 +8192,8 @@ function writeBox(box, board, o) {
 			}
 			o.locs.set(kid.id, loc);
 			const bytes = cardBytes(kid);
-			if (bytes !== null && !(back && sameData(prev, kid))) writeIfChanged(join(folder, loc.rel), bytes);
-		} else if (!sameData(prev, kid)) {
+			if (bytes !== null && (!back || changed)) writeIfChanged(join(folder, loc.rel), bytes);
+		} else if (changed) {
 			const bytes = cardBytes(kid);
 			if (bytes !== null) writeIfChanged(join(folder, loc.rel), bytes);
 		}
@@ -7836,12 +8216,27 @@ function writeBox(box, board, o) {
 				delete bc.files[previous];
 			}
 		}
+		if (changed || !bc.files[loc.rel]) {
+			const path = join(folder, loc.rel);
+			const st = statOf(path);
+			if (st) bc.files[loc.rel] = {
+				ino: st.ino,
+				size: st.size,
+				mtime: st.mtimeMs,
+				hash: st.size <= 2e7 ? hashOf(path) : void 0
+			};
+		}
+		if (kid.type === "idea") {
+			const unchanged = prev?.type === "idea" && prev.data.text === kid.data.text;
+			refs.remember(kid.id, kid.data.text, unchanged && kid.data.edited ? Date.parse(kid.data.edited) : void 0);
+		}
 		cards[loc.rel] = layoutOf(kid);
 		placed.push({
 			kid,
 			rel: loc.rel
 		});
 	}
+	bc.lineLinks = Object.keys(refs.links).length ? refs.links : void 0;
 	for (const [id, loc] of o.beforeLocs) {
 		if (loc.box !== box.id || o.liveIds.has(id)) continue;
 		const prev = o.prevNodes.get(id);
@@ -8276,7 +8671,8 @@ function createBox(state, opts) {
 	} };
 }
 /** Apply the app's node changes to one board (node-level last-writer-wins, so agents' additions survive). */
-function applyPatch(state, boardId, upserts, removes) {
+function applyPatch(state, boardId, upserts, removes, bases = {}) {
+	let diverged = false;
 	const board = state.boards.find((b) => b.id === boardId);
 	if (!board) throw new PrimerError("That canvas no longer exists.");
 	const gone = new Set(removes);
@@ -8309,6 +8705,30 @@ function applyPatch(state, boardId, upserts, removes) {
 				}
 			};
 		}
+		if (n.type === "idea" && old?.type === "idea" && Object.hasOwn(bases, n.id)) {
+			const base = bases[n.id].trim();
+			if (old.data.text.trim() !== base && old.data.text.trim() !== n.data.text.trim()) {
+				diverged = true;
+				if (n.data.text.trim() === base) return {
+					...n,
+					data: {
+						...old.data,
+						pinned: n.data.pinned
+					}
+				};
+				if (old.parentId) {
+					const copy = {
+						...old,
+						id: randomUUID(),
+						data: {
+							...old.data,
+							pinned: void 0
+						}
+					};
+					board.nodes.unshift(place(board, old.parentId, copy));
+				}
+			}
+		}
 		if (n.type === "source" && n.data.kind === "mcp" && n.data.token !== void 0 && !isTokenRef(n.data.token)) {
 			const { token: _secret, ...rest } = n.data;
 			return {
@@ -8334,6 +8754,7 @@ function applyPatch(state, boardId, upserts, removes) {
 	const ids = new Set(nodes.map((n) => n.id));
 	const kept = nodes.filter((n) => n.type === "primer" && !n.parentId || n.parentId && ids.has(n.parentId));
 	board.nodes = [...kept.filter((n) => n.type === "primer"), ...kept.filter((n) => n.type !== "primer")];
+	return diverged;
 }
 function boardOp(state, op) {
 	if (op.op === "create") {
@@ -8393,6 +8814,7 @@ const readCache = () => {
 	const c = readJson(cacheFile());
 	return c && typeof c.boxes === "object" ? c : { boxes: {} };
 };
+const lineAnchor = (box, note, value) => readCache().boxes[box]?.lineLinks?.[linkKey(note, value)];
 /** A fresh install: one empty canvas. The welcome screen makes the first board from a project. */
 const seedIndex = () => ({
 	format: 2,
@@ -10209,13 +10631,6 @@ async function revealFile(path) {
 	if (process.env.PELOTA_LAUNCH_LOG) return appendFileSync(process.env.PELOTA_LAUNCH_LOG, `select ${path}\n`);
 	if (!(await run$2("open", ["-R", path])).ok) throw new PrimerError(`Couldn't show ${path} in Finder.`);
 }
-function projectFile(root, name) {
-	try {
-		const target = realpathSync(resolve(root, name));
-		const rel = relative(root, target);
-		if (rel !== ".." && !rel.startsWith(".." + sep) && statSync(target).isFile()) return target;
-	} catch {}
-}
 const editors = {
 	"VS Code": ["Visual Studio Code", "code"],
 	Cursor: ["Cursor", "cursor"]
@@ -10313,10 +10728,13 @@ async function connectEditor(editor) {
 async function openEditor(folder, ref, selected) {
 	const root = realpathSync(folder);
 	let args = [root];
+	let uncertain = false;
 	if (ref) {
 		const target = projectFile(root, ref.file);
 		if (!target) throw new PrimerError("Can't open this file. Choose a file inside this project.");
-		args = ref.line ? ["--goto", `${target}:${ref.line}`] : [target];
+		const line = ref.line && resolveLine(target, ref.line, ref.anchor);
+		uncertain = !!ref.line && !line;
+		args = line ? ["--goto", `${target}:${line}`] : [target];
 	}
 	const preferCursor = /(?:^|\/)cursor(?:\s|$)/i.test(process.env.VISUAL || process.env.EDITOR || "");
 	const log = process.env.PELOTA_LAUNCH_LOG;
@@ -10324,9 +10742,9 @@ async function openEditor(folder, ref, selected) {
 	for (const editor of order) {
 		const app = await editorApp(editor);
 		if (!app) continue;
-		if (log) return appendFileSync(log, `editor ${JSON.stringify([app.bin, ...args])}\n`);
-		if ((await run$2(app.cli, args)).ok) return;
-		throw new PrimerError(`Couldn't open ${app.label}. Try opening it from Applications.`);
+		if (log) appendFileSync(log, `editor ${JSON.stringify([app.bin, ...args])}\n`);
+		else if (!(await run$2(app.cli, args)).ok) throw new PrimerError(`Couldn't open ${app.label}. Try opening it from Applications.`);
+		return { uncertain };
 	}
 	throw new PrimerError("Install VS Code or Grok Build in Applications to open this in an editor.");
 }
@@ -11116,6 +11534,7 @@ const MAX_BODY_BYTES = 3e7;
 /** The repo folder, for the Connect panel's setup commands. */
 const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const Patch = object({
+	bases: record(string(), string()).optional(),
 	boardId: string(),
 	upserts: array(object({
 		id: string(),
@@ -11281,15 +11700,16 @@ const handler = async (req, res, next) => {
 			const body = await readBody(req);
 			if (path === "/patch") {
 				const p = Patch.parse(body);
-				const { version, result: copies } = mutate((s) => {
+				const { version, result } = mutate((s) => {
 					const upserts = p.upserts;
-					const files = prepareCopies(s, p.boardId, upserts);
-					applyPatch(s, p.boardId, upserts, p.removes);
-					return files;
+					return {
+						copies: prepareCopies(s, p.boardId, upserts),
+						diverged: applyPatch(s, p.boardId, upserts, p.removes, p.bases)
+					};
 				});
 				return send(res, 200, {
 					version,
-					copies
+					...result
 				});
 			}
 			if (path === "/selection") {
@@ -11438,10 +11858,12 @@ const handler = async (req, res, next) => {
 					const { node } = findNote(state, op.note);
 					const ref = postItRefs(node.data.text).find((r) => r.value === op.value);
 					if (!node.parentId || !ref?.file) throw new PrimerError("This reference changed. Check the post-it and try again.");
-					await openEditor(findBox(state, node.parentId).box.data.folder, {
+					const anchor = ref.line ? lineAnchor(node.parentId, node.id, ref.value) : void 0;
+					return send(res, 200, await openEditor(findBox(state, node.parentId).box.data.folder, {
 						file: ref.file,
-						line: ref.line
-					});
+						line: ref.line,
+						anchor
+					}));
 				}
 				return send(res, 200, {});
 			}

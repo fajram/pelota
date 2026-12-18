@@ -83,10 +83,13 @@ export function addNote(state: PrimerState, boxRef: string, text: string, by: st
   return { ref, id: node.id, heading: heading?.data.text }
 }
 
-export function updateNote(state: PrimerState, id: string, text: string, by: string) {
+export function updateNote(state: PrimerState, id: string, text: string, by: string, expected?: string) {
   const { node } = findNote(state, id)
   // A retry must not take credit for another agent's or the person's words.
   if (node.data.text.trim() === text.trim()) return
+  if (expected !== undefined && node.data.text.trim() !== expected.trim()) {
+    throw new PrimerError('This post-it changed. Read it again with get_board before updating it.')
+  }
   // A pin is the person's: an agent's update keeps it
   node.data = { text: text.trim(), ...stamp(by), ...(node.data.pinned ? { pinned: true } : {}) }
 }
@@ -311,7 +314,8 @@ export function search(state: PrimerState, query: string): Hit[] {
 // ---------- The web app's edits ----------
 
 /** Apply the app's node changes to one board (node-level last-writer-wins, so agents' additions survive). */
-export function applyPatch(state: PrimerState, boardId: string, upserts: StoredNode[], removes: string[]) {
+export function applyPatch(state: PrimerState, boardId: string, upserts: StoredNode[], removes: string[], bases: Record<string, string> = {}) {
+  let diverged = false
   const board = state.boards.find((b) => b.id === boardId)
   if (!board) throw new PrimerError('That canvas no longer exists.')
   const gone = new Set(removes)
@@ -326,6 +330,21 @@ export function applyPatch(state: PrimerState, boardId: string, upserts: StoredN
       if (n.type === 'primer') {
         const { folder, missing, conflict, newer, sample, archived, workspace, agents } = old?.type === 'primer' ? old.data : { folder: '', missing: undefined, conflict: undefined, newer: undefined, sample: undefined, archived: undefined, workspace: undefined, agents: undefined }
         return { ...n, data: { title: n.data.title, folder, ...(missing ? { missing } : {}), ...(conflict ? { conflict } : {}), ...(newer ? { newer } : {}), ...(sample ? { sample } : {}), ...(archived ? { archived } : {}), ...(workspace ? { workspace } : {}), ...(agents ? { agents } : {}) } }
+      }
+      if (n.type === 'idea' && old?.type === 'idea' && Object.hasOwn(bases, n.id)) {
+        const base = bases[n.id]!.trim()
+        if (old.data.text.trim() !== base && old.data.text.trim() !== n.data.text.trim()) {
+          diverged = true
+          // A drag or pin is not a text edit. Keep the newer wording and signature.
+          if (n.data.text.trim() === base) return { ...n, data: { ...old.data, pinned: n.data.pinned } }
+          // Both edited. Keep the person's draft under the cursor and preserve
+          // the other version as a separate post-it on its original board.
+          // Persist the copy first so a crash cannot erase the only copy.
+          if (old.parentId) {
+            const copy = { ...old, id: randomUUID(), data: { ...old.data, pinned: undefined } }
+            board.nodes.unshift(place(board, old.parentId, copy))
+          }
+        }
       }
       // A token that isn't a $NAME may be the secret itself (typed or pasted on the canvas): never kept
       if (n.type === 'source' && n.data.kind === 'mcp' && n.data.token !== undefined && !isTokenRef(n.data.token)) {
@@ -346,6 +365,7 @@ export function applyPatch(state: PrimerState, boardId: string, upserts: StoredN
   const ids = new Set(nodes.map((n) => n.id))
   const kept = nodes.filter((n) => (n.type === 'primer' && !n.parentId) || (n.parentId && ids.has(n.parentId)))
   board.nodes = [...kept.filter((n) => n.type === 'primer'), ...kept.filter((n) => n.type !== 'primer')]
+  return diverged
 }
 
 export function boardOp(

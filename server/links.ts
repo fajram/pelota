@@ -5,7 +5,7 @@ import { join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import { childrenOf, type PrimerState } from '../src/model.ts'
 import { locsOf } from './folders.ts'
-import { projectFile } from './launch.ts'
+import { projectFile } from './lineLinks.ts'
 import { findBox } from './ops.ts'
 
 // Only enumerate the project when the person opens the link picker.

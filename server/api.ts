@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url'
 import type { Connect, Plugin } from 'vite'
 import { z } from 'zod'
 import { agentStatuses, connectAgent, disconnectAgent, agentsFromPrimer, refreshClaudePlugin } from './connect.ts'
-import { dataFile, mutate, readState, readVersion } from './db.ts'
+import { dataFile, lineAnchor, mutate, readState, readVersion } from './db.ts'
 import { chooseFolder, connectEditor, dockAgents, editorStatuses, dropFolder, launch, openEditor, openFile, revealFile, revealFolder, showTerminal } from './launch.ts'
 import { makeSample } from './sample.ts'
 import { startsAtLogin, takeAutoNotice } from './login.ts'
@@ -47,6 +47,7 @@ const MAX_BODY_BYTES = 30_000_000 // images arrive as base64
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 
 const Patch = z.object({
+  bases: z.record(z.string(), z.string()).optional(),
   boardId: z.string(),
   upserts: z.array(z.object({ id: z.string(), type: z.enum(['idea', 'source', 'primer', 'file', 'drawing', 'heading']) }).passthrough()).max(5000),
   removes: z.array(z.string()).max(5000),
@@ -167,13 +168,13 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
       const body = await readBody(req)
       if (path === '/patch') {
         const p = Patch.parse(body)
-        const { version, result: copies } = mutate((s) => {
+        const { version, result } = mutate((s) => {
           const upserts = p.upserts as unknown as StoredNode[]
           const files = prepareCopies(s, p.boardId, upserts)
-          applyPatch(s, p.boardId, upserts, p.removes)
-          return files
+          const diverged = applyPatch(s, p.boardId, upserts, p.removes, p.bases)
+          return { copies: files, diverged }
         })
-        return send(res, 200, { version, copies })
+        return send(res, 200, { version, ...result })
       }
       if (path === '/selection') {
         const s = z.object({ box: z.string().nullable(), ids: z.array(z.string()).max(1000) }).parse(body)
@@ -260,7 +261,8 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
           const { node } = findNote(state, op.note)
           const ref = postItRefs(node.data.text).find((r) => r.value === op.value)
           if (!node.parentId || !ref?.file) throw new PrimerError('This reference changed. Check the post-it and try again.')
-          await openEditor(findBox(state, node.parentId).box.data.folder, { file: ref.file, line: ref.line })
+          const anchor = ref.line ? lineAnchor(node.parentId, node.id, ref.value) : undefined
+          return send(res, 200, await openEditor(findBox(state, node.parentId).box.data.folder, { file: ref.file, line: ref.line, anchor }))
         }
         return send(res, 200, {})
       }

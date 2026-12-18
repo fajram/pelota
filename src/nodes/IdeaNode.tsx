@@ -3,14 +3,13 @@ import type { NodeProps } from '@xyflow/react'
 import { createPortal } from 'react-dom'
 import { useCanvasMenu } from '../components/canvasMove'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { useShallow } from 'zustand/react/shallow'
 import { LinkPicker } from '../components/LinkPicker'
 import { useNoteTargets } from '../noteLinks'
 import { postItRefs } from '../codeRefs'
 import { useGoToCard } from '../useGoToCard'
 import { openEditor } from '../sync'
 import { useStore } from '../store'
-import type { AppNode, FileNode, IdeaNode as IdeaNodeType } from '../types'
+import type { AppNode, IdeaNode as IdeaNodeType } from '../types'
 import { useFocusWhenVisible } from '../useFocusWhenVisible'
 import { CardFooter } from '../components/CardFooter'
 import { CardMenu, PinMark } from '../components/CardMenu'
@@ -25,18 +24,20 @@ const PILE = 80
 
 // Share one lookup per immutable canvas snapshot instead of scanning every card
 // twice per post-it on every drag frame. Only nearby cells can overlap.
-const lookups = new WeakMap<AppNode[], { piled: Set<string>; files: Map<string, FileNode[]> }>()
+type FileRef = { id: string; name: string }
+let lastFiles = new Map<string, FileRef[]>()
+const lookups = new WeakMap<AppNode[], { piled: Set<string>; files: Map<string, FileRef[]> }>()
 function noteLookup(nodes: AppNode[]) {
   const cached = lookups.get(nodes)
   if (cached) return cached
-  const files = new Map<string, FileNode[]>()
+  const files = new Map<string, FileRef[]>()
   const piled = new Set<string>()
   const grid = new Map<string, IdeaNodeType[]>()
   for (const n of nodes) {
     if (!n.parentId) continue
     if (n.type === 'file' && n.data.name) {
       const group = files.get(n.parentId) ?? []
-      group.push(n)
+      group.push({ id: n.id, name: n.data.name })
       files.set(n.parentId, group)
     }
     if (n.type !== 'idea') continue
@@ -58,6 +59,14 @@ function noteLookup(nodes: AppNode[]) {
     cell.push(n)
     grid.set(key, cell)
   }
+  // Keep each board's link targets stable across drags and selection changes.
+  for (const [box, refs] of files) {
+    const prev = lastFiles.get(box)
+    if (prev?.length === refs.length && refs.every((r, i) => r.id === prev[i]!.id && r.name === prev[i]!.name)) {
+      files.set(box, prev)
+    }
+  }
+  lastFiles = files
   const lookup = { piled, files }
   lookups.set(nodes, lookup)
   return lookup
@@ -97,14 +106,12 @@ export function IdeaNode({ id, data, selected, parentId }: NodeProps<IdeaNodeTyp
     })
   }
 
-  const files = useStore(useShallow(s =>
-    noteLookup(s.nodes).files.get(parentId ?? '')?.filter(n => data.text.includes(n.data.name)) ?? [],
-  ))
+  const files = useStore(s => noteLookup(s.nodes).files.get(parentId ?? ''))
   const content = useMemo(() => {
     const parts: ReactNode[] = []
     let offset = 0
     let length = data.text.length
-    for (const r of postItRefs(data.text, files.map(n => ({ name: n.data.name, id: n.id })))) {
+    for (const r of postItRefs(data.text, files?.filter(f => data.text.includes(f.name)))) {
       const { start, value, url, github } = r
       const target = r.file && targets?.get(r.file)
       const card = r.card || (target && !r.line ? target.card : undefined)

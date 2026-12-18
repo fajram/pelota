@@ -1,8 +1,8 @@
-import { closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import process$1 from "node:process";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { execFileSync } from "node:child_process";
 
 // \0rolldown/runtime.js
@@ -22643,6 +22643,170 @@ function stackBoard(board, boxId, only) {
 	return r.stacks;
 }
 
+// src/codeRefs.ts
+function codeRefs(text) {
+	const refs = [];
+	for (const match of text.matchAll(/(?:^|[\s([{"'])(?:`([^`\n]+)`|([\w.@+/-]+(?::\d+)?))(?=$|[\s)\]},"'!?;]|[.:](?=\s|$))/gu)) {
+		const value = match[1] ?? match[2].replace(/\.$/, "");
+		const parts = match[1] && /^(?:\.\/)?([^:\\\r\n]+):([1-9]\d{0,7})$/.exec(value) || /^(?:\.\/)?((?:[\w.@+ -]+\/)*[\w.@+ -]+\.[a-zA-Z][\w-]*)(?::([1-9]\d{0,7}))?$/.exec(value);
+		if (!parts) continue;
+		const [, file, line] = parts;
+		if (!file || file.split("/").some((p) => !p || p === ".." || p === ".")) continue;
+		if (!line && !file.includes("/") && !/\.(?:[cm]?[jt]sx?|css|scss|html|json|md|py|rs|go|swift|rb|java|kt|vue|svelte|sh|sql|ya?ml|toml|cpp|h|c)$/i.test(file)) continue;
+		refs.push({
+			start: match.index + match[0].indexOf(value),
+			value,
+			file,
+			line: line ? Number(line) : void 0
+		});
+	}
+	return refs;
+}
+const codeReferenceGuide = "When a code link clarifies an implementation decision, include one verified project-relative file and line (src/app.ts:42) on that post-it. Use backticks for paths with spaces. Never create a post-it just for a link.";
+function webUrl(value) {
+	return /^https?:\/\/[^\s]+$/i.test(value) && URL.canParse(value);
+}
+function markdownFile(target) {
+	try {
+		const path = decodeURIComponent(target);
+		const file = path.startsWith("../../") ? path.slice(6) : path.startsWith("../") ? "pelota/" + path.slice(3) : path.replace(/^\.\//, "");
+		if (!file || /[:\\\0]/.test(file) || file.split("/").some((p) => !p || p === ".." || p === ".")) return;
+		return file;
+	} catch {
+		return;
+	}
+}
+function postItRefs(text, files = []) {
+	const refs = [];
+	for (const match of text.matchAll(/\[((?:\\.|[^\]\\\n])+)\]\(((?:[^\s()]|\([^()\s]*\))+)\)/gu)) {
+		const target = match[2];
+		const label = match[1].replace(/\\([\\[\]])/g, "$1");
+		const ref = {
+			start: match.index,
+			value: match[0],
+			label
+		};
+		refs.push(webUrl(target) ? {
+			...ref,
+			url: target
+		} : {
+			...ref,
+			file: markdownFile(target)
+		});
+	}
+	for (const match of text.matchAll(/(?:^|[\s([{"'“‘`<])(https?:\/\/[^\s<>"'”’`]+)/giu)) {
+		let value = match[1].replace(/[.,;:!?\]}]+$/, "");
+		if (!value.includes("(")) value = value.replace(/\)+$/, "");
+		if (!webUrl(value)) continue;
+		const ref = {
+			start: match.index + match[0].indexOf(value),
+			value,
+			url: value
+		};
+		const path = /^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/(pull|issues)\/([1-9]\d*)(?:[/?#]|$)/i.exec(value);
+		if (path) {
+			ref.github = path[1].toLowerCase() === "pull" ? "pull" : "issues";
+			ref.label = (ref.github === "pull" ? "PR" : "Issue") + " #" + path[2];
+		}
+		refs.push(ref);
+	}
+	for (const { name, id } of files) {
+		if (!name) continue;
+		for (let start = text.indexOf(name); start >= 0; start = text.indexOf(name, start + name.length)) {
+			if (start && !/[\s([{"'“‘`]/u.test(text[start - 1])) continue;
+			if (!/^(?:$|[\s)\]},"'”’`!?;]|[.:](?=\s|$))/u.test(text.slice(start + name.length))) continue;
+			refs.push({
+				start,
+				value: name,
+				card: id
+			});
+		}
+	}
+	refs.push(...codeRefs(text));
+	refs.sort((a, b) => a.start - b.start || b.value.length - a.value.length);
+	let end = 0;
+	return refs.filter(({ start, value }) => {
+		if (start < end) return false;
+		end = start + value.length;
+		return true;
+	});
+}
+
+// server/lineLinks.ts
+function projectFile(root, name) {
+	try {
+		const target = realpathSync(resolve(root, name));
+		const rel = relative(root, target);
+		if (rel !== ".." && !rel.startsWith(".." + sep) && statSync(target).isFile()) return target;
+	} catch {}
+}
+const digest = (s) => createHash("sha256").update(s).digest("base64url");
+const linkKey = (note, value) => digest(note + "\0" + value);
+function source(path) {
+	try {
+		const st = statSync(path);
+		if (st.size > 1048576) return;
+		const text = readFileSync(path, "utf8");
+		if (text.includes("\0") || text.includes("�")) return;
+		const lines = text.split(/\r\n?|\n/, 50001);
+		if (lines.length <= 5e4) return {
+			modified: Math.floor(st.mtimeMs),
+			fileHash: digest(text),
+			lines: lines.map((s) => s.trim())
+		};
+	} catch {}
+}
+const neighbor = (line) => line ? digest(line) : void 0;
+function capture(src, line, latest) {
+	if (!src || src.modified > latest) return null;
+	const i = line - 1;
+	const { fileHash, lines } = src;
+	const text = lines[i];
+	if (!text) return null;
+	const unique = lines.indexOf(text) === lines.lastIndexOf(text);
+	const distinctContext = unique || !lines.some((s, j) => j !== i && s === text && (!lines[i - 1] || lines[i - 1] === lines[j - 1]) && (!lines[i + 1] || lines[i + 1] === lines[j + 1]));
+	return {
+		fileHash,
+		lineHash: digest(text),
+		length: text.length,
+		before: neighbor(lines[i - 1]),
+		after: neighbor(lines[i + 1]),
+		unique,
+		distinctContext
+	};
+}
+function rememberLines(folder, previous = {}) {
+	const links = {};
+	const files = /* @__PURE__ */ new Map();
+	let budget = 256;
+	function remember(note, text, latest = 1e400) {
+		if (!/:\d/.test(text)) return;
+		for (const { file, line, value } of postItRefs(text)) {
+			if (!file || !line) continue;
+			const key = linkKey(note, value);
+			if (key in links) continue;
+			if (key in previous) {
+				links[key] = previous[key] ?? null;
+				continue;
+			}
+			if (budget-- <= 0) continue;
+			if (!files.has(file)) {
+				if (files.size >= 32) continue;
+				let target;
+				try {
+					target = projectFile(realpathSync(folder), file);
+				} catch {}
+				files.set(file, target ? source(target) : void 0);
+			}
+			links[key] = capture(files.get(file), line, latest);
+		}
+	}
+	return {
+		links,
+		remember
+	};
+}
+
 // server/refs.ts
 /** JavaScript for Automation: paths → references ("ref"), or references → current paths ("path"). */
 const JXA = `function run(argv) {
@@ -22862,7 +23026,20 @@ function writeIfChanged(abs, bytes) {
 		if (readFileSync(abs).equals(Buffer.from(bytes))) return;
 	} catch {}
 	mkdirSync(dirname(abs), { recursive: true });
-	writeFileSync(abs, bytes);
+	const target = lstatSync(abs, { throwIfNoEntry: false })?.isSymbolicLink() ? realpathSync(abs) : abs;
+	const existing = statSync(target, { throwIfNoEntry: false });
+	if (existing) accessSync(target, constants.W_OK);
+	const tmp = join(dirname(target), `.pelota-${randomUUID()}.tmp`);
+	try {
+		writeFileSync(tmp, bytes, {
+			flag: "wx",
+			mode: existing ? existing.mode & 511 : 438
+		});
+		renameSync(tmp, target);
+	} catch (error) {
+		rmSync(tmp, { force: true });
+		throw error;
+	}
 }
 /** Move a file or folder, across disks too. */
 function move(from, to) {
@@ -23041,7 +23218,7 @@ function archiveCard(folder, rel, now = /* @__PURE__ */ new Date()) {
 	move(join(folder, rel), join(folder, to));
 	const cards = { ...meta.cards };
 	delete cards[rel];
-	writeFileSync(join(folder, META), `${JSON.stringify({
+	writeIfChanged(join(folder, META), `${JSON.stringify({
 		...meta,
 		cards,
 		archived: {
@@ -23418,7 +23595,7 @@ function healMerge(folder) {
 	const meta = sides(META);
 	if (meta) {
 		const { ours, theirs } = meta;
-		writeFileSync(meta.abs, metaJson({
+		writeIfChanged(meta.abs, metaJson({
 			title: typeof ours.title === "string" && ours.title || (typeof theirs.title === "string" ? theirs.title : ""),
 			cards: {
 				...ours.cards,
@@ -23451,7 +23628,7 @@ function healMerge(folder) {
 		}
 		const edges = [...Array.isArray(ours.edges) ? ours.edges : []];
 		for (const e of Array.isArray(theirs.edges) ? theirs.edges : []) if (e && !edges.some((o) => o?.id === e.id)) edges.push(e);
-		writeFileSync(canvas.abs, `${JSON.stringify({
+		writeIfChanged(canvas.abs, `${JSON.stringify({
 			...theirs,
 			...ours,
 			nodes,
@@ -23554,6 +23731,19 @@ function canvasPlaces(folder, boxId, title) {
 }
 /** Cards whose size is their own (files, sketches); post-its, links and MCP servers have a fixed one. */
 const sizedRel = (rel) => !/^pelota\/(notes|links|mcp)\//.test(rel);
+function workspaceIdentity(folder) {
+	try {
+		const st = lstatSync(folder);
+		if (st.isDirectory()) return `${st.dev}:${st.ino}:${st.birthtimeMs}`;
+	} catch {}
+}
+function renamedWorkspace(folder, identity) {
+	if (!identity || dirname(folder) !== workspaceRoot()) return;
+	for (const name of list(workspaceRoot())) {
+		const candidate = join(workspaceRoot(), name);
+		if (candidate !== folder && workspaceIdentity(candidate) === identity) return candidate;
+	}
+}
 const boxCache = (cache, id) => cache.boxes[id] ??= {
 	files: {},
 	orphans: [],
@@ -23594,6 +23784,7 @@ function readBox(entry, cache, now) {
 	const there = statOf(folder)?.isDirectory() ?? false;
 	if (there) healMerge(folder);
 	const conflict = there && unreadable(folder);
+	const archived = there ? archivedCount(folder) : 0;
 	const meta = readMeta(folder);
 	const firstRead = !cache.boxes[entry.id]?.seen;
 	const bc = boxCache(cache, entry.id);
@@ -23613,14 +23804,15 @@ function readBox(entry, cache, now) {
 			...conflict ? { conflict: true } : {},
 			...there && !conflict && newer(folder) ? { newer: true } : {},
 			...there && isSample(folder) ? { sample: true } : {},
-			...there && archivedCount(folder) ? { archived: archivedCount(folder) } : {},
+			...archived ? { archived } : {},
 			...inWorkspaces(folder) ? { workspace: true } : {},
 			...entry.agents?.length ? { agents: entry.agents } : {}
 		}
 	};
 	const locs = /* @__PURE__ */ new Map();
-	if (!there) {
-		const went = whereNow(entry.id, folder, trashDir());
+	const hasDirectory = existsSync(join(folder, DIR));
+	if (!there || !hasDirectory && !existsSync(folder)) {
+		const went = renamedWorkspace(folder, bc.workspaceIdentity) ?? whereNow(entry.id, folder, trashDir());
 		if (went && went !== "deleted" && statOf(went)?.isDirectory()) {
 			const r = readBox({
 				...entry,
@@ -23640,7 +23832,7 @@ function readBox(entry, cache, now) {
 			...went === "deleted" || inWorkspaces(folder) ? { gone: true } : {}
 		};
 	}
-	if (!existsSync(join(folder, "pelota"))) {
+	if (!hasDirectory) {
 		if ((bc.seen || Object.keys(bc.files).length > 0) && !tracked(folder)) return {
 			box,
 			kids: [],
@@ -23846,7 +24038,7 @@ function readBox(entry, cache, now) {
 			board.nodes.push(placed);
 			kids.push(placed);
 		}
-		dirty = true;
+		if (hasDirectory || firstRead) dirty = true;
 	}
 	const slots = kids.flatMap((n, i) => n.type === "idea" ? [i] : []);
 	const notes = slots.map((i) => kids[i]).sort((a, b) => edited(a).localeCompare(edited(b)));
@@ -24055,6 +24247,7 @@ function persist(before, after, index, cache, now = Date.now()) {
 				mkdirSync(d.folder, { recursive: true });
 			}
 			const kids = childrenOf(board, box.id);
+			if (cache.boxes[box.id]?.seen && !existsSync(join(d.folder, "pelota")) && kids.every((n) => n.type === "file" && n.data.guide) && tracked(d.folder)) continue;
 			if (!prevFolder.has(box.id) && existsSync(join(d.folder, META))) {
 				if (!kids.length) continue;
 				for (const [id, l] of readBox({
@@ -24103,6 +24296,9 @@ function writeBox(box, board, o) {
 		keepOutByDefault(folder);
 	}
 	const bc = boxCache(o.cache, box.id);
+	if (dirname(folder) === workspaceRoot()) bc.workspaceIdentity ??= workspaceIdentity(folder);
+	else delete bc.workspaceIdentity;
+	const refs = rememberLines(folder, bc.lineLinks);
 	const claimed = new Set([...o.locs.values()].filter((l) => l.box === box.id).map((l) => l.rel));
 	const cards = {};
 	const headings = {};
@@ -24126,6 +24322,7 @@ function writeBox(box, board, o) {
 		}
 		let loc = o.locs.get(kid.id);
 		const prev = o.prevNodes.get(kid.id);
+		const changed = !sameData(prev, kid);
 		if (loc && loc.box !== box.id) {
 			const from = join(o.folderOf(loc.box), loc.rel);
 			const rel = freeRel(folder, loc.rel, claimed);
@@ -24168,8 +24365,8 @@ function writeBox(box, board, o) {
 			}
 			o.locs.set(kid.id, loc);
 			const bytes = cardBytes(kid);
-			if (bytes !== null && !(back && sameData(prev, kid))) writeIfChanged(join(folder, loc.rel), bytes);
-		} else if (!sameData(prev, kid)) {
+			if (bytes !== null && (!back || changed)) writeIfChanged(join(folder, loc.rel), bytes);
+		} else if (changed) {
 			const bytes = cardBytes(kid);
 			if (bytes !== null) writeIfChanged(join(folder, loc.rel), bytes);
 		}
@@ -24192,12 +24389,27 @@ function writeBox(box, board, o) {
 				delete bc.files[previous];
 			}
 		}
+		if (changed || !bc.files[loc.rel]) {
+			const path = join(folder, loc.rel);
+			const st = statOf(path);
+			if (st) bc.files[loc.rel] = {
+				ino: st.ino,
+				size: st.size,
+				mtime: st.mtimeMs,
+				hash: st.size <= 2e7 ? hashOf(path) : void 0
+			};
+		}
+		if (kid.type === "idea") {
+			const unchanged = prev?.type === "idea" && prev.data.text === kid.data.text;
+			refs.remember(kid.id, kid.data.text, unchanged && kid.data.edited ? Date.parse(kid.data.edited) : void 0);
+		}
 		cards[loc.rel] = layoutOf(kid);
 		placed.push({
 			kid,
 			rel: loc.rel
 		});
 	}
+	bc.lineLinks = Object.keys(refs.links).length ? refs.links : void 0;
 	for (const [id, loc] of o.beforeLocs) {
 		if (loc.box !== box.id || o.liveIds.has(id)) continue;
 		const prev = o.prevNodes.get(id);
@@ -24573,9 +24785,10 @@ function addNote(state, boxRef, text, by, headingRef, near) {
 		heading: heading?.data.text
 	};
 }
-function updateNote(state, id, text, by) {
+function updateNote(state, id, text, by, expected) {
 	const { node } = findNote(state, id);
 	if (node.data.text.trim() === text.trim()) return;
+	if (expected !== void 0 && node.data.text.trim() !== expected.trim()) throw new PrimerError("This post-it changed. Read it again with get_board before updating it.");
 	node.data = {
 		text: text.trim(),
 		...stamp(by),
@@ -25175,9 +25388,6 @@ const boardUpdateGuide = [
 	"Update the board before finishing meaningful work. Leave it alone after questions or trivial changes. Keep suggestions in your reply and never record that nothing is planned."
 ].join(" ");
 
-// src/codeRefs.ts
-const codeReferenceGuide = "When a code link clarifies an implementation decision, include one verified project-relative file and line (src/app.ts:42) on that post-it. Use backticks for paths with spaces. Never create a post-it just for a link.";
-
 // server/since.ts
 const MAX_LISTED = 8;
 const fileOf$1 = (box) => join(pelotaHome(), "seen", `${box.replace(/[^\w.-]/g, "_")}.json`);
@@ -25292,6 +25502,7 @@ function workingHere(folder, self, now = Date.now()) {
 }
 
 // server/mcp.ts
+const seenNotes = /* @__PURE__ */ new Map();
 const server = new McpServer({
 	name: "pelota",
 	version: "0.1.30"
@@ -25390,6 +25601,7 @@ server.registerTool("get_selection", {
 					text: line
 				});
 			};
+			if (n.type === "idea") seenNotes.set(n.id, n.data.text);
 			if (n.type === "idea") add(`Post-it${n.data.pinned ? " (pinned)" : ""}: ${n.data.text}`);
 			if (n.type === "heading") add(`Heading: ${n.data.text}`);
 			if (n.type === "source") add(n.data.kind === "link" ? n.data.url : `MCP server: ${n.data.name} ${n.data.url}`);
@@ -25448,6 +25660,7 @@ server.registerTool("get_board", {
 	const ref = requestedBoard(state, args);
 	const others = workingHere(ref.box.data.folder);
 	const board = boxMarkdown(state, ref);
+	for (const n of childrenOf(ref.board, ref.box.id)) if (n.type === "idea") seenNotes.set(n.id, n.data.text);
 	let since = "";
 	if (clientName() === "OpenCode" && !openCodeBoards.has(ref.box.id)) {
 		openCodeBoards.add(ref.box.id);
@@ -25477,6 +25690,7 @@ server.registerTool("add_note", {
 }, tool(({ board: box, text: note, heading, near, agent }) => {
 	const { result } = mutate((s) => addNote(s, box, note, agent || clientName(), heading, near));
 	boardRead(clientName(), result.ref);
+	seenNotes.set(result.id, note);
 	if (result.existed) return `This post-it already exists on "${result.ref.box.data.title}" (id ${result.id}).`;
 	return `Added a post-it to "${result.ref.box.data.title}"${result.heading ? `, under "${result.heading}"` : ""} (id ${result.id}).`;
 }));
@@ -25511,7 +25725,8 @@ server.registerTool("update_note", {
 		agent: byArg
 	}
 }, tool(({ id, text: note, agent }) => {
-	mutate((s) => updateNote(s, id, note, agent || clientName()));
+	mutate((s) => updateNote(s, id, note, agent || clientName(), seenNotes.get(id)));
+	seenNotes.set(id, note);
 	return "Updated the post-it.";
 }));
 server.registerTool("remove_note", {

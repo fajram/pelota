@@ -171,6 +171,55 @@ try {
         (await until(() => startTip.count().then((c) => c === 0))) && (await until(() => p2.evaluate(() => localStorage.getItem('pelota.startTipDone') === '1'))),
         'and it goes once an agent has worked on the canvas, remembered from then on',
       )
+      // Two MCP sessions read the same post-it while its canvas editor is open.
+      const original = p2.locator('.idea', { hasText: 'An agent was here' })
+      await original.dblclick()
+      const field = p2.locator('.idea textarea')
+      await field.waitFor()
+      const shared = disk().boards.flatMap(b => b.nodes).find(n => n.data.text === 'An agent was here').id
+      const other = new Client({ name: 'codex', version: 'test' })
+      await other.connect(new StdioClientTransport({ command: 'node', args: ['server/mcp.ts'], env }))
+      try {
+        await other.callTool({ name: 'get_board', arguments: { board: 'Banner board' } })
+        await call('update_note', { id: shared, text: 'First agent revision' })
+        const stale = await other.callTool({ name: 'update_note', arguments: { id: shared, text: 'Stale revision' } })
+        check(stale.isError && stale.content[0].text.includes('changed'), 'a stale agent must reread before replacing newer text')
+      } finally {
+        await other.close()
+      }
+      await field.fill('My concurrent revision')
+      await p2.evaluate(() => window.saveCanvasBeforeQuit())
+      await p2.reload()
+      await p2.getByText('My concurrent revision', { exact: true }).waitFor()
+      check(await p2.getByText('First agent revision', { exact: true }).count() === 1, 'both versions of a concurrent post-it edit survive reload')
+      await p2.locator('.idea', { hasText: 'My concurrent revision' }).dblclick()
+      await p2.route('**/api/patch', route => route.abort())
+      await field.fill('Retry this draft')
+      await p2.locator('.board-switch').click()
+      await p2.locator('.board-row').first().locator('button[role="menuitemradio"]').click()
+      await p2.waitForSelector('.toast')
+      check(await p2.getByText('Retry this draft', { exact: true }).count() === 1, 'a failed save keeps the draft on its canvas instead of switching')
+      await p2.unroute('**/api/patch')
+      check(await p2.evaluate(() => window.saveCanvasBeforeQuit()), 'the draft can be retried after a failed switch')
+      // Hold back autosave and kill just this renderer, bypassing unload handlers.
+      const writer = await ctx2.newPage()
+      await writer.goto(URL)
+      await writer.locator('.idea', { hasText: 'Retry this draft' }).dblclick()
+      await writer.route('**/api/patch', route => route.abort())
+      await writer.locator('.idea textarea').fill('Interrupted before save')
+      await p2.reload()
+      await p2.getByText('Retry this draft', { exact: true }).waitFor()
+      check(diskBox(shared).data.text === 'Retry this draft', 'a second window leaves live drafts alone')
+      const session = await ctx2.newCDPSession(writer)
+      const crashed = writer.waitForEvent('crash')
+      void session.send('Page.crash').catch(() => {})
+      await crashed
+      await writer.close()
+      await p2.reload()
+      await p2.getByText('Interrupted before save', { exact: true }).waitFor()
+      check(diskBox(shared).data.text === 'Interrupted before save' &&
+        await p2.evaluate(() => !Object.keys(localStorage).some(k => k.startsWith('pelota.draft.'))),
+        'after a crash the next window saves the draft and clears its local copy')
       // Leave things as they were: back to the first canvas, and the one made here deleted
       await p2.locator('.board-switch').click()
       await p2.locator('.board-row').first().locator('button[role="menuitemradio"]').click()
@@ -1139,7 +1188,8 @@ try {
     check(await until(() => launched('cursor', WS)), 'Open in Editor sends the board folder to Cursor when only Cursor is installed')
     const source = join(REPO, 'src', 'Checkout.tsx')
     mkdirSync(join(REPO, 'src'), { recursive: true })
-    writeFileSync(source, '// Checkout\n')
+    const checkout = '// Checkout\n'.repeat(41) + 'const price = calculatePrice(cart)\n'
+    writeFileSync(source, checkout)
     symlinkSync(LAUNCH_LOG, join(REPO, 'outside.ts'))
     const body = 'See src/Checkout.tsx:42. Also `src/My Card.tsx`, outside.ts, missing.md and https://example.org/test.ts [Docs](https://example.org/docs).'
     const res = await call('add_note', { board: 'site', text: body })
@@ -1149,6 +1199,14 @@ try {
     check(await refs.last().getAttribute('href') === 'https://example.org/docs', 'Markdown links keep the destination behind their label')
     await refs.first().evaluate((el) => el.click())
     check(await until(() => launched('cursor', '--goto', source + ':42')), 'a post-it opens the referenced line in Cursor')
+    writeFileSync(source, '// new header\n' + checkout)
+    await call('update_note', { id: note, text: body + ' Reviewed.' })
+    await refs.first().evaluate(el => el.click())
+    check(await until(() => launched('cursor', '--goto', source + ':43')), 'a shifted line survives an agent editing the surrounding note')
+    writeFileSync(source, '// Checkout\n')
+    await refs.first().evaluate(el => el.click())
+    check(await until(() => launched('cursor', source)) && await until(() => page.getByText('This code may have moved.', { exact: false }).count()), 'deleted code opens the file with a warning instead of jumping to the stale line')
+    await call('update_note', { id: note, text: body })
     stub('Development/VS Code Renamed', 'code')
     await setupEditor('VS Code')
     writeFileSync(join(REPO, 'src', 'My Card.tsx'), '')

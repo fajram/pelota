@@ -16,13 +16,14 @@
 // and a cache (inodes and hashes, so renamed files keep their place). Both run under db's lock.
 import { keepOutByDefault } from './git.ts'
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { closeSync, constants, copyFileSync, cpSync, realpathSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { accessSync, closeSync, constants, copyFileSync, cpSync, realpathSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { allBoxes, AGENTS_MD, childrenOf, HEADING_H, headingHeight, isTokenRef, sessionKey, type Board, type FileData, type PrimerState, type StoredNode } from '../src/model.ts'
 import { PrimerError } from './errors.ts'
 import { estimateSize, place } from './place.ts'
+import { rememberLines, type LineLinks } from './lineLinks.ts'
 import { whereNow } from './refs.ts'
 
 // ---------- Types ----------
@@ -49,6 +50,8 @@ const unknownIn = (o: unknown, known: Set<string>): Record<string, unknown> =>
 type Stat = { ino: number; size: number; mtime: number; hash?: string }
 type Orphan = Layout & { rel: string; ino?: number; hash?: string; gone: number }
 type BoxCache = {
+  lineLinks?: LineLinks
+  workspaceIdentity?: string
   files: Record<string, Stat>
   orphans: Orphan[]
   trashed: Record<string, { rel: string; to: string; at: number }>
@@ -148,7 +151,19 @@ export function writeIfChanged(abs: string, bytes: string | Buffer) {
     // new file
   }
   mkdirSync(dirname(abs), { recursive: true })
-  writeFileSync(abs, bytes)
+  // Publish only complete files. A killed writer can leave a hidden temporary
+  // file, but never a truncated post-it or layout. Keep symlinks intact.
+  const target = lstatSync(abs, { throwIfNoEntry: false })?.isSymbolicLink() ? realpathSync(abs) : abs
+  const existing = statSync(target, { throwIfNoEntry: false })
+  if (existing) accessSync(target, constants.W_OK)
+  const tmp = join(dirname(target), `.pelota-${randomUUID()}.tmp`)
+  try {
+    writeFileSync(tmp, bytes, { flag: 'wx', mode: existing ? existing.mode & 0o777 : 0o666 })
+    renameSync(tmp, target)
+  } catch (error) {
+    rmSync(tmp, { force: true })
+    throw error
+  }
 }
 /** Move a file or folder, across disks too. */
 export function move(from: string, to: string) {
@@ -321,7 +336,7 @@ export function archiveCard(folder: string, rel: string, now = new Date()): stri
   move(join(folder, rel), join(folder, to))
   const cards = { ...meta.cards }
   delete cards[rel]
-  writeFileSync(join(folder, META), `${JSON.stringify({ ...meta, cards, archived: { ...meta.archived, [file]: { ...(layout ?? { id: '', x: 0, y: 0 }), archived: now.toISOString(), from: rel } } }, null, 1)}\n`)
+  writeIfChanged(join(folder, META), `${JSON.stringify({ ...meta, cards, archived: { ...meta.archived, [file]: { ...(layout ?? { id: '', x: 0, y: 0 }), archived: now.toISOString(), from: rel } } }, null, 1)}\n`)
   return file
 }
 
@@ -350,7 +365,7 @@ export function restoreArchived(folder: string, file: string): { rel: string; x?
   // Its layout entry goes back, so the card is the same one: its id, place, size and signature
   const next: Record<string, unknown> = { ...meta, cards: { ...meta.cards, ...(layout.id ? { [rel]: layout } : {}) }, archived }
   if (!Object.keys(archived).length) delete next.archived
-  writeFileSync(join(folder, META), `${JSON.stringify(next, null, 1)}\n`)
+  writeIfChanged(join(folder, META), `${JSON.stringify(next, null, 1)}\n`)
   return { rel }
 }
 
@@ -625,7 +640,7 @@ function healMerge(folder: string) {
   const meta = sides<Partial<Meta>>(META)
   if (meta) {
     const { ours, theirs } = meta
-    writeFileSync(meta.abs, metaJson({ title: (typeof ours.title === 'string' && ours.title) || (typeof theirs.title === 'string' ? theirs.title : ''), cards: { ...ours.cards, ...theirs.cards }, headings: { ...ours.headings, ...theirs.headings }, extra: { ...unknownIn(ours, META_KEYS), ...unknownIn(theirs, META_KEYS) } }))
+    writeIfChanged(meta.abs, metaJson({ title: (typeof ours.title === 'string' && ours.title) || (typeof theirs.title === 'string' ? theirs.title : ''), cards: { ...ours.cards, ...theirs.cards }, headings: { ...ours.headings, ...theirs.headings }, extra: { ...unknownIn(ours, META_KEYS), ...unknownIn(theirs, META_KEYS) } }))
   }
   const canvas = sides<Canvas>(CANVAS)
   if (canvas) {
@@ -640,7 +655,7 @@ function healMerge(folder: string) {
     }
     const edges = [...(Array.isArray(ours.edges) ? ours.edges : [])]
     for (const e of Array.isArray(theirs.edges) ? theirs.edges : []) if (e && !edges.some((o) => o?.id === e.id)) edges.push(e)
-    writeFileSync(canvas.abs, `${JSON.stringify({ ...theirs, ...ours, nodes, edges }, null, '\t')}\n`)
+    writeIfChanged(canvas.abs, `${JSON.stringify({ ...theirs, ...ours, nodes, edges }, null, '\t')}\n`)
   }
 }
 /** A layout file that's there but can't be read (a conflict Pelota couldn't merge, a half-written edit): it's never written over. */
@@ -735,6 +750,23 @@ function canvasPlaces(folder: string, boxId: string, title: string) {
 /** Cards whose size is their own (files, sketches); post-its, links and MCP servers have a fixed one. */
 const sizedRel = (rel: string) => !/^pelota\/(notes|links|mcp)\//.test(rel)
 
+// Finder can rename a workspace before its macOS file reference resolves.
+// Match the directory itself, never the name or the content of a copied board.
+function workspaceIdentity(folder: string) {
+  try {
+    const st = lstatSync(folder)
+    if (st.isDirectory()) return `${st.dev}:${st.ino}:${st.birthtimeMs}`
+  } catch { /* moved again */ }
+}
+
+function renamedWorkspace(folder: string, identity?: string) {
+  if (!identity || dirname(folder) !== workspaceRoot()) return
+  for (const name of list(workspaceRoot())) {
+    const candidate = join(workspaceRoot(), name)
+    if (candidate !== folder && workspaceIdentity(candidate) === identity) return candidate
+  }
+}
+
 const boxCache = (cache: Cache, id: string): BoxCache => (cache.boxes[id] ??= { files: {}, orphans: [], trashed: {} })
 
 /**
@@ -757,6 +789,7 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
   const there = statOf(folder)?.isDirectory() ?? false
   if (there) healMerge(folder)
   const conflict = there && unreadable(folder)
+  const archived = there ? archivedCount(folder) : 0
   const meta = readMeta(folder)
   const firstRead = !cache.boxes[entry.id]?.seen
   const bc = boxCache(cache, entry.id)
@@ -766,15 +799,18 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
     position: { x: entry.x, y: entry.y },
     width: entry.w,
     height: entry.h,
-    data: { title: meta.title || basename(folder), folder, ...(there ? {} : { missing: true }), ...(conflict ? { conflict: true } : {}), ...(there && !conflict && newer(folder) ? { newer: true } : {}), ...(there && isSample(folder) ? { sample: true } : {}), ...(there && archivedCount(folder) ? { archived: archivedCount(folder) } : {}), ...(inWorkspaces(folder) ? { workspace: true } : {}), ...(entry.agents?.length ? { agents: entry.agents } : {}) },
+    data: { title: meta.title || basename(folder), folder, ...(there ? {} : { missing: true }), ...(conflict ? { conflict: true } : {}), ...(there && !conflict && newer(folder) ? { newer: true } : {}), ...(there && isSample(folder) ? { sample: true } : {}), ...(archived ? { archived } : {}), ...(inWorkspaces(folder) ? { workspace: true } : {}), ...(entry.agents?.length ? { agents: entry.agents } : {}) },
   }
   const locs = new Map<string, Loc>()
   // A folder Pelota made, removed in Finder: the board goes too. A project's folder that's gone may
   // have moved (or be on a drive not connected): it shows Folder missing, to find or delete. (The
   // Trash can't tell: macOS lets only apps with Full Disk Access look in it.)
-  if (!there) {
+  // Check the parent again if pelota/ vanished during this read. A rename
+  // in that window is not a request to remove the board.
+  const hasDirectory = existsSync(join(folder, DIR))
+  if (!there || (!hasDirectory && !existsSync(folder))) {
     // Renamed or moved in Finder: the board follows (its reference says where, server/refs.ts)
-    const went = whereNow(entry.id, folder, trashDir())
+    const went = renamedWorkspace(folder, bc.workspaceIdentity) ?? whereNow(entry.id, folder, trashDir())
     if (went && went !== 'deleted' && statOf(went)?.isDirectory()) {
       const r = readBox({ ...entry, folder: went }, cache, now)
       // A ~/Pelota folder renamed in Finder renames its board (or Pelota would rename it back)
@@ -788,7 +824,7 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
   }
   // Its pelota/ folder deleted (the project still there): the board goes too, unless git tracks
   // pelota/ there, when a branch without it may just be checked out.
-  if (!existsSync(join(folder, DIR))) {
+  if (!hasDirectory) {
     if ((bc.seen || Object.keys(bc.files).length > 0) && !tracked(folder)) return { box, kids: [], locs, dirty: false, gone: true }
   } else bc.seen = true
 
@@ -924,7 +960,9 @@ function readBox(entry: BoxEntry, cache: Cache, now: number): { box: Box; kids: 
       board.nodes.push(placed)
       kids.push(placed)
     }
-    dirty = true
+    // On a branch without the board, its guide has no layout by design.
+    // Marking it dirty would turn every read into a new save and version.
+    if (hasDirectory || firstRead) dirty = true
   }
   // Post-its oldest first, so the newest is drawn on top (in a pile, it's the one you read).
   const slots = kids.flatMap((n, i) => (n.type === 'idea' ? [i] : []))
@@ -1123,6 +1161,10 @@ export function persist(before: { boards: Board[]; locs: Map<string, Loc> }, aft
         mkdirSync(d.folder, { recursive: true })
       }
       const kids = childrenOf(board, box.id)
+      // A checkout can remove a tracked board. Saving unrelated changes must
+      // not recreate its layout and block switching back to the original branch.
+      if (cache.boxes[box.id]?.seen && !existsSync(join(d.folder, DIR)) &&
+          kids.every(n => n.type === 'file' && n.data.guide) && tracked(d.folder)) continue
       if (!prevFolder.has(box.id) && existsSync(join(d.folder, META))) {
         // A board coming back (Undo), or made on a folder that already has one (a cloned repo):
         // its cards are already on disk. With none on the canvas yet, the folder is read as it is.
@@ -1158,6 +1200,9 @@ function writeBox(
     keepOutByDefault(folder)
   }
   const bc = boxCache(o.cache, box.id)
+  if (dirname(folder) === workspaceRoot()) bc.workspaceIdentity ??= workspaceIdentity(folder)
+  else delete bc.workspaceIdentity
+  const refs = rememberLines(folder, bc.lineLinks)
   const claimed = new Set([...o.locs.values()].filter((l) => l.box === box.id).map((l) => l.rel))
   const cards: Record<string, Layout> = {}
   const headings: Record<string, HeadingLayout> = {}
@@ -1173,6 +1218,7 @@ function writeBox(
     }
     let loc = o.locs.get(kid.id)
     const prev = o.prevNodes.get(kid.id)
+    const changed = !sameData(prev, kid)
     if (loc && loc.box !== box.id) {
       // Dragged here from another board: its file moves folders.
       const from = join(o.folderOf(loc.box), loc.rel)
@@ -1209,8 +1255,8 @@ function writeBox(
       }
       o.locs.set(kid.id, loc)
       const bytes = cardBytes(kid)
-      if (bytes !== null && !(back && sameData(prev, kid))) writeIfChanged(join(folder, loc.rel), bytes)
-    } else if (!sameData(prev, kid)) {
+      if (bytes !== null && (!back || changed)) writeIfChanged(join(folder, loc.rel), bytes)
+    } else if (changed) {
       const bytes = cardBytes(kid)
       if (bytes !== null) writeIfChanged(join(folder, loc.rel), bytes)
     }
@@ -1231,9 +1277,26 @@ function writeBox(
         delete bc.files[previous]
       }
     }
+    // Atomic replacement changes the inode. Remember it before unlocking:
+    // a Finder rename can happen before the watcher scans the new file.
+    if (changed || !bc.files[loc.rel]) {
+      const path = join(folder, loc.rel)
+      const st = statOf(path)
+      if (st) bc.files[loc.rel] = {
+        ino: st.ino, size: st.size, mtime: st.mtimeMs,
+        hash: st.size <= MAX_FILE_BYTES ? hashOf(path) : undefined,
+      }
+    }
+    if (kid.type === 'idea') {
+      // External notes may predate our first look. Don't anchor a line to
+      // source already edited since that note was written.
+      const unchanged = prev?.type === 'idea' && prev.data.text === kid.data.text
+      refs.remember(kid.id, kid.data.text, unchanged && kid.data.edited ? Date.parse(kid.data.edited) : undefined)
+    }
     cards[loc.rel] = layoutOf(kid)
     placed.push({ kid, rel: loc.rel })
   }
+  bc.lineLinks = Object.keys(refs.links).length ? refs.links : undefined
   // Cards deleted from this board go to the Trash (never the guide: it's the project's file).
   for (const [id, loc] of o.beforeLocs) {
     if (loc.box !== box.id || o.liveIds.has(id)) continue
