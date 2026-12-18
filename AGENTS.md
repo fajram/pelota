@@ -150,7 +150,10 @@ including a stroke in progress. Putting the pencil away saves the remaining stro
 Positions, sizes and file signatures live in `pelota/.board.json` (with the
 title), so it changes in git only when cards move. The same layout is also
 written as **JSON Canvas** (jsoncanvas.org), `pelota/board.canvas`, so the board
-opens in Obsidian and other canvas apps: the board is a group, each card a
+opens in Obsidian and other canvas apps. Open `pelota/` as the vault. The guide stays outside it.
+On save, Pelota supplies `pelota/.obsidian/snippets/pelota-cards.css` if missing. Only the user enables it in Obsidian’s Appearance settings.
+Canvas file paths are vault-relative on save. Reads accept older project-relative paths too.
+The board is a group (`pelotaBoard: true`), each ordinary file card a
 `file` node (a link card a `link` node; post-its are color `"3"`). Its
 positions win when read (`canvasPlaces`), so moving cards there moves them here;
 the rest stays in `.board.json`, so nothing depends on another app keeping our

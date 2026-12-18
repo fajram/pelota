@@ -1302,7 +1302,23 @@ function readCanvas(folder) {
 }
 function canvasGroup(nodes, boxId, title) {
 	const first = nodes[0];
-	return nodes.find((n) => n.id === boxId && n.type === "group") ?? (first?.type === "group" && title && first.label === title ? first : void 0);
+	return nodes.find((n) => n.type === "group" && n.pelotaBoard === true) ?? nodes.find((n) => n.id === boxId && n.type === "group") ?? (first?.type === "group" && title && first.label === title ? first : void 0);
+}
+function projectPath(file) {
+	return file.startsWith(`${"pelota"}/`) || GUIDES.includes(file) ? file : `${DIR}/${file}`;
+}
+function oldFrame(n, group, prev) {
+	if (!group || n.type !== "group" || n.id === group.id) return false;
+	if (n.pelotaBoard === true) return true;
+	return prev.nodes?.at(-1) === n && n.x === group.x && n.y === group.y && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(n.id) && !!n.label && (group.label === n.label || group.label?.startsWith(n.label + " ")) && Object.keys(n).every((key) => [
+		"id",
+		"type",
+		"x",
+		"y",
+		"width",
+		"height",
+		"label"
+	].includes(key)) && !prev.edges?.some((e) => e?.fromNode === n.id || e?.toNode === n.id);
 }
 /** Where board.canvas puts each card, relative to the board (its group node, if it was moved): by card id, and by file. */
 function canvasPlaces(folder, boxId, title) {
@@ -1324,7 +1340,7 @@ function canvasPlaces(folder, boxId, title) {
 	for (const n of nodes) {
 		if (n === group) continue;
 		byId.set(n.id, at(n));
-		if (n.type === "file" && typeof n.file === "string" && !byFile.has(n.file)) byFile.set(n.file, at(n));
+		if (n.type === "file" && typeof n.file === "string" && !byFile.has(projectPath(n.file))) byFile.set(projectPath(n.file), at(n));
 	}
 	return {
 		byId,
@@ -1890,6 +1906,33 @@ function persist(before, after, index, cache, now = Date.now()) {
 		canvases
 	};
 }
+const obsidianCards = `/* Only unfocused Markdown cards in this vault's canvases. */
+.canvas-node:not(.is-focused) .canvas-node-content.markdown-embed :is(.inline-title, .metadata-container, .frontmatter-container) {
+  display: none !important;
+}
+.canvas-node:not(:hover):not(.is-focused):has(.canvas-node-content.markdown-embed) > .canvas-node-label {
+  opacity: 0;
+}
+.canvas-node:not(.is-focused) .canvas-node-content.markdown-embed > .markdown-embed-content > .markdown-preview-view {
+  padding: 0 10px;
+  font-size: 14px;
+  line-height: 1.35;
+  --p-spacing: 0.5em;
+}
+`;
+function ensureObsidianSnippet(primer) {
+	try {
+		let dir = primer;
+		if (!lstatSync(dir).isDirectory()) return;
+		for (const name of [".obsidian", "snippets"]) {
+			dir = join(dir, name);
+			if (!lstatSync(dir, { throwIfNoEntry: false })) mkdirSync(dir);
+			if (!lstatSync(dir).isDirectory()) return;
+		}
+		const file = join(dir, "pelota-cards.css");
+		if (!lstatSync(file, { throwIfNoEntry: false })) writeFileSync(file, obsidianCards, { flag: "wx" });
+	} catch {}
+}
 function writeBox(box, board, o) {
 	const folder = box.data.folder;
 	const primer = join(folder, DIR);
@@ -2029,6 +2072,7 @@ function writeBox(box, board, o) {
 		headings
 	})));
 	writeCanvas(folder, box, placed, before, was.title);
+	ensureObsidianSnippet(primer);
 }
 /**
 * The board as JSON Canvas, in pelota/board.canvas: a group for the board, and a node for each
@@ -2045,6 +2089,7 @@ function writeCanvas(folder, box, placed, before, previousTitle) {
 		...group,
 		id: group?.id ?? box.id,
 		type: "group",
+		pelotaBoard: true,
 		x: ox,
 		y: oy,
 		width: Math.round(box.width ?? 420),
@@ -2052,7 +2097,7 @@ function writeCanvas(folder, box, placed, before, previousTitle) {
 		label: box.data.title
 	}];
 	for (const { kid, rel } of placed) {
-		if (kid.type === "file" && kid.data.guide && !isFile(join(folder, rel))) continue;
+		if (kid.type === "file" && kid.data.guide) continue;
 		const size = estimateSize(kid);
 		const link = kid.type === "source" && kid.data.kind === "link";
 		const geo = {
@@ -2067,7 +2112,7 @@ function writeCanvas(folder, box, placed, before, previousTitle) {
 			type: heading ? "text" : link ? "link" : "file",
 			...geo
 		};
-		const what = heading ? { text: `## ${kid.data.text.trim()}` } : link ? { url: kid.data.url } : { file: rel };
+		const what = heading ? { text: `## ${kid.data.text.trim()}` } : link ? { url: kid.data.url } : { file: rel.replace(/^pelota\//, "") };
 		Object.assign(node, prevNodes.find((n) => n.id === kid.id), {
 			id: kid.id,
 			type: node.type
@@ -2078,9 +2123,19 @@ function writeCanvas(folder, box, placed, before, previousTitle) {
 	}
 	const ours = new Set(nodes.map((n) => n.id));
 	const pelotaFile = (n) => n.type === "file" && typeof n.file === "string" && (n.file.startsWith(`${"pelota"}/`) || GUIDES.includes(n.file));
-	for (const n of prevNodes) if (!ours.has(n.id) && !before.has(n.id) && !pelotaFile(n)) nodes.push(n);
+	const frames = /* @__PURE__ */ new Set();
+	for (const n of prevNodes) {
+		if (ours.has(n.id) || before.has(n.id) || pelotaFile(n)) continue;
+		if (prev && oldFrame(n, group, prev)) frames.add(n.id);
+		else nodes.push(n);
+	}
 	const ids = new Set(nodes.map((n) => n.id));
-	const edges = (prev?.edges ?? []).filter((e) => e && ids.has(e.fromNode) && ids.has(e.toNode));
+	const endpoint = (id) => frames.has(id) && group ? group.id : id;
+	const edges = (prev?.edges ?? []).filter(Boolean).map((e) => ({
+		...e,
+		fromNode: endpoint(e.fromNode),
+		toNode: endpoint(e.toNode)
+	})).filter((e) => ids.has(e.fromNode) && ids.has(e.toNode));
 	writeIfChanged(join(folder, CANVAS), `${JSON.stringify({
 		...prev,
 		nodes,

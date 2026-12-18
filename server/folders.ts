@@ -718,8 +718,25 @@ function readCanvas(folder: string): Canvas | null {
 // Keep its shared ID (and any edges pointing to it) when this Mac has a different local ID.
 function canvasGroup(nodes: CanvasNode[], boxId: string, title: string) {
   const first = nodes[0]
-  return nodes.find((n) => n.id === boxId && n.type === 'group') ??
+  return nodes.find((n) => n.type === 'group' && n.pelotaBoard === true) ??
+    nodes.find((n) => n.id === boxId && n.type === 'group') ??
     (first?.type === 'group' && title && first.label === title ? first : undefined)
+}
+
+// Old canvases used the project root. Layout keys still do.
+function projectPath(file: string) {
+  return file.startsWith(`${DIR}/`) || GUIDES.includes(file) ? file : `${DIR}/${file}`
+}
+
+// A former writer appended the old frame after all cards. Leave uncertain groups alone.
+function oldFrame(n: CanvasNode, group: CanvasNode | undefined, prev: Canvas) {
+  if (!group || n.type !== 'group' || n.id === group.id) return false
+  if (n.pelotaBoard === true) return true
+  return prev.nodes?.at(-1) === n && n.x === group.x && n.y === group.y &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(n.id) &&
+    !!n.label && (group.label === n.label || group.label?.startsWith(n.label + ' ')) &&
+    Object.keys(n).every((key) => ['id', 'type', 'x', 'y', 'width', 'height', 'label'].includes(key)) &&
+    !prev.edges?.some((e) => e?.fromNode === n.id || e?.toNode === n.id)
 }
 
 /** Where board.canvas puts each card, relative to the board (its group node, if it was moved): by card id, and by file. */
@@ -743,7 +760,7 @@ function canvasPlaces(folder: string, boxId: string, title: string) {
   for (const n of nodes) {
     if (n === group) continue
     byId.set(n.id, at(n))
-    if (n.type === 'file' && typeof n.file === 'string' && !byFile.has(n.file)) byFile.set(n.file, at(n))
+    if (n.type === 'file' && typeof n.file === 'string' && !byFile.has(projectPath(n.file))) byFile.set(projectPath(n.file), at(n))
   }
   return { byId, byFile, group }
 }
@@ -1186,6 +1203,38 @@ export function persist(before: { boards: Board[]; locs: Map<string, Loc> }, aft
   return { format: 2, version: index.version, canvases }
 }
 
+const obsidianCards = `/* Only unfocused Markdown cards in this vault's canvases. */
+.canvas-node:not(.is-focused) .canvas-node-content.markdown-embed :is(.inline-title, .metadata-container, .frontmatter-container) {
+  display: none !important;
+}
+.canvas-node:not(:hover):not(.is-focused):has(.canvas-node-content.markdown-embed) > .canvas-node-label {
+  opacity: 0;
+}
+.canvas-node:not(.is-focused) .canvas-node-content.markdown-embed > .markdown-embed-content > .markdown-preview-view {
+  padding: 0 10px;
+  font-size: 14px;
+  line-height: 1.35;
+  --p-spacing: 0.5em;
+}
+`
+
+// Optional and off by default. Never follow a linked settings folder or replace a custom snippet.
+function ensureObsidianSnippet(primer: string) {
+  try {
+    let dir = primer
+    if (!lstatSync(dir).isDirectory()) return
+    for (const name of ['.obsidian', 'snippets']) {
+      dir = join(dir, name)
+      if (!lstatSync(dir, { throwIfNoEntry: false })) mkdirSync(dir)
+      if (!lstatSync(dir).isDirectory()) return
+    }
+    const file = join(dir, 'pelota-cards.css')
+    if (!lstatSync(file, { throwIfNoEntry: false })) writeFileSync(file, obsidianCards, { flag: 'wx' })
+  } catch {
+    // Read-only Obsidian settings must never block a board save.
+  }
+}
+
 function writeBox(
   box: Box,
   board: Board,
@@ -1313,6 +1362,7 @@ function writeBox(
   const before = new Set([...Object.values(was.cards).map((l) => l.id), ...Object.keys(was.headings)])
   writeIfChanged(join(folder, META), metaJson(keepUnknown(folder, { title: box.data.title, cards, headings })))
   writeCanvas(folder, box, placed, before, was.title)
+  ensureObsidianSnippet(primer)
 }
 
 /**
@@ -1326,16 +1376,16 @@ function writeCanvas(folder: string, box: Box, placed: { kid: Node; rel: string 
   const group = canvasGroup(prevNodes, box.id, previousTitle)
   const ox = group ? Math.round(group.x) : 0
   const oy = group ? Math.round(group.y) : 0
-  const nodes: CanvasNode[] = [{ ...group, id: group?.id ?? box.id, type: 'group', x: ox, y: oy, width: Math.round(box.width ?? 420), height: Math.round(box.height ?? 260), label: box.data.title }]
+  const nodes: CanvasNode[] = [{ ...group, id: group?.id ?? box.id, type: 'group', pelotaBoard: true, x: ox, y: oy, width: Math.round(box.width ?? 420), height: Math.round(box.height ?? 260), label: box.data.title }]
   for (const { kid, rel } of placed) {
-    if (kid.type === 'file' && kid.data.guide && !isFile(join(folder, rel))) continue // a blank AGENTS.md has no file yet
+    if (kid.type === 'file' && kid.data.guide) continue // The guide lives outside the vault.
     const size = estimateSize(kid)
     const link = kid.type === 'source' && kid.data.kind === 'link'
     const geo = { x: ox + Math.round(kid.position.x), y: oy + Math.round(kid.position.y), width: Math.round(size.w), height: Math.round(size.h) }
     // id and type first, then anything another app added to the node, then what Pelota knows now.
     const heading = kid.type === 'heading'
     const node: CanvasNode = { id: kid.id, type: heading ? 'text' : link ? 'link' : 'file', ...geo }
-    const what = heading ? { text: `## ${kid.data.text.trim()}` } : link ? { url: kid.data.url } : { file: rel }
+    const what = heading ? { text: `## ${kid.data.text.trim()}` } : link ? { url: kid.data.url } : { file: rel.replace(/^pelota\//, '') }
     Object.assign(node, prevNodes.find((n) => n.id === kid.id), { id: kid.id, type: node.type }, what, geo, kid.type === 'idea' ? { color: '3' } : {})
     // Older Pelota writers preserve extra JSON Canvas fields even when they truncate text.
     if (heading && kid.data.text.trim().includes('\n')) node.pelotaHeading = kid.data.text.trim()
@@ -1344,9 +1394,17 @@ function writeCanvas(folder: string, box: Box, placed: { kid: Node; rel: string 
   }
   const ours = new Set(nodes.map((n) => n.id))
   const pelotaFile = (n: CanvasNode) => n.type === 'file' && typeof n.file === 'string' && (n.file.startsWith(`${DIR}/`) || GUIDES.includes(n.file))
-  for (const n of prevNodes) if (!ours.has(n.id) && !before.has(n.id) && !pelotaFile(n)) nodes.push(n)
+  const frames = new Set<string>()
+  for (const n of prevNodes) {
+    if (ours.has(n.id) || before.has(n.id) || pelotaFile(n)) continue
+    if (prev && oldFrame(n, group, prev)) frames.add(n.id)
+    else nodes.push(n)
+  }
   const ids = new Set(nodes.map((n) => n.id))
-  const edges = (prev?.edges ?? []).filter((e) => e && ids.has(e.fromNode) && ids.has(e.toNode))
+  const endpoint = (id: string) => frames.has(id) && group ? group.id : id
+  const edges = (prev?.edges ?? []).filter(Boolean)
+    .map((e) => ({ ...e, fromNode: endpoint(e.fromNode), toNode: endpoint(e.toNode) }))
+    .filter((e) => ids.has(e.fromNode) && ids.has(e.toNode))
   writeIfChanged(join(folder, CANVAS), `${JSON.stringify({ ...prev, nodes, edges }, null, '\t')}\n`)
 }
 

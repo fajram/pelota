@@ -432,12 +432,18 @@ try {
   // 6c. The board is also JSON Canvas (pelota/board.canvas), so Obsidian can open it and move its cards
   const canvasFile = join(REPO, 'pelota', 'board.canvas')
   const readCanvas = () => JSON.parse(readFileSync(canvasFile, 'utf8'))
-  const noteRel = 'pelota/notes/next-set-up-analytics.md'
+  const noteRel = 'notes/next-set-up-analytics.md'
+  const vaultSettings = join(REPO, 'pelota', '.obsidian')
+  const snippet = join(vaultSettings, 'snippets', 'pelota-cards.css')
+  const appearance = join(vaultSettings, 'appearance.json')
+  check(readFileSync(snippet, 'utf8').includes('.canvas-node-content.markdown-embed') && !existsSync(appearance), 'boards include the optional Obsidian snippet without enabling it')
+  writeFileSync(snippet, '/* customized */')
+  writeFileSync(appearance, '{"enabledCssSnippets":["mine"]}')
   const cv = readCanvas()
   const cvNote = cv.nodes.find((n) => n.file === noteRel)
   const diskNote = diskNodes().find((n) => n.id === cvNote?.id)
   check(
-    cv.nodes[0].type === 'group' && cv.nodes[0].id === 'site' && cv.nodes[0].label === 'Website relaunch' && cv.nodes.some((n) => n.type === 'file' && n.file === 'AGENTS.md') &&
+    cv.nodes[0].type === 'group' && cv.nodes[0].id === 'site' && cv.nodes[0].label === 'Website relaunch' && cv.nodes[0].pelotaBoard && !cv.nodes.some((n) => n.type === 'file' && (n.file === 'AGENTS.md' || n.file.startsWith('pelota/'))) &&
       cvNote?.color === '3' && diskNote && cvNote.x - cv.nodes[0].x === diskNote.position.x && cvNote.y - cv.nodes[0].y === diskNote.position.y,
     "pelota/board.canvas has the board as a group, with each card's file where it sits",
   )
@@ -446,6 +452,10 @@ try {
   // (Obsidian moves a group's cards with it.)
   cv.nodes = cv.nodes.map((n) => ({ ...n, x: n.x + 1000 + (n.id === cvNote.id ? 40 : 0), y: n.y + 500 + (n.id === cvNote.id ? 8 : 0) }))
   cv.nodes.push({ id: 'obsidian-text', type: 'text', text: 'Added in Obsidian', x: 1000, y: 900, width: 200, height: 60 })
+  const customGroup = 'a1234567-1234-4321-8123-123456789abc'
+  cv.nodes.push({ ...cv.nodes[0], pelotaBoard: undefined, id: customGroup, label: 'My section' })
+  cv.nodes.push({ ...cv.nodes[0], pelotaBoard: undefined, id: 'b1234567-1234-4321-8123-123456789abc', label: 'Website' })
+  cv.nodes.find((n) => n.id === cvNote.id).file = 'pelota/' + noteRel
   cv.edges = [{ id: 'obsidian-edge', fromNode: 'obsidian-text', toNode: cvNote.id }]
   writeFileSync(canvasFile, JSON.stringify(cv, null, '\t'))
   const others = diskNodes().filter((n) => n.parentId === 'site' && n.id !== cvNote.id).map((n) => [n.id, n.position.x, n.position.y])
@@ -459,6 +469,9 @@ try {
   check(await until(() => { const c = readCanvas(); return c.nodes.some((n) => n.id === 'obsidian-text') && c.edges.some((e) => e.id === 'obsidian-edge') && c.nodes[0].x === cv.nodes[0].x }), "a later save keeps the text card, the arrow and the board's place from the other app")
   // Put the post-it back, so the tests below find their cards where they expect.
   const back = readCanvas()
+  check(readFileSync(snippet, 'utf8') === '/* customized */' && readFileSync(appearance, 'utf8') === '{"enabledCssSnippets":["mine"]}', 'saving preserves custom CSS and Obsidian preferences')
+  check(back.nodes.filter((n) => n.type === 'group').length === 2 && back.nodes.some((n) => n.id === customGroup) &&
+    back.nodes.some((n) => n.id === cvNote.id && n.file === noteRel), 'legacy paths and stale frames migrate while custom UUID groups survive')
   back.nodes = back.nodes.map((n) => (n.id === cvNote.id ? { ...n, x: back.nodes[0].x + diskNote.position.x, y: back.nodes[0].y + diskNote.position.y } : n))
   writeFileSync(canvasFile, JSON.stringify(back, null, '\t'))
   await until(() => diskNodes().find((m) => m.id === cvNote.id)?.position.x === diskNote.position.x)
@@ -3237,7 +3250,7 @@ try {
       !existsSync(join(root, 'Brief.md')) && readFileSync(join(project, 'AGENTS.md'), 'utf8') === 'Keep this at the root',
       'migration numbers conflicting names, keeps both files and leaves the project guide alone')
     check(card?.position.x === 51 && card.position.y === 89 && card.width === 244 && card.height === 143 &&
-      JSON.parse(readFileSync(join(root, 'board.canvas'), 'utf8')).nodes.some((n) => n.id === card.id && n.file === 'pelota/documents/Brief 2.md'),
+      JSON.parse(readFileSync(join(root, 'board.canvas'), 'utf8')).nodes.some((n) => n.id === card.id && n.file === 'documents/Brief 2.md'),
       'a migrated document keeps its id, position and size, with the new path in JSON Canvas')
     await call('write_file', { board: 'Old layout', name: 'Brief 2.md', content: 'Updated text' })
     check(existsSync(moved) && readFileSync(moved, 'utf8') === 'Updated text' && diskBox('old-brief')?.data.preview === 'Updated text',

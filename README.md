@@ -32,6 +32,10 @@ You can also [connect your editor through MCP](https://www.pelota.dev/docs#edito
 
 Your notes and sketches live alongside your code in `pelota/` as Markdown and SVG files. Board layouts use [JSON Canvas](https://jsoncanvas.org/), an open format originally created for Obsidian. New boards stay out of Git by default. Uninstall Pelota and keep your files.
 
+**Using Obsidian** — Open the project's `pelota/` folder as a vault, then open `board.canvas`. For more room to read cards, open **Settings → Appearance → CSS snippets**, refresh the list and enable **pelota-cards** once per vault. It hides titles and properties on unfocused Markdown cards across that vault’s canvases. Hover to see the filename. Turn it off there anytime.
+
+Pelota adds the snippet on save and leaves existing copies and Obsidian preferences alone. The project guide stays outside the vault. Older boards switch to vault-relative paths on the next Pelota save. If you share a board through Git, upgrade together so older versions don't rewrite those paths.
+
 Working with others? [Share your board through Git](https://www.pelota.dev/docs#sharing) so teammates get the sketches and decisions behind the code.
 
 [Docs](https://www.pelota.dev/docs) · [Privacy and storage](https://www.pelota.dev/privacy) · [Changelog](https://www.pelota.dev/changelog) · [MIT license](LICENSE) · [Trademarks](TRADEMARKS.md)
