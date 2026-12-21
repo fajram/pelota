@@ -1,0 +1,85 @@
+{
+  "name": "pelota",
+  "version": "0.1.42",
+  "homepage": "https://www.pelota.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fajram/pelota.git"
+  },
+  "bugs": {
+    "url": "https://github.com/fajram/pelota/issues"
+  },
+  "type": "module",
+  "scripts": {
+    "predev": "npm run build:plugin",
+    "dev": "vite",
+    "build": "tsc -b && vite build && node scripts/build-plugin.mjs",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "shot": "node scripts/shot.mjs",
+    "presmoke": "npm run build",
+    "smoke": "node scripts/smoke.mjs",
+    "build:plugin": "node scripts/build-plugin.mjs",
+    "mcp": "node server/mcp.ts",
+    "start": "node bin/pelota.mjs",
+    "test": "node --test scripts/*.test.mjs",
+    "prepack": "npm run build >&2"
+  },
+  "devDependencies": {
+    "@fontsource-variable/familjen-grotesk": "^5.3.1",
+    "@fontsource/fira-mono": "^5.3.1",
+    "@fontsource/shantell-sans": "^5.3.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@primer/octicons-react": "^19.43.0",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "@xyflow/react": "^13.0.3",
+    "dompurify": "^3.5.1",
+    "highlight.js": "^11.13.0",
+    "jsonc-parser": "^3.3.1",
+    "marked": "^16.4.2",
+    "mermaid": "^12.4.1",
+    "oxlint": "^1.94.0",
+    "playwright": "^1.65.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "rolldown": "~1.3.4",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
+  },
+  "description": "A local, open-source workspace for macOS. Sketch ideas and keep decisions alongside your code, on your own or with coding agents.",
+  "keywords": [
+    "local-first",
+    "sketches",
+    "project-workspace",
+    "codex",
+    "opencode",
+    "mcp",
+    "agents",
+    "ai-agents",
+    "agents-md",
+    "context",
+    "memory",
+    "canvas",
+    "macos"
+  ],
+  "license": "MIT",
+  "bin": {
+    "pelota": "bin/pelota.mjs"
+  },
+  "files": [
+    "TRADEMARKS.md",
+    "bin",
+    "dist",
+    "plugin",
+    ".claude-plugin",
+    "!dist/fonts"
+  ],
+  "engines": {
+    "node": ">=22"
+  }
+}

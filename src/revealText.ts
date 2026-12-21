@@ -1,0 +1,26 @@
+export function revealText(el: HTMLTextAreaElement, start: number, end: number) {
+  el.setSelectionRange(start, end)
+  // Measure wrapped lines at the current editor width.
+  const measure = document.createElement('pre')
+  measure.style.cssText = 'visibility:hidden;height:auto;bottom:auto'
+  measure.style.width = el.clientWidth + 'px'
+  measure.textContent = el.value.slice(0, start) + '\u200b'
+  el.parentElement!.append(measure)
+  el.scrollTop = measure.offsetHeight - 16 - el.clientHeight / 2
+  measure.remove()
+}
+
+export function textRange(layer: Element, start: number, end: number) {
+  const walk = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT)
+  const range = new Range()
+  let offset = 0
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const next = offset + node.nodeValue!.length
+    if (start >= offset && start < next) range.setStart(node, start - offset)
+    if (end <= next) {
+      range.setEnd(node, end - offset)
+      return range
+    }
+    offset = next
+  }
+}

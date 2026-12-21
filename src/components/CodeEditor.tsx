@@ -1,0 +1,125 @@
+import { trackBrackets } from '../brackets'
+import { CodeFind } from './CodeFind'
+import { useTabs } from '../tabs'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { isCodeFile } from '../util'
+import { codeKeyDown } from '../codeKeyDown'
+
+const aliases: Record<string, string> = {
+  tsx: 'typescript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript', jsonc: 'json',
+  htm: 'xml', html: 'xml', h: 'c', cc: 'cpp', m: 'objectivec', sh: 'bash', zsh: 'bash',
+  toml: 'ini', cfg: 'ini', env: 'ini',
+}
+
+type Props = ComponentProps<'textarea'> & { plain?: boolean; tabId?: string; file?: string; value: string }
+
+// Keep the native textarea for selection, IME and undo. Only paint tokens
+// behind it when the grammar is ready and the document is small enough.
+export function CodeEditor({ plain, tabId, file, value, ...props }: Props) {
+  // Keep the native buffer and undo stack, but only render the visible tab's overlays.
+  const visible = useTabs(s => !s.collapsed && s.active === tabId)
+  const highlight = !plain && visible && !!file && !!value && value.length <= 100_000
+  const [find, setFind] = useState<HTMLTextAreaElement>()
+  const wrapper = useRef<HTMLDivElement>(null)
+  const gutter = useRef<HTMLDivElement>(null)
+  const lines = useMemo(() => file && isCodeFile(file) ? value.split(/\r\n?|\n/) : undefined, [file, value])
+  const paint = useRef<HTMLPreElement>(null)
+  const [engine, setEngine] = useState<typeof import('highlight.js/lib/common').default>()
+  useEffect(() => {
+    if (highlight) void import('highlight.js/lib/common').then(m => setEngine(m.default)).catch(() => {})
+  }, [highlight])
+  const html = useMemo(() => {
+    if (!engine || !highlight || !file) return
+    const ext = file.split('.').pop()!.toLowerCase()
+    const language = Object.hasOwn(aliases, ext) ? aliases[ext]! : ext
+    if (!engine.getLanguage(language)) return
+    try {
+      return engine.highlight(value, { language, ignoreIllegals: true }).value
+    } catch { return }
+  }, [engine, file, value, highlight])
+
+  useLayoutEffect(() => {
+    const input = wrapper.current?.querySelector('textarea')
+    if (!input || !visible || !file) return
+    const sync = () => {
+      const width = input.clientWidth + 'px'
+      for (const layer of [gutter.current, paint.current]) {
+        if (!layer) continue
+        layer.style.width = width
+        layer.scrollTop = input.scrollTop
+      }
+    }
+    sync()
+    const resize = new ResizeObserver(sync)
+    resize.observe(input)
+    return () => resize.disconnect()
+  }, [html, lines, visible, file])
+
+  useLayoutEffect(() => {
+    const input = wrapper.current?.querySelector('textarea')
+    const numbers = gutter.current
+    if (!input || !numbers) return
+    let active: Element | undefined
+    const markLine = () => {
+      numbers.classList.toggle('has-selection', input.selectionStart !== input.selectionEnd)
+      const end = input.selectionDirection === 'backward' ? input.selectionStart : input.selectionEnd
+      const text = input.value
+      let row = 0
+      for (let i = 0; i < end; i++) if (text[i] === '\n') row++
+      const next = numbers.children[row]
+      if (next === active) return
+      active?.classList.remove('is-active')
+      next?.classList.add('is-active')
+      active = next
+    }
+    markLine()
+    input.addEventListener('selectionchange', markLine)
+    input.addEventListener('focus', markLine)
+    return () => {
+      active?.classList.remove('is-active')
+      input.removeEventListener('selectionchange', markLine)
+      input.removeEventListener('focus', markLine)
+    }
+  }, [lines, visible])
+
+  useEffect(() => {
+    const input = wrapper.current?.querySelector('textarea')
+    if (!visible || !input) return
+    function shortcut(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return
+      if (document.querySelector('dialog[open]') || (e.target instanceof HTMLElement && e.target.closest('input,textarea,[contenteditable]') && !e.target.closest('.doc-panel'))) return
+      e.preventDefault()
+      if (find) document.querySelector<HTMLInputElement>('.code-find input')?.select()
+      else if (input) setFind(input)
+    }
+    window.addEventListener('keydown', shortcut, true)
+    return () => window.removeEventListener('keydown', shortcut, true)
+  }, [visible, file, find])
+
+  useLayoutEffect(() => {
+    const input = wrapper.current?.querySelector('textarea')
+    const layer = paint.current
+    if (!input || !layer || !visible) return
+    return trackBrackets(input, layer, gutter.current)
+  }, [visible, html, value, lines])
+
+  if (!file) return <textarea {...props} value={value} />
+  return (
+    <>
+    {visible && find && <CodeFind html={html} input={find} value={value} close={() => setFind(undefined)} />}
+    <div className="code-editor" ref={wrapper} style={lines ? { '--code-indent': String(lines.length).length * 9 + 36 + 'px' } as React.CSSProperties : undefined}>
+      {/* Mirror the textarea's wrap width so only the first visual row gets a number. */}
+      {visible && lines && <div aria-hidden="true" className="code-lines" ref={gutter}>
+        {lines.map((line, i) => <div key={i} data-number={i + 1}>{line || '\u200b'}</div>)}
+      </div>}
+      {highlight && !html && <pre aria-hidden="true" ref={paint}>{value + '\u200b'}</pre>}
+      {html && <pre aria-hidden="true" ref={paint} dangerouslySetInnerHTML={{ __html: html + '\u200b' }} />}
+      <textarea {...props} value={value} wrap="soft" spellCheck={false} autoCapitalize="off" autoCorrect="off"
+        onKeyDown={codeKeyDown} onScroll={e => {
+          if (paint.current) paint.current.scrollTop = e.currentTarget.scrollTop
+          if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop
+        }} />
+    </div>
+    </>
+  )
+}

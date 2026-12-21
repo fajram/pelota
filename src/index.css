@@ -1,0 +1,1168 @@
+:root {
+  color-scheme: light dark;
+  --selection-ring: 0 0 0 1.5px var(--accent);
+  --meta-size: 12px;
+  /* tldraw's tokens (packages/editor/editor.css, light theme) */
+  --bg: #fafafa;
+  --card: hsl(0, 0%, 99%);
+  --card-2: hsl(204, 16%, 94%);
+  --ink: hsl(0, 0%, 11%);
+  --ink-2: hsl(204, 4%, 45%);
+  --ink-3: hsl(204, 4%, 55%);
+  --line: hsl(0, 0%, 91%);
+  --line-2: hsl(0, 0%, 0%, 10%);
+  --hover: hsl(0, 0%, 0%, 4.3%);
+  --accent: hsl(214, 84%, 56%);
+  --accent-soft: hsl(214, 84%, 56%, 12%);
+  --idea-bg: hsl(0, 0%, 100%);
+  --note: #fff3bc;
+  --r-panel: 11px;
+  --r-menu: 9px;
+  --r-button: 8px;
+  --r-card: 6px;
+  --r-shape: 4px;
+  /* shadow-1: shapes and small things; shadow-2: panels; shadow-3: menus and dialogs */
+  --shadow: 0px 1px 2px hsl(0, 0%, 0%, 25%), 0px 1px 3px hsl(0, 0%, 0%, 9%);
+  --shadow-lg: 0px 0px 2px hsl(0, 0%, 0%, 12%), 0px 2px 3px hsl(0, 0%, 0%, 16%), 0px 2px 6px hsl(0, 0%, 0%, 0.07), inset 0px 0px 0px 1px hsl(0, 0%, 100%);
+  --shadow-menu: 0px 1px 2px hsl(0, 0%, 0%, 28%), 0px 2px 6px hsl(0, 0%, 0%, 14%), inset 0px 0px 0px 1px hsl(0, 0%, 100%);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --font-ui: 'Familjen Grotesk Variable', system-ui, -apple-system, sans-serif;
+  --font-draw: 'Shantell Sans', system-ui, sans-serif;
+  --font-mono: 'Fira Mono', Menlo, Consolas, monospace;
+  --code-small: 400 12px/16px var(--font-mono);
+  --code-large: 400 14px/20px var(--font-mono);
+
+  font-family: var(--font-ui);
+  letter-spacing: 0.16px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: calc(20 / 14);
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: hsl(240, 5%, 6.5%);
+    --card: hsl(235, 6.8%, 13.5%);
+    --card-2: hsl(260, 4.5%, 10.5%);
+    --ink: hsl(0, 9%, 94%);
+    --ink-2: hsl(204, 4%, 75%);
+    --ink-3: hsl(204, 4%, 50%);
+    --line: hsl(240, 9%, 22%);
+    --line-2: hsl(0, 0%, 100%, 10%);
+    --hover: hsl(0, 0%, 100%, 5%);
+    --accent: hsl(217, 89%, 61%);
+    --accent-soft: hsl(217, 89%, 61%, 16%);
+    --idea-bg: hsl(240, 5%, 9.5%);
+    --note: #eedfa0;
+    --shadow: 0px 1px 2px hsl(0, 0%, 0%, 16.1%), 0px 1px 3px hsl(0, 0%, 0%, 22%), inset 0px 0px 0px 1px hsl(245, 12%, 23%);
+    --shadow-lg: 0px 1px 3px hsl(0, 0%, 0%, 50%), 0px 2px 6px hsl(0, 0%, 0%, 25%), inset 0px 0px 0px 1px hsl(245, 12%, 23%);
+    --shadow-menu: 0px 1px 3px hsl(0, 0%, 0%, 50%), 0px 2px 12px hsl(0, 0%, 0%, 50%), inset 0px 0px 0px 1px hsl(245, 12%, 23%);
+  }
+}
+
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; }
+button, input, textarea { font: inherit; letter-spacing: inherit; color: inherit; }
+[data-pelota-mac] :is(input, textarea, [contenteditable]) {
+  caret-color: color-mix(in srgb, currentColor 65%, transparent);
+}
+/* Handwriting keeps its own spacing. */
+.idea { letter-spacing: 0; }
+button { cursor: pointer; line-height: 18px; }
+.placeholder { color: var(--ink-3); }
+
+/* ---------- Canvas ---------- */
+.board { position: fixed; inset: 0; isolation: isolate; } /* card layers stay under the bars and dialogs */
+.react-flow {
+  --xy-background-color: var(--bg);
+  --xy-selection-background-color: var(--accent-soft);
+  --xy-selection-border: 1px solid var(--accent);
+  --xy-node-boxshadow-selected: none;
+}
+.react-flow__node { font-size: 14px; }
+/* Several cards selected: each keeps its own highlight, with no box drawn around them all */
+.react-flow__nodesselection-rect { display: none; }
+
+/* ---------- Tidy (above two or more selected cards) ---------- */
+.tidy-bar { display: flex; gap: 4px; }
+.tidy-button {
+  height: 22px; padding: 0 9px 2px; /* the label sits 1px above centre, which looks centred */
+  border: 1px solid var(--line); border-radius: 99px; color: var(--ink-2);
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+  backdrop-filter: blur(16px) saturate(160%); -webkit-backdrop-filter: blur(16px) saturate(160%);
+  font: 400 var(--meta-size)/16px var(--font-ui); letter-spacing: 0.32px;
+  transition: color 120ms, border-color 120ms;
+}
+.tidy-button:hover { color: var(--ink); border-color: var(--line-2); }
+.react-flow__attribution { background: transparent; opacity: 0.5; }
+
+/* ---------- Idea (post-it) ---------- */
+.idea {
+  width: 160px;
+  height: 160px;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 14px 10px;
+  border-radius: 2px;
+  background: var(--note);
+  color: #1d1b16;
+  line-height: 1.3;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 4px 10px rgba(0, 0, 0, 0.08);
+  transition: box-shadow 160ms var(--ease);
+  overflow: hidden;
+}
+.idea .note-ref { padding: 0; border: 0; background: none; font: 500 1em var(--font-ui); letter-spacing: 0.16px; text-align: left; color: inherit; overflow-wrap: anywhere; text-decoration: underline 1px; text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); }
+.idea .github-ref { white-space: nowrap; }
+.idea .note-ref:hover { opacity: 0.7; }
+.idea p {
+  flex: 1;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent);
+}
+.idea.is-selected, .idea.is-editing { box-shadow: 0 0 0 2px var(--accent), 0 4px 10px rgba(0, 0, 0, 0.1); }
+.idea textarea {
+  flex: 1;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  resize: none;
+  overflow: auto;
+  line-height: inherit;
+}
+.idea footer, .file-card footer {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 400 11px/16px var(--font-ui);
+  letter-spacing: 0.4px;
+  color: var(--ink-3);
+  opacity: 0.9;
+  white-space: nowrap;
+}
+.idea footer { margin-top: 6px; color: rgba(29, 27, 22, 0.6); }
+.card-author { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+.idea-by { overflow: hidden; text-overflow: ellipsis; }
+.idea-at { margin-left: auto; flex: none; }
+
+/* ---------- Source (link or MCP tool) ---------- */
+.source {
+  width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow);
+}
+.source.is-selected, .source.is-editing { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+/* Shown like a file card: a gray icon and the name, then the detail below (see .file-card) */
+.file-preview.source-detail { display: grid; }
+.source-detail span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+form.source { width: 240px; flex-direction: column; align-items: stretch; gap: 6px; cursor: default; }
+form.source input {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--card);
+  outline: 0;
+  font-size: 14px;
+}
+form.source input:focus { border-color: var(--accent); }
+.source-kinds { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.source-kinds button {
+  border: 1px solid var(--line-2);
+  border-radius: 99px;
+  padding: 2px 9px;
+  background: none;
+  font-size: 12px; line-height: 16px; letter-spacing: 0.32px;
+  color: var(--ink-2);
+}
+.source-kinds button[aria-checked='true'] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+form.source .button { justify-self: end; }
+
+/* ---------- Pelota (box) ---------- */
+.primer {
+  width: 100%;
+  height: 100%;
+  border-radius: 18px;
+  background: var(--idea-bg);
+  border: 1.5px solid var(--line-2);
+  box-shadow: var(--shadow);
+  transition: border-color 160ms, background 160ms;
+}
+.primer.is-selected { border-color: var(--accent); }
+.primer.is-drop-target { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--idea-bg)); }
+.primer header { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; }
+.primer-title, .primer-title-input {
+  flex: 1;
+  min-width: 0;
+  font-weight: 650;
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.primer-title-input { border: 0; outline: 0; padding: 0; background: none; }
+.frame-resize-line { border-color: transparent !important; }
+.frame-resize-handle {
+  width: 7px !important;
+  height: 7px !important;
+  border-radius: 3px;
+  background: var(--card) !important;
+  border: 1.5px solid var(--accent) !important;
+}
+
+.link {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* ---------- Board bar ---------- */
+/* The logo, top left, level with the top bar */
+.brand {
+  position: fixed;
+  top: 13px; /* the drawing's middle sits on the top bar's */
+  left: 20px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  color: var(--ink);
+  user-select: none;
+  z-index: 15;
+}
+.brand:hover .brand-mark path { stroke: var(--ink-2); }
+/* A ball in mid-bounce with its path behind it, a touch bigger than it was beside the word */
+.brand-mark { width: 35.1px; height: 26px; flex: none; overflow: visible; }
+.brand-mark path { fill: none; stroke: var(--ink-3); stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.brand-mark circle { fill: currentColor; }
+.topbar {
+  position: fixed;
+  top: 14px;
+  /* A fractional transform can soften the canvas name in WebKit. */
+  left: 50%;
+  translate: -50% 0;
+  left: round(nearest, 50%, 1px);
+  translate: round(nearest, -50%, 1px) 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 15;
+  max-width: calc(100vw - 12px);
+}
+.board-bar {
+  min-width: 68px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  z-index: 15;
+}
+.board-name {
+  max-width: 320px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 99px;
+  background: none;
+  font-size: 15px;
+  font-weight: 650;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button.board-name:hover { background: var(--hover); }
+input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px var(--accent); }
+.board-name-wrap.is-editing { display: grid; }
+.board-name-wrap.is-editing > * { grid-area: 1 / 1; }
+.board-name-sizer { visibility: hidden; white-space: pre; }
+.board-switch { display: grid; place-items: center; width: 30px; align-self: stretch; flex: none; padding: 0; border: 0; background: none; color: var(--ink-3); }
+.board-switch svg { display: block; }
+.board-switch:hover, .board-switch[aria-expanded='true'] { background: var(--hover); color: var(--ink-2); }
+/* Every row the same 2px apart, New canvas included, so two hover backgrounds never touch */
+.menu.board-menu { top: calc(100% + 8px); bottom: auto; left: 0; width: min(308px, calc(100vw - 24px)); display: grid; gap: 2px; }
+.board-row { position: relative; display: flex; align-items: center; border-radius: 6px; }
+.canvas-list { max-height: min(420px, 100vh - 180px); overflow-y: auto; overscroll-behavior: contain; min-width: 0; }
+.canvas-list > * + * { margin-top: 2px; }
+.canvas-search { width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 8px; background: transparent; outline-offset: -2px; }
+.canvas-none { padding: 0 8px; }
+.canvas-search::placeholder { color: var(--ink-3); opacity: 1; }
+.board-menu :is(.canvas-none, .canvas-archived, .canvas-restore, .board-archive, .board-new) { color: var(--ink-3); }
+.board-menu :is(.canvas-archived, .canvas-restore, .board-archive, .board-new):hover { background: none; color: var(--ink-2); }
+.canvas-archived svg { color: inherit; }
+.menu .canvas-archived { justify-content: space-between; }
+.canvas-archived[aria-expanded=true] svg { rotate: 180deg; }
+.menu .canvas-restore { font-size: 12px; line-height: 16px; letter-spacing: 0.32px; }
+.canvas-restore span { flex: 1; color: var(--ink); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-row > button[role='menuitemradio'] { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board-row:has(.board-archive):is(:hover, :focus-within) > button[role='menuitemradio'] { padding-right: 116px; }
+.menu .board-archive { position: absolute; right: 50px; width: auto; height: 24px; padding: 0 6px; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; opacity: 0; }
+.board-row:is(:hover, :focus-within) .board-archive { opacity: 1; }
+/* The whole row is pointed at, Delete included: its background stays while Delete is hovered */
+.board-row:hover > button[role='menuitemradio'] { background: var(--hover); }
+.board-row.is-current > button[role='menuitemradio'] { background: var(--hover); font-weight: 600; }
+/* Delete: a quiet trash icon at the right end of a row, only while you point at it. */
+.menu .board-delete { position: absolute; right: 4px; width: auto; height: 24px; padding: 0 6px; justify-content: center; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; color: #e5484d; opacity: 0; }
+.board-row:is(:hover, :focus-within) .board-delete { opacity: 1; }
+.menu .board-delete:hover { background: none; color: #c0282d; }
+/* New canvas: just a plus, quiet until pointed at. */
+.menu .board-new { width: 100%; gap: 8px; }
+.board-menu .board-new:hover { background: var(--hover); }
+.board-empty {
+  position: fixed;
+  inset: 50% 0 auto;
+  margin: 0;
+  text-align: center;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+/* After the one line, as quiet as it: a sample board to try before linking a project. */
+.board-empty .sample-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--ink-3);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.board-empty .sample-link:hover { color: var(--ink); }
+
+/* ---------- Toolbar ---------- */
+.toolbar {
+  display: flex;
+  gap: 2px;
+  padding: 5px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  z-index: 10;
+}
+.toolbar button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 99px;
+  background: none;
+  font-weight: 500;
+  transition: background 120ms;
+}
+.toolbar button:hover { background: var(--hover); }
+
+.button {
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--card);
+  font-size: 14px;
+  font-weight: 400;
+}
+/* Hover fills like every other control (the same gray over the button's own colour); text and border stay */
+.button:not(.primary):hover:not(:disabled) { background-image: linear-gradient(var(--hover), var(--hover)); }
+.icon-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-3);
+  font-size: 20px;
+  line-height: 1;
+}
+.icon-button:hover { background: var(--hover); color: var(--ink); }
+.icon-button.small { width: 22px; height: 22px; font-size: 16px; flex: none; }
+
+.modal.doc { width: min(760px, calc(100vw - 32px)); height: min(640px, calc(100vh - 64px)); }
+.doc-editor {
+  flex: 1;
+  margin: 0;
+  padding: 16px 20px;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  font: var(--code-large);
+  letter-spacing: 0;
+  font-variant-ligatures: none;
+  border-radius: 0 0 20px 20px;
+}
+
+.button:disabled { opacity: 0.4; cursor: default; }
+
+.link.subtle { color: var(--ink-3); font-size: 12px; line-height: 16px; letter-spacing: 0.32px; font-weight: 400; }
+.menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  min-width: 160px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  z-index: 5;
+}
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 14px;
+  text-align: left;
+}
+.menu button:hover { background: var(--hover); }
+
+/* ---------- Toast ---------- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 112px;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 16px;
+  border-radius: 99px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 14px;
+  box-shadow: var(--shadow-lg);
+  z-index: 30;
+  animation: toast-in 220ms var(--ease);
+}
+.toast .link { color: color-mix(in srgb, var(--accent) 60%, var(--bg)); }
+@keyframes toast-in { from { opacity: 0; translate: -50% 8px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+}
+
+.toast.is-error { background: #c9302c; color: white; max-width: min(640px, calc(100vw - 40px)); border-radius: 16px; }
+.toast.is-error .link { color: white; opacity: 0.85; }
+
+/* ---------- Modals ---------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.25);
+  animation: fade-in 160ms var(--ease);
+}
+@keyframes fade-in { from { opacity: 0; } }
+.modal {
+  width: min(720px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+}
+.modal-bar { display: flex; align-items: baseline; gap: 10px; padding: 16px 14px 4px 20px; }
+.modal-bar h2 { margin: 0; font-size: 17px; }
+.modal-bar .hint { flex: 1; color: var(--ink-3); font-size: 12px; letter-spacing: 0.32px; line-height: 16px; }
+
+/* ---------- Box header extras ---------- */
+.folder-badge {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.folder-badge:hover, .folder-badge[aria-expanded='true'] { background: var(--hover); color: var(--ink); }
+.board-where { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: none; }
+.board-where .button.small { min-width: 0; height: 26px; padding: 0 10px 1px; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; }
+.folder-badge.is-missing { width: auto; color: #e5484d; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; white-space: nowrap; }
+.folder-wrap { position: relative; flex: none; }
+.menu.folder-menu { position: fixed; bottom: auto; min-width: 220px; max-width: 320px; z-index: 40; display: grid; }
+.folder-menu .danger { color: #e5484d; }
+/* ---------- Board bar extras ---------- */
+/* Pelota's server isn't reachable: said under the top bar, and the agents can't be opened. */
+.offline { position: fixed; top: 72px; left: 50%; translate: -50% 0; margin: 0; z-index: 15; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; color: #e5484d; white-space: nowrap; pointer-events: none; }
+.loading { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; color: var(--ink-3); }
+
+.button.primary { border-color: var(--accent); background: var(--accent); color: white; min-width: 92px; }
+.button.primary:hover { color: white; filter: brightness(1.08); }
+
+.modal-bar .icon-button { margin-left: auto; align-self: center; }
+.icon-button svg { display: block; }
+
+/* Board agents */
+.board-agents svg { margin-left: auto; color: var(--ink-3); }
+.folder-menu > div:hover > .board-agents[aria-expanded="true"] { background: var(--hover); }
+.board-agents:disabled { opacity: .4; cursor: default; }
+.menu.agent-menu { position: fixed; width: 218px; bottom: auto; z-index: 40; max-height: calc(100vh - 16px); overflow: auto; }
+.agent-menu [role="menuitem"] { gap: 5px; }
+.agent-menu .agent-active { color: #238552; }
+@media (prefers-color-scheme: dark) { .agent-menu .agent-active { color: #56c98c; } }
+.git-note, .agent-menu small { color: var(--ink-3); font-size: var(--meta-size); letter-spacing: 0.32px; line-height: 16px; font-weight: 400; }
+.agent-menu small { margin-left: auto; }
+.agent-menu .agent-problem { color: #e5484d; }
+/* ---------- Files (text, AGENTS.md, conversations, images) ---------- */
+.react-flow__node-file, .react-flow__node-drawing { border-radius: 12px; }
+.file-card {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transition: box-shadow 160ms var(--ease), border-color 160ms;
+}
+.file-card:hover { box-shadow: var(--shadow-lg); }
+.file-card.is-selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow); }
+:is(.file-card, .source) header { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-2); }
+.file-icon { display: grid; place-items: center; flex: none; width: 18px; font-size: 15px; line-height: 1; letter-spacing: 0; } /* an emoji per kind of card */
+.file-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-card.is-agents-md { background: var(--card-2); }
+.file-preview {
+  flex: 1;
+  margin: 0;
+  font-size: 12px; letter-spacing: 0.32px;
+  line-height: 16px;
+  color: var(--ink-2);
+  white-space: pre-line;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+.file-preview.is-code { font: var(--code-small); letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+:is(.file-preview.is-code, .idea button.note-ref) { font-variant-ligatures: none; }
+.file-preview.is-empty { color: var(--ink-3); }
+.file-card.kind-image { padding: 0; background: none; border: 0; box-shadow: none; overflow: visible; }
+.file-card.kind-image:hover { box-shadow: none; }
+.file-card.kind-image img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; border-radius: var(--r-card); }
+.file-card.kind-image.is-selected { box-shadow: var(--selection-ring); }
+.resize-line { border-color: var(--accent) !important; }
+.resize-handle { width: 9px !important; height: 9px !important; border-radius: 3px; background: var(--card) !important; border: 1.5px solid var(--accent) !important; }
+
+/* ---------- Sketches and the pencil ---------- */
+.drawing { display: block; overflow: visible; border-radius: 8px; }
+.drawing path, .pencil-ink path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pencil-layer { position: absolute; inset: 0; z-index: 5; cursor: crosshair; touch-action: none; }
+.pencil-ink { position: absolute; inset: 0; pointer-events: none; }
+.toolbar button.is-on { background: var(--accent-soft); color: var(--accent); }
+.toolbar button svg { flex: none; }
+
+/* ---------- File viewer ---------- */
+/* As wide as its name (field-sizing; `size` where that isn't supported), up to the bar's width: only a name too long for that is cut, with an ellipsis */
+.file-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  field-sizing: content;
+  text-overflow: ellipsis;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  outline: 0;
+}
+.modal:not(:has(.doc-views)) .file-title:hover:not(:focus) { background: var(--hover); }
+.modal.doc.is-image { height: auto; max-height: calc(100vh - 64px); }
+.annotation-bar { align-items: center; flex-wrap: wrap; gap: 6px; }
+.annotation-bar .file-title { flex: 1; }
+.annotation-bar + [role="alert"] { margin: 8px 20px 0; font-size: 14px; }
+.annotation-bar .button { display: inline-flex; align-items: center; justify-content: center; height: 30px; line-height: 1; border-radius: 999px; min-width: 0; padding: 0 15px 2px; }
+.annotation-tools { display: flex; align-items: center; gap: 3px; margin-right: 8px; }
+.annotation-tools .icon-button { width: 30px; height: 30px; border-radius: 50%; margin: 0; }
+.annotation-tools .icon-button[aria-pressed="true"] { background: var(--hover); color: var(--ink); }
+.annotation { position: relative; max-width: 100%; min-width: 0; }
+.annotation svg[data-tool="text"] { cursor: text; user-select: none; }
+.annotation-editor { position: absolute; inset: 0; container-type: inline-size; pointer-events: none; }
+.annotation-label { position: absolute; pointer-events: auto; resize: none; overflow: hidden; touch-action: none; min-width: 0; padding: 0; font: 600 16px/1.25 sans-serif; background: transparent; border: 0; outline: none; box-shadow: none; }
+.annotation svg text { white-space: pre; pointer-events: bounding-box; }
+.annotation svg [data-mark] { cursor: grab; user-select: none; }
+.annotation svg [data-selected="true"] { filter: drop-shadow(0 0 2px var(--accent)); }
+.annotation[data-moving="true"], .annotation[data-moving="true"] svg, .annotation svg [data-mark]:active { cursor: grabbing; }
+.annotation img { display: block; }
+.annotation svg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+.image-view { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 16px; overflow: auto; }
+.image-view img { max-width: 100%; max-height: calc(100vh - 160px); border-radius: 8px; }
+
+/* ---------- Zoom ---------- */
+.feedback {
+  position: fixed;
+  left: 20px;
+  bottom: 21px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px; letter-spacing: 0.32px;
+  line-height: 16px; /* the icon's own size, so it lands on whole pixels and stays sharp */
+  font-weight: 500;
+  color: var(--ink-3);
+  text-decoration: none;
+  z-index: 10;
+}
+.feedback:hover { color: var(--ink); }
+.feedback svg { flex: none; display: block; }
+.zoom {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  z-index: 10;
+}
+.zoom button {
+  padding: 0 6px;
+  border: 0;
+  border-radius: 99px;
+  background: none;
+  color: var(--ink-2);
+  font-size: 16px;
+  line-height: 1;
+  transition: background 120ms, color 120ms;
+}
+.zoom button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.zoom button:disabled { opacity: 0.35; cursor: default; }
+.zoom .zoom-pct { min-width: 52px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
+
+.source-form-title { font-size: 12px; line-height: 16px; letter-spacing: 0.32px; font-weight: 600; margin-right: auto; }
+
+/* ---------- tldraw look: radii, shadows, type ---------- */
+/* Panels: rounded rectangles (11px), tldraw's panel shadow, no border */
+.board-bar, .toolbar, .zoom, .running-control { border-radius: var(--r-panel); border: 0; background: var(--card); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: var(--shadow); }
+.toolbar { padding: 4px; min-width: 0; }
+.zoom { padding: 3px 4px; gap: 0; border-radius: 99px; }
+.toolbar button, .board-name, .board-switch { border-radius: var(--r-button); }
+.toolbar button { position: relative; width: 40px; height: 40px; padding: 0; justify-content: center; color: var(--ink); }
+/* Tooltips: black, after a short pause (tldraw style), below the toolbar. */
+.tip {
+  position: absolute; left: 50%; transform: translate(-50%, 0);
+  display: flex; align-items: center; gap: 8px; white-space: nowrap;
+  padding: 5px 8px 6px; border-radius: 6px; background: #000; color: #fff;
+  font-size: 12px; letter-spacing: 0.32px; font-weight: 400; line-height: 16px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  opacity: 0; pointer-events: none; z-index: 60;
+  transition: opacity 80ms ease, transform 80ms ease;
+}
+.tip kbd { font: inherit; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; color: rgba(255, 255, 255, 0.55); }
+/* One tooltip everywhere in the chrome: below the top bar, its menu and the hint; above the zoom (right-aligned, at the screen's edge). */
+:is(.toolbar, .board-bar) .tip { top: calc(100% + 8px); transform: translate(-50%, -2px); }
+:is(.toolbar, .board-bar) button:is(:hover, :focus-visible) > .tip,
+.board-name-wrap:has(> button:is(:hover, :focus-visible)) > .tip { opacity: 1; transform: translate(-50%, 0); transition-delay: 250ms; }
+.zoom .tip { top: auto; bottom: calc(100% + 10px); left: auto; right: 0; transform: translate(0, 2px); }
+.zoom button:is(:hover, :focus-visible) > .tip { opacity: 1; transform: translate(0, 0); transition-delay: 250ms; }
+.board-name-wrap { position: relative; display: flex; min-width: 0; }
+:is(.board-switch, .zoom button) { position: relative; }
+/* A link's full address, below its card, like the chrome's tooltips (the hovered card is lifted so it isn't covered). */
+.source { position: relative; }
+.source > .tip { display: block; top: calc(100% + 8px); max-width: 360px; overflow: hidden; text-overflow: ellipsis; transform: translate(-50%, -2px); }
+.source:hover > .tip { opacity: 1; transform: translate(-50%, 0); transition-delay: 250ms; }
+.react-flow__node:has(> .source:hover) { z-index: 999999 !important; }
+.react-flow__node.dragging .source > .tip { display: none; }
+@media (prefers-color-scheme: dark) { .tip { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.4); } }
+.toolbar button:hover, .zoom button:hover { background: var(--hover); }
+.toolbar button.is-on, .toolbar button.is-on:hover { background: var(--accent); color: #fff; }
+.board-name { font-size: 14px; font-weight: 600; }
+.zoom button { height: 30px; min-width: 32px; }
+.zoom .zoom-pct { font-size: 12px; line-height: 16px; letter-spacing: 0.32px; font-weight: 500; }
+/* Notifications float on their own: tldraw's menu shadow without its inset outline (it shows as a white edge on the dark toast) */
+.toast { border-radius: var(--r-menu); border: 0; box-shadow: 0px 1px 2px hsl(0, 0%, 0%, 28%), 0px 2px 6px hsl(0, 0%, 0%, 14%); }
+.toast.is-error { border-radius: var(--r-menu); }
+
+/* Menus and dialogs */
+.menu, .folder-menu { border-radius: var(--r-menu); border: 0; box-shadow: var(--shadow-menu); }
+/* The canvas menu hangs off the top bar, so it shares the bars' shadow. */
+.menu.board-menu { box-shadow: var(--shadow-lg); }
+.menu button, .folder-menu button { border-radius: 6px; }
+.modal { border-radius: var(--r-panel); border: 0; box-shadow: var(--shadow-menu); }
+.doc-editor { border-radius: 0 0 var(--r-panel) var(--r-panel); }
+.button { border-radius: var(--r-button); font-weight: 500; }
+.folder-badge { border-radius: 50%; }
+.folder-badge:not(.is-missing) { margin-inline: -2px -6px; }
+.folder-badge.is-missing { border-radius: var(--r-shape); }
+
+/* Boxes: like tldraw frames — a crisp 1px outline, small radius, no drop shadow */
+.primer { border-radius: var(--r-shape); border: 1px solid var(--line-2); box-shadow: none; background: var(--idea-bg); }
+.primer.is-selected { border-color: var(--accent); box-shadow: 0 0 0 0.5px var(--accent); } /* 1.5px in all, like a selected card */
+.primer-title, .primer-title-input { font-size: 14px; font-weight: 600; }
+
+/* Post-its: tldraw notes — square, tiny radius, soft lift, handwritten text */
+.idea { border-radius: 2px; box-shadow: var(--shadow); font-family: var(--font-draw); font-weight: 500; }
+/* Unchanged for a week: faded until hovered, selected or edited */
+.idea { transition: opacity 160ms var(--ease); }
+.idea.is-stale:not(:hover, .is-selected, .is-editing, .is-piled) { opacity: 0.5; } /* faded post-its would show through a pile */
+@media (prefers-color-scheme: dark) { .idea.is-stale:not(:hover, .is-selected, .is-editing, .is-piled) { opacity: 0.62; } } /* 0.5 turns the yellow muddy on a dark canvas */
+.idea textarea { font-family: var(--font-draw); }
+.idea.is-selected, .idea.is-editing { box-shadow: var(--selection-ring), var(--shadow); }
+
+.note-space { width: 160px; height: 160px; }
+.idea.expanded-note {
+  position: fixed;
+  z-index: 45;
+  transform-origin: top left;
+  box-shadow: var(--shadow-lg);
+}
+.expanded-note p { overflow: auto; overscroll-behavior: contain; mask-image: none; cursor: text; outline: none; }
+.expanded-note textarea { overscroll-behavior: contain; }
+
+/* Headings: plain text on the board, no card around them */
+.heading { position: relative; width: max-content; padding: 2px 4px; color: var(--ink); }
+.heading.is-selected, .heading.is-editing { box-shadow: var(--selection-ring); }
+.heading h3, .heading textarea { margin: 0; font: 600 20px/28px var(--font-ui); letter-spacing: 0; color: inherit; white-space: pre; }
+.heading.is-editing { min-width: 100px; }
+.heading.is-editing h3 { visibility: hidden; }
+.heading textarea { position: absolute; inset: 0; width: 100%; height: 100%; padding: 2px 4px; border: 0; outline: 0; background: none; resize: none; overflow: hidden; }
+.heading textarea::placeholder { color: var(--ink-3); }
+
+/* Cards: 6px radius, tldraw's small shadow, a hairline instead of a border */
+.source, .file-card { border-radius: var(--r-card); border: 0; box-shadow: var(--shadow); background: var(--card); }
+.file-card:hover { box-shadow: var(--shadow); }
+.source.is-selected, .source.is-editing, .file-card.is-selected { border-color: transparent; box-shadow: var(--selection-ring), var(--shadow); }
+.react-flow__node-file, .react-flow__node-drawing { border-radius: var(--r-card); }
+.file-card.is-agents-md { background: var(--card); }
+.file-card.kind-image { border-radius: var(--r-shape); }
+
+/* Selection and resize handles: tldraw blue, white square handles */
+.resize-handle, .frame-resize-handle { border-radius: 2px !important; background: #fff !important; border: 1.5px solid var(--accent) !important; }
+.drawing.is-selected { outline: 0; }
+.drawing.is-selected path { stroke: var(--accent); }
+.drawing path, .pencil-ink path { stroke-width: 3; }
+.board-bar { padding: 4px; height: 48px; align-items: center; }
+.board-name { height: 40px; display: flex; align-items: center; }
+input.board-name { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.react-flow__node-drawing, .react-flow__node-drawing:focus, .react-flow__node-drawing:focus-visible { outline: none; box-shadow: none; background: none; border: 0; }
+
+/* Unseen changes (seen.ts) */
+.changed-mark {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 10px;
+  height: 10px;
+  background: var(--accent);
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+  border-top-right-radius: inherit; /* the card's own corner */
+  pointer-events: auto;
+  z-index: 2;
+}
+.title-group { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.title-group .primer-title { flex: 0 1 auto; }
+/* A tooltip drawn on the page, above every card (FloatingTip.tsx). */
+.tip.is-floating { max-width: calc(100vw - 16px); overflow-wrap: anywhere; position: fixed; transform: none; opacity: 1; z-index: 1000; white-space: pre-line; }
+
+/* A Mermaid diagram on a text file's card (Diagram.tsx): fills the card, scaled to fit. */
+.diagram { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.diagram svg { width: 100% !important; height: 100% !important; max-width: 100% !important; }
+.diagram.is-loading { opacity: 0; }
+
+.icon-button.panel-reopen {
+  position: fixed; right: 16px; top: 20px; z-index: 16;
+  display: grid; place-items: center; width: 36px; height: 36px; padding: 0;
+  border: 0; border-radius: 50%; background: var(--card); box-shadow: var(--shadow); color: var(--ink);
+}
+@media (max-width: 760px) { .brand { display: none; } }
+.running-control { position: relative; flex: none; padding: 4px; }
+.running-agents {
+  display: grid; place-items: center; width: 40px; height: 40px; padding: 0;
+  background: none; border: 0; border-radius: var(--r-button); color: var(--ink);
+}
+.running-agents:enabled:hover, .running-agents[aria-expanded=true] { background: var(--hover); }
+.menu.running-menu {
+  top: calc(100% + 8px); bottom: auto; left: auto; right: 0;
+  width: min(244px, 90vw); display: grid; gap: 2px; max-height: 60vh; overflow: auto;
+  box-shadow: var(--shadow-lg);
+}
+.running-menu button { min-width: 0; white-space: nowrap; }
+.running-menu button span { margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.running-agents:disabled { color: var(--ink-3); cursor: default; }
+.running-agents::before {
+  content: ''; width: 16px; height: 16px; background: currentColor;
+  mask: url('/lucide/terminal.svg') center / contain no-repeat;
+}
+.icon-button.panel-reopen:hover::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--hover); pointer-events: none; }
+/* The chrome's tooltip, below the button and right-aligned (it sits at the screen's edge); a line per agent */
+.running-agents .tip { top: calc(100% + 8px); left: auto; right: 0; transform: translate(0, -2px); white-space: pre; text-align: left; }
+.running-agents:is(:hover, :focus-visible) > .tip { opacity: 1; transform: translate(0, 0); transition-delay: 250ms; }
+
+.copy-preview { position: fixed; inset: 0; z-index: 1000; opacity: .8; }
+.copy-preview, .copy-preview * { pointer-events: none !important; }
+body.copying, body.copying * { cursor: copy !important; }
+
+/* React Flow paints the background cursor on the pane's full-size pseudo-element. */
+.board .react-flow__pane { cursor: default; }
+.board .react-flow__pane::before { cursor: inherit; }
+.board .react-flow__pane.dragging { cursor: grabbing; }
+.react-flow__node-primer:not(.dragging) .primer { cursor: default; }
+.react-flow__node-primer:not(.dragging) .primer header { cursor: grab; }
+
+/* A drag-to-select passing over Tidy and Stack doesn't select their labels */
+.tidy-bar { user-select: none; -webkit-user-select: none; }
+
+/* The sample board's banner: what to try, above the board, closed with its × */
+.sample-tip {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 8px);
+  display: flex; align-items: flex-start; gap: 8px; padding: 10px 8px 10px 14px;
+  border: 1px solid var(--line-2); border-radius: var(--r-shape); background: var(--card);
+  color: var(--ink-2); font-size: 14px; line-height: 20px; cursor: default; user-select: none; -webkit-user-select: none;
+}
+.sample-tip p { margin: 0; flex: 1; text-wrap: pretty; }
+.sample-tip b { color: var(--ink); font-weight: 600; }
+.sample-tip-close {
+  flex: none; display: grid; place-items: center; width: 30px; height: 30px; margin: -5px 0 -5px 0; padding: 0; border: 0; border-radius: var(--r-button);
+  background: none; color: var(--ink-3); cursor: pointer;
+}
+.sample-tip-close:hover { color: var(--ink); background: var(--hover); }
+
+/* The archive: the ⋯ on a card (shown on hover or when selected) opens its menu, with Archive; and the board's "12 archived" list */
+.card-more {
+  position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; background: none; color: var(--ink-3); cursor: pointer; z-index: 2;
+  opacity: 0; transition: opacity 120ms, background 120ms, color 120ms;
+}
+.react-flow__node:hover > .card-more, .react-flow__node:hover > * > .card-more, .react-flow__node.selected .card-more, .card-more:focus-visible, .card-more[aria-expanded='true'] { opacity: 1; }
+.card-more:hover, .card-more[aria-expanded='true'] { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+/* While the dots show on a file card, its name ends before them */
+.react-flow__node:hover .file-card:not(.kind-image) > header, .file-card.is-selected:not(.kind-image) > header { padding-right: 26px; }
+/* Post-its stay yellow in dark mode, so their dots stay dark */
+.idea .card-more { color: rgba(0, 0, 0, 0.4); }
+.idea .card-more:hover, .idea .card-more[aria-expanded='true'] { background: rgba(0, 0, 0, 0.06); color: #111; }
+/* Pinned by the person: a small pin in the corner */
+.card-pin { position: absolute; top: 9px; left: 9px; display: flex; color: var(--ink-2); pointer-events: none; z-index: 1; }
+.idea .card-pin { color: rgba(0, 0, 0, 0.55); }
+.idea.is-pinned p { padding-top: 14px; }
+/* A file card's pin sits before its icon and name; over an image or a sketch it hangs off the corner */
+.file-card.is-pinned:not(.kind-image) > header { padding-left: 18px; }
+.file-card.kind-image .card-pin, .react-flow__node-drawing .card-pin { top: -6px; left: -6px; padding: 3px; border-radius: 50%; background: var(--card); box-shadow: var(--shadow); }
+.card-menu .danger { color: #e5484d; }
+.menu.card-menu { position: fixed; bottom: auto; min-width: 150px; z-index: 40; display: grid; }
+/* Board header: changes, pinned, archived */
+.head-icons { display: flex; flex: none; align-items: center; margin-inline: -2px; align-self: center; height: 0; } /* no height of their own: coming in, they can't move the title, and they centre on its line */
+.head-icon { position: relative; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; transition: color 120ms; }
+/* The pin's drawing sits low in its square: lifted a pixel so the three look level */
+.head-icon[data-kind='pinned'] svg { transform: translateY(-1px); }
+.head-icon.is-empty { color: color-mix(in srgb, var(--ink-3) 45%, transparent); } /* nothing in it yet: lighter */
+.head-icon:hover, .head-icon[aria-expanded='true'] { color: var(--ink); }
+.head-icon.has-new::after { content: ''; position: absolute; right: 2px; top: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--card); }
+.count-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.menu.archive-list { position: fixed; bottom: auto; z-index: 40; width: 300px; max-height: 360px; overflow-y: auto; display: grid; gap: 2px; padding: 6px; }
+.archived-note { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; padding: 8px; border-radius: 6px; }
+.archived-note p { grid-column: 1 / -1; margin: 0; font-size: 14px; line-height: 20px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.archived-meta { font-size: 12px; line-height: 16px; letter-spacing: 0.32px; color: var(--ink-3); }
+.card-list .previous-note { font-size: 12px; line-height: 16px; letter-spacing: 0.32px; color: var(--ink-3); -webkit-line-clamp: 2; }
+.card-list { position: fixed; z-index: 40; display: flex; flex-direction: column; gap: 8px; width: 300px; max-height: 360px; }
+.card-list > .menu.archive-list { position: static; width: 100%; min-height: 0; }
+.card-list > .last-viewed-panel { flex-shrink: 0; }
+/* Changes and pinned: a row takes you to its card */
+.archived-note.is-link { cursor: pointer; }
+.archived-note.is-link p:first-child { position: relative; padding-right: 20px; }
+.archived-note.is-link p:first-child::after {
+  content: "→" / "";
+  position: absolute;
+  right: 0;
+  top: 0;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.archived-note.is-link:is(:hover, :focus-visible) p:first-child::after { opacity: 1; }
+.archived-note.is-link:focus-visible { outline: 0; }
+.archived-note.is-link .archived-meta { min-width: 0; overflow-wrap: anywhere; }
+.card-list-foot { position: sticky; bottom: -6px; display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 10px; margin-bottom: -6px; background: var(--card); border-radius: 0 0 10px 10px; }
+.menu .card-list-foot button { width: auto; padding: 0; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; color: var(--ink-3); background: none; }
+.menu .card-list-foot button:hover { color: var(--ink); background: none; }
+.menu.archive-list > .archived-meta { padding: 8px; white-space: pre-line; line-height: 16px; }
+.menu .archived-note button { width: auto; padding: 0; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; color: var(--ink-3); background: none; }
+.menu .archived-note button:hover { color: var(--ink); background: none; }
+
+/* ⌘ held: a drag that starts on a board's body draws a selection box (the press reaches the canvas);
+   the board's header and its cards are still pressed themselves */
+.board.is-box-select .react-flow__node-primer { pointer-events: none !important; }
+.board.is-box-select .react-flow__node-primer header, .board.is-box-select .react-flow__node-primer .sample-tip { pointer-events: auto; }
+.board.is-box-select .react-flow__pane { cursor: crosshair; }
+
+/* An MCP card's token must be a name, not the secret: said under the field while it isn't */
+form.source .source-hint { margin: -2px 0 0; font-size: 12px; letter-spacing: 0.32px; line-height: 16px; color: var(--ink-3); }
+
+.menu.folder-menu { width: 264px; min-width: 0; max-width: none; }
+.tip.is-floating { max-width: min(720px, 90vw); overflow-wrap: anywhere; }
+/* Its git switch: a label and a switch on one line, and under them what the switch's position means */
+.menu button.git-switch { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 12px; text-align: left; }
+.menu button.git-switch:disabled { cursor: default; background: none; }
+.menu button.git-switch:disabled .git-switch-label { color: var(--ink-3); }
+.git-note { grid-column: 1 / -1; line-height: 1.4; white-space: pre-line; }
+.switch { position: relative; width: 26px; height: 16px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 22%, transparent); transition: background 0.15s; }
+.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 25%); transition: translate 0.15s; }
+[aria-checked='true'] > .switch { background: var(--accent); }
+[aria-checked='true'] > .switch::after { translate: 10px 0; }
+:disabled > .switch { opacity: 0.5; }
+
+/* Markdown files share the editor's title bar and scroll area. */
+.doc-views { margin-left: auto; display: flex; flex: none; align-self: center; gap: 4px; }
+.doc-views .icon-button { position: relative; margin: 0; }
+.doc-views button[aria-pressed="true"] { background: var(--hover); color: var(--ink); }
+.doc-views button:disabled { opacity: .45; cursor: default; }
+.doc-views .tip { top: calc(100% + 6px); }
+.doc-views button:is(:hover, :focus-visible) > .tip { opacity: 1; transition-delay: 250ms; }
+.doc:not(.is-image) .modal-bar .icon-button { flex: none; border-radius: 50%; }
+.doc-preview { outline: none; flex: 1; margin: 0; padding: 16px 20px 28px; overflow: auto; overflow-wrap: anywhere; user-select: text; font-size: 16px; line-height: 25px; letter-spacing: 0.08px; }
+.doc-preview strong { font-weight: 600; }
+.doc-preview :is(h1,h2,h3,h4,h5,h6) { margin: 1.3em 0 .45em; font-weight: 600; line-height: 1.25; letter-spacing: 0; }
+.doc-preview h1 { font-size: 24px; }
+.doc-preview h2 { font-size: 20px; }
+.doc-preview :is(p,ul,ol,pre,blockquote,table) { margin: 0 0 1em; }
+.doc-preview > :first-child { margin-top: 0; }
+.doc-preview :is(ul,ol) { padding-left: 1.5em; }
+.doc-preview li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.5em; }
+.doc-preview a { color: var(--accent); text-decoration: underline; }
+.doc-preview blockquote { padding-left: 1em; border-left: 3px solid var(--line-2); color: var(--ink-2); }
+.doc-preview :not(pre) > code { font: var(--code-large); background: var(--hover); padding: 1px 2px; }
+.doc-preview pre { font: var(--code-large); overflow: auto; }
+.doc-preview pre code { font: inherit; }
+.doc-preview :is(code, pre) { letter-spacing: 0; font-variant-ligatures: none; }
+.doc-preview table { border-collapse: collapse; }
+.doc-preview :is(th,td) { padding: 5px 10px; border: 1px solid var(--line-2); text-align: left; }
+.doc-preview hr { border: 0; border-top: 1px solid var(--line-2); }
+
+.link-picker { width: min(360px, 90vw); margin: 18vh auto auto; padding: 0; border: none; border-radius: var(--r-menu); background: var(--card); color: var(--ink); box-shadow: var(--shadow-menu); }
+.link-picker::backdrop { background: rgb(0 0 0 / 12%); }
+.link-picker > div { padding: 6px; }
+.link-picker input { width: 100%; padding: 10px; margin-bottom: 4px; background: none; border: 0; border-bottom: 1px solid var(--line); color: inherit; font: inherit; outline: none; }
+.link-picker button, .link-picker p { display: flex; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; text-align: left; background: none; color: inherit; font: inherit; overflow-wrap: anywhere; }
+.link-picker button.active, .link-picker button:hover { background: var(--hover); }
+.link-picker span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.link-picker small, .link-picker p { color: var(--ink-3); }
+
+.branch-key { margin-left: auto; color: var(--ink-3); opacity: 0.65; }
+.branches {
+  position: absolute; inset: -1px; width: 100%; height: 100%; pointer-events: none;
+  stroke-width: 1;
+}
+.branches, .branch-preview { fill: none; stroke: var(--ink-3); stroke-opacity: .4; }
+@media (prefers-color-scheme: dark) {
+  .branches, .branch-preview { stroke-opacity: .8; }
+}
+.branch { outline: none; }
+.branch-line { stroke: none; }
+.branch:focus .branch-line { stroke: var(--accent); stroke-opacity: 1; }
+.branch-hit {
+  stroke: transparent; stroke-width: 12; vector-effect: non-scaling-stroke;
+  pointer-events: stroke; cursor: pointer;
+}
+.board.is-box-select .branch-hit { pointer-events: none; }
+.heading.wrap h3, .heading.wrap textarea { white-space: pre-wrap; overflow-wrap: anywhere; }
+.heading-grip {
+  position: absolute; right: -8px; top: 0; height: 100%; width: 16px;
+  cursor: ew-resize; touch-action: none;
+}
+.heading-grip::after {
+  content: ''; position: absolute; width: 3px; height: 16px; border-radius: 4px;
+  top: calc(50% - 8px); left: 8px; background: var(--accent);
+}
+
+.branch-handle {
+  position: absolute; top: 50%; width: 24px; height: 24px;
+  display: grid; place-items: center; cursor: crosshair; touch-action: none;
+}
+.branch-handle::after {
+  content: ''; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 1.5px var(--card);
+  opacity: 0; transform: scale(.4); transition: opacity 100ms, transform 100ms;
+}
+.branch-handle:hover::after {
+  opacity: calc(.45 + var(--near, 0) * .55);
+  transform: scale(calc(.65 + var(--near, 0) * .35));
+}
+.branch-handle:active::after { opacity: 1; transform: scale(1); }
+.branch-preview {
+  position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none;
+  z-index: 1000;
+}
+.branch-target .idea { box-shadow: var(--selection-ring), var(--shadow); }
+
+/* A docked document shares the viewport with React Flow. */
+.doc-panel { display: flex; flex-direction: column; background: light-dark(#fff, var(--bg)); box-shadow: var(--shadow); position: fixed; top: 0; right: 0; bottom: 0; width: var(--dock-width); z-index: 18; }
+.doc-panel .doc { background: transparent; width: 100%; height: 100%; max-height: none; border-radius: 0; border: 0; box-shadow: none; }
+.doc-panel :is(.file-title, .modal-bar h2) { font-size: 16px; font-weight: 600; }
+.doc .modal-bar h2 { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.doc-panel .doc-editor { border-radius: 0; }
+
+.doc-views button:last-child .tip { left: auto; right: 0; translate: none; transform: none; }
+#root:has(.doc-panel) { --dock-width: clamp(340px, var(--panel-width, 38vw), 70vw); }
+#root:has(.doc-panel:not([inert])) .board { right: var(--dock-width); }
+#root:has(.doc-panel:not([inert])) :is(.topbar, .offline) { left: calc((100% - var(--dock-width)) / 2); }
+#root:has(.doc-panel:not([inert])) .zoom { right: calc(var(--dock-width) + 16px); }
+#root:has(.doc-panel:not([inert]) .panel-resize[data-compact]) .brand { display: none; }
+#root:has(.doc-panel:not([inert]) .panel-resize[data-tight]) .topbar {
+  max-width: calc(100vw - var(--dock-width) - 12px);
+}
+#root:has(.doc-panel:not([inert]) .panel-resize[data-tight]) .toolbar button {
+  width: clamp(20px, calc((100vw - var(--dock-width) - 166px) / 6), 40px);
+}
+.panel-resize { position: absolute; inset: 0 auto 0 -4px; width: 9px; cursor: col-resize; touch-action: none; user-select: none; }
+.panel-resize::before { content: ''; position: absolute; inset: 0 4px; transition: background 120ms; }
+.panel-resize:hover::before { background: color-mix(in srgb, var(--ink-3) 25%, transparent); }
+.panel-resize:is(:active, :focus-visible)::before { background: var(--ink-3); }
+@media (max-width: 860px) {
+  .panel-resize { display: none; }
+  #root:has(.doc-panel:not([inert])) { --dock-width: 0px; }
+  .doc-panel { top: 52%; width: 100%; }
+  .doc-panel { box-shadow: none; border-top: 1px solid var(--line); }
+  #root:has(.doc-panel:not([inert])) .board { bottom: 48%; }
+  #root:has(.doc-panel:not([inert])) :is(.zoom, .feedback) { bottom: calc(48% + 16px); }
+}
+.project-save { flex: none; padding: 4px 0; color: var(--ink-2); font-size: 12px; line-height: 16px; letter-spacing: 0.32px; font-weight: 400; white-space: nowrap; }
+.project-save:hover:enabled { color: var(--ink); }
+.project-save:disabled { color: var(--ink-3); cursor: default; }
+.project-warning { margin: 10px 20px; font-size: 14px; color: var(--ink-2); }
+
+.code-editor { position: relative; flex: 1; min-height: 0; }
+.modal.doc .code-editor :is(pre, textarea, .code-lines) {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 16px 20px 16px var(--code-indent, 20px);
+  font: var(--code-large);
+  font-variant-ligatures: none; letter-spacing: 0; tab-size: 2;
+  white-space: pre-wrap; overflow-wrap: break-word; overflow: auto; overscroll-behavior: contain;
+}
+.code-lines { visibility: hidden; }
+.code-lines > div { position: relative; }
+.code-editor:focus-within .code-lines:not(.has-selection) > .is-active::after {
+  content: ''; position: absolute; inset: 0 -20px 0 calc(-1 * var(--code-indent));
+  visibility: visible; background: var(--ink); opacity: .035;
+}
+.code-lines i {
+  position: absolute; top: 0; width: 1px; height: 1lh;
+  visibility: visible; background: var(--ink-3); opacity: .2;
+}
+.code-lines i.active { opacity: .48; }
+.code-lines > div::before {
+  content: attr(data-number); display: inline-block; vertical-align: baseline;
+  box-sizing: border-box; width: var(--code-indent); margin-left: calc(-1 * var(--code-indent)); padding-left: 20px;
+  visibility: visible; color: var(--ink-3); opacity: 0.55; line-height: 1; text-align: left; direction: ltr;
+}
+.code-editor:focus-within .code-lines > .is-active::before { color: var(--ink); opacity: 1; }
+.modal.doc .code-editor :is(pre, .code-lines) { overflow: hidden; pointer-events: none; user-select: none; }
+.code-editor pre + textarea { color: transparent; caret-color: var(--ink); -webkit-text-fill-color: transparent; }
+.code-editor pre + textarea::selection { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.code-editor :is(.hljs-keyword,.hljs-tag,.hljs-selector-tag,.hljs-meta) { color: light-dark(#a33d65,#ff96b3); }
+.code-editor :is(.hljs-string,.hljs-regexp,.hljs-addition) { color: light-dark(#207154,#85d7b0); }
+.code-editor :is(.hljs-title,.hljs-built_in,.hljs-selector-class) { color: light-dark(#7247b2,#c6a8ff); }
+.code-editor :is(.hljs-number,.hljs-literal,.hljs-type,.hljs-attr,.hljs-attribute,.hljs-name) { color: light-dark(#185fab,#86bfff); }
+.code-editor :is(.hljs-comment,.hljs-quote) { color: var(--ink-2); }
+@media (forced-colors: active) {
+  .code-editor pre { display: none; }
+  .code-editor pre + textarea { color: CanvasText; -webkit-text-fill-color: currentColor; }
+}
+
+/* Keep the editors mounted so collapsing preserves selection, scroll and undo. */
+.doc-panel[inert] { opacity: 0; visibility: hidden; pointer-events: none; }
+:is(.doc-tab-bar .icon-button, .panel-reopen):is(:hover, :focus-visible) .tip { opacity: 1; transition-delay: 250ms; }
+.doc-tab-bar .tip, .panel-reopen .tip { top: calc(100% + 6px); left: auto; right: 0; translate: none; transform: none; }
+@media (min-width: 500px) { #root:has(.panel-reopen) .topbar { max-width: calc(100vw - 104px); } }
+@media (max-width: 499px) { .icon-button.panel-reopen { top: 72px; } }
+.doc-content { flex: 1; min-height: 0; }
+textarea.file-title { resize: none; overflow-wrap: anywhere; max-height: 5em; }
+.doc-tab-bar { display: flex; align-items: center; flex: none; border-bottom: 1px solid var(--line); }
+.doc-tab-bar > .icon-button { border-radius: 50%; position: relative; flex: none; margin: 0 14px 0 4px; }
+.doc-tabs {
+  display: flex; gap: 12px; align-items: stretch; overflow-x: auto; scrollbar-width: none;
+  flex: 1; min-width: 0; margin-inline: 14px; overscroll-behavior: contain;
+}
+.doc-tab { position: relative; display: flex; flex: none; align-items: center; height: 38px; gap: 2px; color: var(--ink-3); }
+.doc-tab + .doc-tab::before { content: ''; position: absolute; left: -6px; width: 1px; height: 16px; background: var(--line); }
+.doc-tab.is-current { color: var(--ink); box-shadow: inset 0 -1px currentColor; }
+.doc-tab button { border: 0; background: transparent; color: inherit; padding: 0; }
+.doc-tab [role=tab] { font-size: 12px; font-weight: 400; line-height: 16px; letter-spacing: 0.32px; height: 100%; max-width: 164px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; }
+.doc-tab [role=tab]:hover { color: var(--ink); }
+.doc-tab button + button { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: var(--ink-3); }
+.doc-tab button + button:hover { background: var(--hover); color: var(--ink); }
+@media (hover: hover) {
+  .doc-tab:not(.is-current, :hover, :focus-within) button + button { opacity: 0; pointer-events: none; }
+}
+.doc-panel .modal-bar { padding-top: 10px; }
+.doc-panel .octicon-link-external { translate: -.5px 0; }
+.doc-panel { --reading-inset: max(20px, (100% - 740px) / 2); }
+.doc-panel .doc-preview { padding-inline: var(--reading-inset); }
+.doc-panel .modal-bar:has(+ .doc-preview) {
+  padding-left: var(--reading-inset);
+}
+
+::highlight(code-match) { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+::highlight(pair) { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.code-find { padding: 6px 16px 10px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
+.code-find > div { display: flex; align-items: center; gap: 6px; }
+.code-find > div + div { margin-top: 4px; }
+.code-find input { flex: 0 1 calc(100% - 130px); margin-right: auto; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--ink); font: inherit; }
+.code-find button { background: none; border: none; color: inherit; font: inherit; padding: 4px 6px; cursor: pointer; }
+.code-find button:hover { color: var(--ink); }
+.code-find button:disabled { opacity: .45; cursor: default; }
