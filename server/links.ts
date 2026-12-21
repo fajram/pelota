@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
-import { realpathSync, statSync } from 'node:fs'
-import { readdir } from 'node:fs/promises'
+import { constants, realpathSync, statSync } from 'node:fs'
+import { open, readdir, realpath } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { isCodeFile } from '../src/noteRefs.ts'
@@ -18,15 +18,21 @@ export function projectFile(root: string, name: string) {
   }
 }
 
-// Only Quick Open needs project paths.
-async function projectPaths(root: string) {
+// Use the same project boundaries for searching, opening and saving.
+async function projectPaths(root: string, signal?: AbortSignal) {
   try {
-    const { stdout } = await promisify(execFile)('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.'], { cwd: root, timeout: 2500, maxBuffer: 4_000_000 })
+    const { stdout } = await promisify(execFile)('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.'], { cwd: root, signal, timeout: 2500, maxBuffer: 4_000_000 })
     return stdout.split('\0').filter(p => p && !p.startsWith('pelota/'))
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) return []
+    // Never widen a failed or timed-out Git listing to include ignored files.
+    if ((error as { code?: number }).code !== 128) throw error
+    for (let dir = root; dir !== '/'; dir = resolve(dir, '..')) {
+      if (await realpath(join(dir, '.git')).catch(() => false)) throw error
+    }
     const paths: string[] = []
     const queue = ['']
-    for (let i = 0; i < queue.length && i < 500 && paths.length < 10000; i++) {
+    for (let i = 0; !signal?.aborted && i < queue.length && i < 500 && paths.length < 10000; i++) {
       const dir = queue[i]!
       const entries = await readdir(join(root, dir), { withFileTypes: true }).catch(() => [])
       for (const e of entries) {
@@ -47,11 +53,11 @@ export async function pickedFile(folder: string, pick: string) {
   throw new PrimerError('This file is no longer available in the project.')
 }
 
-export async function noteLinks(state: PrimerState, boxId: string, files?: string[], quick = false) {
+export function noteLinks(state: PrimerState, boxId: string, files?: string[]) {
   const { box, board } = findBox(state, boxId)
   const cards = new Map<string, string>()
   for (const [id, loc] of locsOf(state)) {
-    if (loc.box === box.id && (quick || !isCodeFile(loc.rel))) cards.set(loc.rel, id)
+    if (loc.box === box.id && !isCodeFile(loc.rel)) cards.set(loc.rel, id)
   }
   if (files) {
     return files.flatMap(file => {
@@ -59,12 +65,75 @@ export async function noteLinks(state: PrimerState, boxId: string, files?: strin
       return card ? [{ file, card }] : []
     })
   }
-  const choices = childrenOf(board, box.id).flatMap(n => {
+  return childrenOf(board, box.id).flatMap(n => {
     const file = locsOf(state).get(n.id)?.rel
-    if (!file || (!quick && isCodeFile(file))) return []
+    if (!file || isCodeFile(file)) return []
     const title = n.type === 'idea' ? n.data.text.split('\n')[0] : n.type === 'file' ? n.data.name : undefined
     return [{ file, card: n.id, label: title?.trim().slice(0, 80) || file.split('/').pop() }]
   })
-  if (!quick) return choices
-  return [...choices, ...(await projectPaths(realpathSync(box.data.folder))).filter(file => !cards.has(file)).map(file => ({ file }))]
+}
+
+// One result per card or file. Keep reads asynchronous and bounded, even for a large checkout.
+type Hit = { file: string; card?: string; label?: string; kind: string; snippet?: string }
+
+async function searchText(root: string, file: string, limit: number) {
+  const path = resolve(root, file)
+  if (!path.startsWith(root + sep) || await realpath(path) !== path) return
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const stat = await handle.stat()
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit) return
+    const bytes = await handle.readFile()
+    if (!bytes.includes(0)) return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } finally {
+    await handle.close()
+  }
+}
+
+export async function searchProject(state: PrimerState, boxId: string, query: string, signal: AbortSignal) {
+  const { box, board } = findBox(state, boxId)
+  const root = realpathSync(box.data.folder)
+  const q = query.toLowerCase()
+  const hits: Hit[] = []
+  const pending: Hit[] = []
+  const cards = new Set<string>()
+  const excerpt = (text: string) => {
+    const at = text.toLowerCase().indexOf(q)
+    if (at < 0) return
+    const start = Math.max(0, at - 18)
+    return (start ? '…' : '') + text.slice(start, at + q.length + 65).replace(/\s+/g, ' ')
+  }
+  for (const n of childrenOf(board, box.id)) {
+    const file = locsOf(state).get(n.id)?.rel ?? ''
+    if (file) cards.add(file)
+    if (n.type === 'file') {
+      const kind = n.data.kind === 'conversation' ? 'Conversation' : n.data.kind === 'text' ? 'Document' : 'Card'
+      const item = { card: n.id, file, label: n.data.name, kind }
+      if (excerpt(n.data.name) || excerpt(file)) hits.push(item)
+      else if (file && kind !== 'Card') pending.push(item)
+      continue
+    }
+    const text = n.type === 'idea' || n.type === 'heading' ? n.data.text :
+      n.type === 'source' ? (n.data.kind === 'mcp' ? n.data.name + ' ' : '') + n.data.url : file
+    const label = excerpt(text)
+    if (label) hits.push({ card: n.id, file, label, kind: n.type === 'idea' ? 'Post-it' : n.type === 'heading' ? 'Heading' : 'Card' })
+  }
+  for (const file of await projectPaths(root, signal)) {
+    if (cards.has(file) || file.split('/').some(part => part.toLowerCase() === '.git')) continue
+    const item = { file, kind: 'File' }
+    if (file.toLowerCase().includes(q)) hits.push(item)
+    else pending.push(item)
+  }
+  for (let i = 0; !signal.aborted && i < pending.length && hits.length < 101; i += 6) {
+    const batch = pending.slice(i, i + 6)
+    const matches = await Promise.all(batch.map(async item => {
+      const text = await searchText(root, item.file, item.card ? 20_000_000 : 1024 * 1024).catch(() => undefined)
+      return text && excerpt(text)
+    }))
+    batch.forEach((item, j) => {
+      const snippet = matches[j]
+      if (snippet) hits.push({ ...item, snippet })
+    })
+  }
+  return hits.slice(0, 101)
 }

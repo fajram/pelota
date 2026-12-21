@@ -3,6 +3,10 @@ export function revealText(el: HTMLTextAreaElement, start: number, end: number) 
   // Measure wrapped lines at the current editor width.
   const measure = document.createElement('pre')
   measure.style.cssText = 'visibility:hidden;height:auto;bottom:auto'
+  if (!el.closest('.code-editor')) {
+    measure.className = 'doc-editor'
+    Object.assign(measure.style, { position: 'absolute', whiteSpace: 'pre-wrap', overflowWrap: 'break-word' })
+  }
   measure.style.width = el.clientWidth + 'px'
   measure.textContent = el.value.slice(0, start) + '\u200b'
   el.parentElement!.append(measure)

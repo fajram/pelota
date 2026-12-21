@@ -1000,8 +1000,17 @@ form.source .source-hint { margin: -2px 0 0; font-size: 12px; letter-spacing: 0.
 .link-picker > div { padding: 6px; }
 .link-picker input { width: 100%; padding: 10px; margin-bottom: 4px; background: none; border: 0; border-bottom: 1px solid var(--line); color: inherit; font: inherit; outline: none; }
 .link-picker button, .link-picker p { display: flex; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; text-align: left; background: none; color: inherit; font: inherit; overflow-wrap: anywhere; }
-.link-picker button.active, .link-picker button:hover { background: var(--hover); }
-.link-picker span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.picker-results { max-height: min(240px, 55vh); overflow-y: auto; overscroll-behavior: contain; }
+.link-picker:not(.project-search) button:is(.active, :hover) { background: var(--hover); }
+.project-search, .project-search .picker-results { overflow-x: hidden; }
+.project-search:not(:has(.picker-results button)) input { margin: 0; border-bottom: 0; }
+.project-search button { align-items: baseline; }
+.project-search .picker-title { display: flex; width: fit-content; max-width: 100%; align-items: baseline; }
+.project-search .picker-title::after { content: "→" / ""; flex: none; margin-left: 6px; color: var(--ink-3); opacity: 0; transition: opacity 120ms; }
+.project-search button:is(:hover, :focus-visible, .active) .picker-title::after { opacity: 1; }
+.project-search .picker-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.project-search span small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.link-picker .picker-copy { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .link-picker small, .link-picker p { color: var(--ink-3); }
 
 .branch-key { margin-left: auto; color: var(--ink-3); opacity: 0.65; }

@@ -69,7 +69,7 @@ no content (see Storage). It has:
    Double-click edits a short post-it. If the text overflows, double-click
    opens a scrollable reading view first, with links and attribution intact.
    Click text or press Enter to edit there. Escape or clicking outside collapses it.
-   ⌘P opens a project file in the side panel. Save or Cmd/Ctrl+S writes
+   Project files open in the side panel. Save or Cmd/Ctrl+S writes
    explicitly. The server rechecks the project file list, resolves symlinks
    inside the project and checks the version before replacing a file. A conflict
    keeps the draft open. The panel can hand off to VS Code or Cursor, including
@@ -105,7 +105,7 @@ no content (see Storage). It has:
    the active tab first. Closing the last tab returns the space to the canvas.
    Code file cards use the same source editor with Tab indentation, auto-indent and
    soft wrapping. CodeEditor highlights supported languages up to 100,000 characters.
-   ⌘P searches the active project or selected board. Project files require an
+   ⌘⇧F searches the active project or selected board by filename, path and saved text, including post-its. Project files require an
    explicit save. Board files autosave. Cmd/Ctrl+S saves either immediately.
    ⌘F finds and replaces text in code. Matching brackets highlight in the syntax layer.
 5. **Sketches** (`type: 'drawing'`): `pelota/sketches/*.svg` with
@@ -279,7 +279,7 @@ in a board's folder shows **Active** under **⋯ → Agents**. The running butto
 `changed`; `src/running.ts`). Old files with
 a `log` are migrated to signed post-its (`migrateLogs`).
 
-**Agents** lists VS Code and Grok Build (Cursor) alongside the CLIs. Missing editors link to installation. **Open editor** launches a configured editor. Tooltips show verified MCP access within 24 hours. Retry shows permission guidance. Opening a named editor in Agents remembers it across boards for Open in Editor and files opened via ⌘P. A missing editor falls back without changing that preference. Open launches a CLI. Active selects its matching Apple Terminal tab by TTY. Option-click starts another session. No checkmarks.
+**Agents** lists VS Code and Grok Build (Cursor) alongside the CLIs. Missing editors link to installation. **Open editor** launches a configured editor. Tooltips show verified MCP access within 24 hours. Retry shows permission guidance. Opening a named editor in Agents remembers it across boards for Open in Editor and files opened via search. A missing editor falls back without changing that preference. Open launches a CLI. Active selects its matching Apple Terminal tab by TTY. Option-click starts another session. No checkmarks.
 The editor handles its own install prompt and settings. Pelota passes a local stdio command
 using the current Node executable and Pelota's MCP server. The connection covers the local
 Pelota installation, so use the project folder when requesting a board. This is independent

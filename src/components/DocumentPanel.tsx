@@ -15,8 +15,8 @@ export function FileViewer() {
   const file = useStore(s => s.openFileId && s.nodes.find((n): n is FileNode => n.id === s.openFileId && n.type === 'file'))
   const [picker, setPicker] = useState<string>()
   useEffect(() => {
-    function quickOpen(e: KeyboardEvent) {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'p' || document.querySelector('dialog[open]')) return
+    function searchProject(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f' || document.querySelector('dialog[open]')) return
       const store = useStore.getState()
       if (store.openFileId) return
       e.preventDefault()
@@ -27,10 +27,10 @@ export function FileViewer() {
       const boards = store.nodes.filter(n => n.type === 'primer')
       const box = current || (selected?.type === 'primer' ? selected.id : selected?.parentId) || (boards.length === 1 && boards[0]?.id)
       if (box) setPicker(box)
-      else store.showToast('Select a board to search its files.')
+      else store.showToast('Select a board to search.')
     }
-    window.addEventListener('keydown', quickOpen, true)
-    return () => window.removeEventListener('keydown', quickOpen, true)
+    window.addEventListener('keydown', searchProject, true)
+    return () => window.removeEventListener('keydown', searchProject, true)
   }, [])
   return <>
     {picker && <LinkPicker box={picker} close={() => setPicker(undefined)} />}

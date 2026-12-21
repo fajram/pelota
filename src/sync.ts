@@ -75,11 +75,11 @@ const sameSavedNote = (a: string, b: string) => {
 export const NOT_RUNNING = "Pelota isn't running. Start it again with npx pelota, and your changes will save."
 
 const canvasRoutes = new Set([
-  '/links', '/editor', '/project-source', '/files', '/files/text', '/files/rename',
+  '/search', '/links', '/editor', '/project-source', '/files', '/files/text', '/files/rename',
   '/git', '/open', '/reveal', '/box', '/archive', '/launch',
 ])
 
-export async function api<T>(path: string, body?: unknown): Promise<T> {
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const payload = body === undefined ? undefined : JSON.stringify(body)
   let res: Response
   try {
@@ -91,6 +91,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
       method: body === undefined ? 'GET' : 'POST',
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: payload,
+      signal,
       // Let a final small patch finish across a browser reload. Leave room
       // in the browser's 64 KiB keepalive budget for the selection beacon.
       keepalive: path === '/patch' && !!payload && payload.length < 16000,

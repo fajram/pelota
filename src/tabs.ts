@@ -5,6 +5,7 @@ type Target = { file: string } | { path: string; box: string }
 export type Tab = Target & {
   id: string
   source?: boolean
+  search?: string
   visited?: boolean
   dirty?: boolean
   saving?: boolean
@@ -41,17 +42,17 @@ export function restoreTabs(canvas: string, nodes: AppNode[]) {
   useTabs.setState({ canvas, active, collapsed, tabs: tabs.map(t => ({ ...t, visited: !collapsed && t.id === active })) })
 }
 
-export function openTab(item: Target, source = false) {
+export function openTab(item: Target, source = false, search?: string) {
   const id = key(item)
   const { tabs } = useTabs.getState()
   const existing = tabs.find(t => t.id === id)
   const next = existing
-    ? tabs.map(t => t === existing ? { ...t, visited: true, source } : t)
-    : [...tabs, { ...item, id, source, visited: true }]
+    ? tabs.map(t => t === existing ? { ...t, visited: true, source, search } : t)
+    : [...tabs, { ...item, id, source, search, visited: true }]
   useTabs.setState({ collapsed: false, active: id, tabs: next })
 }
 
-export function updateTab(id: string, change: Partial<Pick<Tab, 'dirty' | 'saving' | 'source'>>) {
+export function updateTab(id: string, change: Partial<Pick<Tab, 'dirty' | 'saving' | 'source' | 'search'>>) {
   const { tabs } = useTabs.getState()
   const tab = tabs.find(t => t.id === id)
   if (!tab || Object.entries(change).every(([k, v]) => tab[k as keyof typeof change] === v)) return

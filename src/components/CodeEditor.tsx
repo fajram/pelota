@@ -1,6 +1,7 @@
 import { trackBrackets } from '../brackets'
 import { CodeFind } from './CodeFind'
-import { useTabs } from '../tabs'
+import { revealText } from '../revealText'
+import { updateTab, useTabs } from '../tabs'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { isCodeFile } from '../util'
 import { codeKeyDown } from '../codeKeyDown'
@@ -11,16 +12,28 @@ const aliases: Record<string, string> = {
   toml: 'ini', cfg: 'ini', env: 'ini',
 }
 
-type Props = ComponentProps<'textarea'> & { plain?: boolean; tabId?: string; file?: string; value: string }
+type Props = ComponentProps<'textarea'> & { loading?: boolean; plain?: boolean; tabId?: string; file?: string; value: string }
 
 // Keep the native textarea for selection, IME and undo. Only paint tokens
 // behind it when the grammar is ready and the document is small enough.
-export function CodeEditor({ plain, tabId, file, value, ...props }: Props) {
+export function CodeEditor({ loading, plain, tabId, file, value, ...props }: Props) {
   // Keep the native buffer and undo stack, but only render the visible tab's overlays.
   const visible = useTabs(s => !s.collapsed && s.active === tabId)
   const highlight = !plain && visible && !!file && !!value && value.length <= 100_000
   const [find, setFind] = useState<HTMLTextAreaElement>()
   const wrapper = useRef<HTMLDivElement>(null)
+  const search = useTabs(s => visible ? s.tabs.find(t => t.id === tabId)?.search : undefined)
+  useEffect(() => {
+    const input = typeof props.ref === 'object' ? props.ref?.current : wrapper.current?.querySelector('textarea')
+    if (!input || !tabId || !search || props.hidden || loading) return
+    // Resolve once against the actual editor buffer, including unsaved edits.
+    const at = input.value.toLowerCase().indexOf(search.toLowerCase())
+    if (at >= 0) {
+      input.focus({ preventScroll: true })
+      revealText(input, at, at + search.length)
+    }
+    updateTab(tabId, { search: undefined })
+  }, [search, tabId, props.ref, props.hidden, loading])
   const gutter = useRef<HTMLDivElement>(null)
   const lines = useMemo(() => file && isCodeFile(file) ? value.split(/\r\n?|\n/) : undefined, [file, value])
   const paint = useRef<HTMLPreElement>(null)

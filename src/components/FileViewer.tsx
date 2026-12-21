@@ -163,7 +163,7 @@ export function Viewer({ id, data, image, tab }: { id: string; data: FileNode['d
           </div>
         </div>
         {showingPreview && <MarkdownPreview text={text} />}
-        <CodeEditor tabId={tabId} file={code ? data.name : undefined}
+        <CodeEditor loading={text === null} tabId={tabId} file={code ? data.name : undefined}
           ref={editor}
           hidden={showingPreview}
           className="doc-editor"

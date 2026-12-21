@@ -11,7 +11,7 @@
 //   GET  /api/dock     → { agents: DockAgent[] }   (available agents and editors)
 //   POST /api/launch   → { agent, box } → { folder, linked }   (open a local agent on a box)
 //   POST /api/files    → { box, name, kind, text | base64, position?, size? } → { node }   (add a file)
-//   POST /api/editor   → { box, pick? } (a folder or a Quick Open file)
+//   POST /api/editor   → { box, pick? } (a folder or a project file)
 //   POST /api/open     → { id }   (open a file card in its own app)
 //   POST /api/files/text → { id, text }; POST /api/files/rename → { id, name }
 //   GET  /api/files/text?id= → { text };  GET /api/file/<id> → the file's bytes (images)
@@ -31,7 +31,7 @@ import { startsAtLogin, takeAutoNotice } from './login.ts'
 import { prepareCopies, pathOf, putFile, readBytes, renameFile, writeText } from './files.ts'
 import { extOf, IMAGE_MIME } from './folders.ts'
 import { projectSource } from './projectSource.ts'
-import { noteLinks, pickedFile } from './links.ts'
+import { noteLinks, pickedFile, searchProject } from './links.ts'
 import { activeEditors } from './editorAccess.ts'
 import { applyPatch, boardOp, findBox, PrimerError } from './ops.ts'
 import { bringBack, archivedOn, archiveCards } from './archive.ts'
@@ -266,9 +266,17 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         const op = z.object({ box: z.string(), keepOut: z.boolean() }).parse(body)
         return send(res, 200, { state: keepOutOfGit(findBox(readState(scope), op.box).box.data.folder, op.keepOut) })
       }
+      if (path === '/search') {
+        const op = z.object({ box: z.string(), query: z.string().trim().min(1).max(256) }).parse(body)
+        const controller = new AbortController()
+        res.once('close', () => controller.abort())
+        const hits = await searchProject(readState(scope), op.box, op.query, controller.signal)
+        if (!res.destroyed) send(res, 200, hits)
+        return
+      }
       if (path === '/links') {
-        const op = z.object({ box: z.string(), quick: z.boolean().optional(), files: z.array(z.string().max(4096)).max(4096).optional() }).parse(body)
-        return send(res, 200, await noteLinks(readState(scope), op.box, op.files, op.quick))
+        const op = z.object({ box: z.string(), files: z.array(z.string().max(4096)).max(4096).optional() }).parse(body)
+        return send(res, 200, noteLinks(readState(scope), op.box, op.files))
       }
       if (path === '/editor' || path === '/project-source') {
         const editor = z.enum(['VS Code', 'Cursor']).optional()
