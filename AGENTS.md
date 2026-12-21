@@ -64,8 +64,9 @@ no content (see Storage). It has:
    Abandoned drafts use the normal patch path so concurrent edits keep both
    versions. Recovery is best effort and requires local storage and Web Locks.
    Post-its link matching non-code board cards and HTTP(S) URLs. ⌘K inserts
-   Markdown links to those cards or websites. Project paths and line numbers
-   remain plain text. GitHub PRs and issues use compact labels.
+   Markdown links to those cards or websites. Exact project-relative paths such as `src/player.js`
+   open in a side panel tab. Use backticks for paths with spaces. Missing files,
+   ignored files and line references such as `src/player.js:42` stay plain text. GitHub PRs and issues use compact labels.
    Double-click edits a short post-it. If the text overflows, double-click
    opens a scrollable reading view first, with links and attribution intact.
    Click text or press Enter to edit there. Escape or clicking outside collapses it.

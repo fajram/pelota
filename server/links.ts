@@ -53,17 +53,29 @@ export async function pickedFile(folder: string, pick: string) {
   throw new PrimerError('This file is no longer available in the project.')
 }
 
-export function noteLinks(state: PrimerState, boxId: string, files?: string[]) {
+export async function noteLinks(state: PrimerState, boxId: string, files?: string[]) {
   const { box, board } = findBox(state, boxId)
   const cards = new Map<string, string>()
   for (const [id, loc] of locsOf(state)) {
     if (loc.box === box.id && !isCodeFile(loc.rel)) cards.set(loc.rel, id)
   }
   if (files) {
-    return files.flatMap(file => {
+    const targets: { file: string; card?: string }[] = []
+    const pending = new Set<string>()
+    for (const file of files) {
       const card = cards.get(file)
-      return card ? [{ file, card }] : []
-    })
+      if (card) targets.push({ file, card })
+      else if (!file.startsWith('pelota/')) pending.add(file)
+    }
+    if (pending.size && box.data.folder) {
+      const root = await realpath(box.data.folder).catch(() => undefined)
+      if (!root) return targets
+      const listed = new Set(await projectPaths(root).catch(() => []))
+      for (const file of pending) {
+        if (listed.has(file) && projectFile(root, file) === join(root, file)) targets.push({ file })
+      }
+    }
+    return targets
   }
   return childrenOf(board, box.id).flatMap(n => {
     const file = locsOf(state).get(n.id)?.rel

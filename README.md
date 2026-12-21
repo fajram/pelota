@@ -8,10 +8,7 @@ Pelota is a local, open-source canvas for macOS. Sketch an idea, pin a decision,
 
 [![The Checkout board in Pelota, with project files in Finder below and two terminal sessions on the right](docs/pelota-board-v6.png)](https://www.pelota.dev/)
 
-**Watch the demos**
-
-- [Build from a sketch](https://www.pelota.dev/Pelota-sketch-v1.mp4)
-- [Move a task forward](https://www.pelota.dev/Pelota-tasks-v9.mp4)
+[Watch the demo](https://www.pelota.dev/Pelota-story-v6.mp4) (30 seconds)
 
 ## Try it
 

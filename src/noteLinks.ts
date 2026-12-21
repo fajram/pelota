@@ -16,13 +16,18 @@ export function useBoardLinks(box: string, folder?: string) {
   useEffect(() => {
     const files = [...new Set(notes.flatMap(text => postItRefs(text).flatMap(r => r.file ? [r.file] : [])))]
     if (!folder || !files.length) return
-    let active = true
-    const timer = setTimeout(async () => {
-      const targets = await api<Target[]>('/links', { box, files }).catch(() => [])
-      if (active) resolved.setState({ [box]: new Map(targets.map(t => [t.file, t])) })
-    }, 100)
+    let request: AbortController | undefined
+    const refresh = async () => {
+      request?.abort()
+      const { signal } = request = new AbortController()
+      const targets = await api<Target[]>('/links', { box, files }, signal).catch(() => [])
+      if (!signal.aborted) resolved.setState({ [box]: new Map(targets.map(t => [t.file, t])) })
+    }
+    const timer = setTimeout(refresh, 100)
+    window.addEventListener('focus', refresh)
     return () => {
-      active = false
+      window.removeEventListener('focus', refresh)
+      request?.abort()
       clearTimeout(timer)
     }
   }, [box, folder, notes])

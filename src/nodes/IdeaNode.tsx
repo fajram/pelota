@@ -8,6 +8,7 @@ import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { LinkPicker } from '../components/LinkPicker'
 import { useNoteTargets } from '../noteLinks'
 import { postItRefs } from '../noteRefs'
+import { openTab } from '../tabs'
 import { useGoToCard } from '../useGoToCard'
 import { useStore } from '../store'
 import type { AppNode, IdeaNode as IdeaNodeType } from '../types'
@@ -120,22 +121,31 @@ export function IdeaNode({ id, data, selected, parentId }: NodeProps<IdeaNodeTyp
     let length = data.text.length
     for (const r of postItRefs(data.text, files?.filter(f => data.text.includes(f.name)))) {
       const { start, value, url, github } = r
-      const card = r.card ?? (r.file ? targets?.get(r.file)?.card : undefined)
+      const target = r.file ? targets?.get(r.file) : undefined
+      const card = r.card ?? target?.card
       parts.push(data.text.slice(offset, start))
       const label = r.label ?? value
       if (url) {
         parts.push(<WebRef key={start} url={url} label={label} github={github} />)
       } else if (card) {
         parts.push(<CardRef key={start} card={card} label={label} onJump={() => setExpanded(undefined)} />)
+      } else if (target && parentId) {
+        parts.push(<button key={start} className="note-ref project-ref nodrag" data-tip={`Open ${target.file}`}
+          onDoubleClick={e => e.stopPropagation()}
+          onClick={e => {
+            e.stopPropagation()
+            setExpanded(undefined)
+            openTab({ box: parentId, path: target.file })
+          }}>{label}</button>)
       } else {
         parts.push(value)
       }
-      if (url || card) length += label.length + (github ? 2 : 0) - value.length
+      if (url || card || target) length += label.length + (github ? 2 : 0) - value.length
       offset = start + value.length
     }
     parts.push(data.text.slice(offset))
     return { parts, length }
-  }, [data.text, files, targets])
+  }, [data.text, files, targets, parentId])
 
   const finish = () => {
     setExpanded(undefined)

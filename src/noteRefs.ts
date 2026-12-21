@@ -60,6 +60,14 @@ export function postItRefs(text: string, files: { name: string; id: string }[] =
       refs.push({ start, value: name, card: id })
     }
   }
+  // Resolve whole paths only. A line suffix, URL or absolute path isn't a file mention.
+  const path = /(?:^|[\s([{"'“‘])(?:`([^`\n]+)`|((?:\.\/)?[\p{L}\p{N}_@./+-]+\.[\p{L}\p{N}_-]+))(?=$|[\s)\]},"'”’!?;]|[.:](?=\s|$))/gu
+  for (const match of text.matchAll(path)) {
+    const value = match[1] ?? match[2]!
+    const file = value.replace(/^\.\//, '')
+    if (!/\.[\w-]+$/.test(file) || /[:\\\0]/.test(file) || file.split('/').some(p => !p || p === '..' || p === '.')) continue
+    refs.push({ start: match.index + match[0].indexOf(value), value, file })
+  }
   refs.sort((a, b) => a.start - b.start || b.value.length - a.value.length)
   let end = 0
   return refs.filter(({ start, value }) => {

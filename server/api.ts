@@ -276,7 +276,7 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
       }
       if (path === '/links') {
         const op = z.object({ box: z.string(), files: z.array(z.string().max(4096)).max(4096).optional() }).parse(body)
-        return send(res, 200, noteLinks(readState(scope), op.box, op.files))
+        return send(res, 200, await noteLinks(readState(scope), op.box, op.files))
       }
       if (path === '/editor' || path === '/project-source') {
         const editor = z.enum(['VS Code', 'Cursor']).optional()

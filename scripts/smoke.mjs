@@ -1484,11 +1484,11 @@ try {
     const checkout = ('// Checkout ' + 'wrap '.repeat(22) + '\n').repeat(41) + 'const price = calculatePrice(cart)\n'
     writeFileSync(source, checkout)
     symlinkSync(LAUNCH_LOG, join(REPO, 'outside.ts'))
-    const body = 'See src/Checkout.tsx:42. Also `src/My Card.tsx`, outside.ts, missing.md and https://example.org/test.ts [Docs](https://example.org/docs).'
+    const body = 'See src/Checkout.tsx and src/Checkout.tsx:42. Also `src/My Card.tsx`, outside.ts, missing.md and https://example.org/test.ts [Docs](https://example.org/docs).'
     const res = await call('add_note', { board: 'site', text: body })
     const note = res.text.match(/id ([\w-]+)/)[1]
     const refs = page.locator(`.react-flow__node[data-id="${note}"] .note-ref`)
-    check(await until(async () => (await refs.allTextContents()).join('|') === 'https://example.org/test.ts|Docs'), 'source references stay plain while web links remain clickable')
+    check(await until(async () => (await refs.allTextContents()).join('|') === 'src/Checkout.tsx|https://example.org/test.ts|Docs'), 'only an exact project path and web links resolve, skipping missing files, aliases and line references')
     check(await refs.last().getAttribute('href') === 'https://example.org/docs', 'Markdown links keep the destination behind their label')
     const project = page.getByLabel('Project source')
     async function pickSource(name) {
@@ -1609,6 +1609,8 @@ try {
     await project.press('Meta+s')
     check(await until(() => readFileSync(source, 'utf8') === beforeMove), 'saving succeeds after the displayed code matches the draft')
     await project.fill('local draft')
+    await refs.first().evaluate(el => el.click())
+    check(await project.inputValue() === 'local draft' && await page.locator('.doc-tab.is-current').count() === 1, 'a post-it reopens the file without replacing a draft')
     check(!(await page.evaluate(() => window.saveCanvasBeforeQuit())), 'a project draft prevents a clean desktop quit')
     page.once('dialog', d => d.dismiss())
     await project.press('Escape')

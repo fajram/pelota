@@ -46,3 +46,41 @@ test('search combines paths, project text, full board documents and notes withou
   assert.deepEqual(hits.map(h => h.card || h.file).sort(), ['doc', 'heading', 'needle.md', 'note', 'source.ts'])
   assert.equal(hits.find(h => h.file === 'source.ts').snippet, 'A Needle here')
 })
+
+test('post-it references preserve paths, card priority and punctuation without guessing line links', async () => {
+  const { postItRefs } = await import('../src/noteRefs.ts')
+  const text = 'See src/player.js, ./main.ts and `src/My Card.tsx`. Review Design notes.md.'
+  const refs = postItRefs(text, [{ name: 'Design notes.md', id: 'note' }])
+  assert.deepEqual(refs.map(r => r.card ?? r.file), ['src/player.js', 'main.ts', 'src/My Card.tsx', 'note'])
+  for (const ref of refs) assert.equal(text.slice(ref.start, ref.start + ref.value.length), ref.value)
+  assert.deepEqual(postItRefs('src/player.js:42 src/player.js#L7 /outside.js ../private.ts `file.js:10`'), [])
+  assert.deepEqual(postItRefs('https://example.org/test.js [README.md](https://example.org)').map(r => r.url),
+    ['https://example.org/test.js', 'https://example.org'])
+  assert.equal(postItRefs('[player](../../src/player.js)')[0].file, 'src/player.js')
+})
+
+test('post-it file links follow exact project paths and disappear on removal', async t => {
+  const { noteLinks } = await import('../server/links.ts')
+  const { locsOf } = await import('../server/folders.ts')
+  const { mkdirSync, unlinkSync } = await import('node:fs')
+  const { execFileSync } = await import('node:child_process')
+  const dir = mkdtempSync(join(tmpdir(), 'pelota-links-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  execFileSync('git', ['init', '-q'], { cwd: dir })
+  for (const folder of ['src', 'test']) {
+    mkdirSync(join(dir, folder))
+    writeFileSync(join(dir, folder, 'player.js'), 'const player = 1')
+  }
+  writeFileSync(join(dir, '.gitignore'), 'private.js\n')
+  writeFileSync(join(dir, 'private.js'), '')
+  writeFileSync(join(dir, 'AGENTS.md'), '')
+  symlinkSync('src/player.js', join(dir, 'alias.js'))
+  const state = { boards: [{ nodes: [{ type: 'primer', id: 'box', data: { folder: dir } }] }] }
+  locsOf(state).set('guide', { box: 'box', rel: 'AGENTS.md' })
+  const files = ['player.js', 'src/player.js', 'src/player.js:1', '../player.js', 'private.js', 'alias.js', 'missing.ts', 'AGENTS.md']
+  const guide = { file: 'AGENTS.md', card: 'guide' }
+  assert.deepEqual(await noteLinks(state, 'box', files), [guide, { file: 'src/player.js' }])
+  execFileSync('git', ['add', 'src/player.js'], { cwd: dir })
+  unlinkSync(join(dir, 'src/player.js'))
+  assert.deepEqual(await noteLinks(state, 'box', files), [guide])
+})
