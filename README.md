@@ -29,7 +29,7 @@ To try a handoff, choose **Try a sample board**. Change the suggested tip from 1
 
 ## Work from your editor
 
-Press **⌘P** to search project files by name or path. To work in VS Code or Cursor, choose **Open in Editor** from the board menu.
+To work in VS Code or Cursor, choose **Open in Editor** from the board menu.
 
 [Connect your editor through MCP](https://www.pelota.dev/docs#editors) so its agent can read and update your boards.
 
