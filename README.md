@@ -11,7 +11,7 @@ Pelota is a local, open-source canvas for macOS. Sketch an idea, pin a decision,
 **Watch the demos**
 
 - [Build from a sketch](https://www.pelota.dev/Pelota-sketch-v1.mp4)
-- [Move a task forward](https://www.pelota.dev/Pelota-tasks-v8.mp4)
+- [Move a task forward](https://www.pelota.dev/Pelota-tasks-v9.mp4)
 
 ## Try it
 
