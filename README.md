@@ -10,10 +10,8 @@ Pelota is a local, open-source canvas for macOS. Sketch an idea, pin a decision,
 
 **Watch the demos**
 
-- [Branch an idea](https://www.pelota.dev/Pelota-branches-v4.mp4)
-- [Build with agents](https://www.pelota.dev/Pelota-terminal-v5.mp4)
+- [Build from a sketch](https://www.pelota.dev/Pelota-sketch-v1.mp4)
 - [Move a task forward](https://www.pelota.dev/Pelota-tasks-v6.mp4)
-- [See what changed](https://www.pelota.dev/Pelota-changes-v1.mp4)
 
 ## Try it
 
