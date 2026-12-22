@@ -1,5 +1,5 @@
 import { autosaves, closeTab, updateTab, type Tab } from '../tabs'
-import { CodeEditor } from './CodeEditor'
+import { CodeEditor, WrapButton } from './CodeEditor'
 import { Annotate } from './Annotate'
 import { FileIcon, FileCodeIcon } from '@primer/octicons-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -38,6 +38,7 @@ export function Viewer({ id, data, image, tab }: { id: string; data: FileNode['d
   }
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pending = useRef<string | null>(null)
+  const [wrapped, setWrapped] = useState(false)
   const editor = useRef<HTMLTextAreaElement>(null)
   const conversation = data.kind === 'conversation'
   const markdown = conversation || (data.kind === 'text' && /\.(md|markdown)$/i.test(data.name))
@@ -54,6 +55,7 @@ export function Viewer({ id, data, image, tab }: { id: string; data: FileNode['d
     if (!next) requestAnimationFrame(() => editor.current?.focus())
   }
 
+  const [status, setStatus] = useState('')
   const writing = useRef<Promise<boolean> | null>(null)
   const tabId = tab?.id
   const save = useCallback(async () => {
@@ -62,16 +64,19 @@ export function Viewer({ id, data, image, tab }: { id: string; data: FileNode['d
     if (writing.current) return writing.current
     if (pending.current === null || !tabId) return true
     const write = async () => {
+      setStatus('Saving…')
       while (pending.current !== null) {
         const draft = pending.current
         try {
           await saveFileText(id, draft)
         } catch {
+          setStatus('Save failed')
           useStore.getState().showToast("Couldn't save the file.", { tone: 'error' })
           return false
         }
         if (pending.current === draft) pending.current = null
       }
+      setStatus('Saved')
       updateTab(tabId, { dirty: false })
       return true
     }
@@ -151,7 +156,9 @@ export function Viewer({ id, data, image, tab }: { id: string; data: FileNode['d
         onPaste={(e) => e.stopPropagation()} onCopy={(e) => e.stopPropagation()}>
         <div className="modal-bar">
           {title}
+          {status && <span className="save-status" role="status">{status}</span>}
           <div className="doc-views" role="group" aria-label={markdown ? 'Markdown view' : 'File view'}>
+            {code && <WrapButton wrapped={wrapped} toggle={() => setWrapped(!wrapped)} />}
             {markdown && <>
               <button className="icon-button" aria-label="Source" aria-pressed={!showingPreview} onClick={() => switchView(false)}>
                 <FileCodeIcon size={16} /><span className="tip">Source</span>
@@ -163,7 +170,7 @@ export function Viewer({ id, data, image, tab }: { id: string; data: FileNode['d
           </div>
         </div>
         {showingPreview && <MarkdownPreview text={text} />}
-        <CodeEditor loading={text === null} tabId={tabId} file={code ? data.name : undefined}
+        <CodeEditor wrap={code && !wrapped ? 'off' : 'soft'} loading={text === null} tabId={tabId} file={code ? data.name : undefined}
           ref={editor}
           hidden={showingPreview}
           className="doc-editor"
@@ -178,6 +185,7 @@ export function Viewer({ id, data, image, tab }: { id: string; data: FileNode['d
           readOnly={text === null || kind === 'conversation'}
           onChange={conversation ? undefined : (e) => {
             if (tabId) updateTab(tabId, { dirty: true })
+            setStatus('Edited')
             setText(e.target.value)
             pending.current = e.target.value
             if (timer.current) clearTimeout(timer.current)

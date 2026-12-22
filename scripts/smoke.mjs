@@ -1554,11 +1554,41 @@ try {
     await findCode.press('Escape')
     await project.press('Meta+z')
     check(await project.inputValue() === checkout, 'native undo restores the replaced match')
+    await project.press('Meta+f')
+    await findCode.fill('cart')
+    await page.getByLabel('Replacement', { exact: true }).fill('basket')
+    await page.getByLabel('Replacement', { exact: true }).press('Enter')
+    check((await page.locator('.doc-tab.is-current').textContent()).includes('•'), 'an edited project tab has a visible dot')
+    if (process.env.PELOTA_EDITOR_SHOTS) {
+      for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme })
+        const panel = await page.locator('.doc-panel').boundingBox()
+        await page.screenshot({ clip: { ...panel, height: 255 }, path: process.env.PELOTA_EDITOR_SHOTS + '-dirty-' + colorScheme + '.png' })
+      }
+    }
+    await findCode.press('Meta+s')
+    check(await until(() => readFileSync(source, 'utf8').includes('(basket)')), 'Command S from Find writes the replacement to disk')
+    await page.locator('.doc-content:not([hidden]) .save-status').waitFor()
+    await findCode.press('Escape')
+    await project.fill(checkout)
+    await project.press('Meta+s')
+    check(await until(() => readFileSync(source, 'utf8') === checkout), 'the project source is restored')
     await pickSource('Checkout.tsx')
     check(await until(async () => await project.count() === 1 && await project.inputValue() === checkout), 'search reuses the project tab')
-    const external = page.locator('.doc-panel .doc-views .icon-button').first()
+    const external = page.locator('.doc-panel').getByRole('button', { name: 'Open in Grok Build' })
     await external.click()
     check(await until(() => launched('cursor', source)), 'the panel can open the file in Cursor')
+    check(await project.evaluate(el => el.wrap === 'off' && el.scrollWidth > el.clientWidth), 'project source starts unwrapped')
+    const rightInset = await project.evaluate(el => el.parentElement.getBoundingClientRect().right - el.getBoundingClientRect().right)
+    await project.evaluate(el => { el.scrollLeft = 120 })
+    check(await until(() => project.evaluate(el => el.scrollLeft > 0 && el.previousElementSibling.scrollLeft === el.scrollLeft)), 'highlighting scrolls horizontally with the source')
+    const wrap = page.getByRole('button', { name: 'Wrap lines', exact: true })
+    await wrap.click()
+    check(rightInset === 20 && await project.evaluate(el => parseFloat(getComputedStyle(el).paddingRight)) === rightInset, 'unwrapped text clips at the wrapped right inset')
+    check(await project.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollLeft === 0), 'wrapping fits long lines to the editor')
+    await page.getByRole('button', { name: 'Unwrap lines' }).click()
+    check(await project.inputValue() === checkout && await project.evaluate(el => el.scrollWidth > el.clientWidth), 'unwrapping preserves source text')
+    await wrap.click()
     await project.fill('function test() {\n  if (true) {\n    return "}" + "' + 'hello '.repeat(20) + '"\n  }\n}')
     await project.evaluate(el => {
       const at = el.value.indexOf('if (true) {') + 11
@@ -1580,6 +1610,14 @@ try {
     })), 'the active line highlight spans the full width and all wrapped rows')
     await project.evaluate(el => el.setSelectionRange(el.selectionStart, el.selectionStart + 6))
     check(await until(() => activeRow.evaluate(row => getComputedStyle(row, '::after').content === 'none')), 'selecting text hides the row highlight')
+    await project.evaluate(el => el.setSelectionRange(el.value.indexOf('if'), el.value.indexOf('\n  }') - 8))
+    if (process.env.PELOTA_EDITOR_SHOTS) {
+      for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme })
+        const panel = await page.locator('.doc-panel').boundingBox()
+        await page.screenshot({ clip: { ...panel, height: 310 }, path: process.env.PELOTA_EDITOR_SHOTS + '-selected-' + colorScheme + '.png' })
+      }
+    }
     await project.fill(checkout + '// local edit\n')
     check(await page.locator('.code-lines i').count() === 0, 'editing away a block clears its guides')
     await project.press('Meta+s')
@@ -1662,6 +1700,43 @@ try {
   // 16. Files, images and sketches: the box is a desktop
   const siteBox = await box('Website relaunch').boundingBox()
   const over = { x: siteBox.x + siteBox.width - 200, y: siteBox.y + siteBox.height - 80 }
+  {
+    const siteFile = join(REPO, 'thinking.html')
+    writeFileSync(siteFile, '<p>Original</p>')
+    const dropCode = async text => {
+      const dataTransfer = await page.evaluateHandle(content => {
+        const d = new DataTransfer()
+        d.items.add(new File([content], 'thinking.html', { type: 'text/html' }))
+        return d
+      }, text)
+      await page.dispatchEvent('.board', 'drop', { dataTransfer, clientX: over.x - 180, clientY: over.y })
+    }
+    await dropCode('<p>Different</p>')
+    await page.locator('.toast', { hasText: 'Couldn’t match thinking.html' }).waitFor()
+    await dropCode('<p>Original</p>')
+    const link = page.locator('.idea .project-ref', { hasText: 'thinking.html' })
+    await link.waitFor()
+    await link.evaluate(el => el.click())
+    const html = page.getByLabel('Project source')
+    await html.fill('<p>Edited</p>')
+    await html.press('Meta+s')
+    check(await until(() => readFileSync(siteFile, 'utf8') === '<p>Edited</p>') &&
+      !existsSync(join(REPO, 'pelota/documents/thinking.html')), 'a dropped HTML link saves the original without creating a copy')
+    await page.getByRole('button', { name: 'Open in VS Code' }).click()
+    check(await until(() => readFileSync(LAUNCH_LOG, 'utf8').includes(JSON.stringify(['code', siteFile]))), 'the drop opens the same file in VS Code')
+    writeFileSync(siteFile, '<p>External</p>')
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    check(await until(async () => await html.inputValue() === '<p>External</p>'), 'returning to Pelota refreshes a clean project tab')
+    await html.fill('Draft')
+    writeFileSync(siteFile, 'Another edit')
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await html.press('Meta+s')
+    await page.locator('.project-warning').waitFor()
+    check(await html.inputValue() === 'Draft' && readFileSync(siteFile, 'utf8') === 'Another edit', 'external saves preserve both the local draft and the on-disk edit')
+    page.once('dialog', d => d.accept())
+    await html.press('Escape')
+    await html.waitFor({ state: 'detached' })
+  }
   // Drop a text file on the box
   const dt = await page.evaluateHandle(() => {
     const d = new DataTransfer()
@@ -3043,6 +3118,63 @@ try {
     check(await fileTabs.count() === 1 && await fileTabs.first().textContent() === names[1], 'card links leave the current tab alone')
     await openDocument(names[0])
     check(await fileTabs.count() === 2, 'double-clicking a second card opens a second tab')
+    const firstTab = await page.locator('.doc-tab').first().boundingBox()
+    const secondTab = await page.locator('.doc-tab').last().boundingBox()
+    await page.mouse.move(firstTab.x + 12, firstTab.y + 12)
+    await page.mouse.down()
+    await page.mouse.move(firstTab.x + 12 + secondTab.width * 0.8, firstTab.y + 110, { steps: 8 })
+    const sliding = await page.locator('.doc-tab.is-sliding').boundingBox()
+    check(sliding.y === firstTab.y && sliding.x > firstTab.x && await fileTabs.first().getAttribute('aria-selected') === 'true', 'the whole selected tab slides horizontally even outside the row')
+    if (process.env.PELOTA_TAB_SHOTS) {
+      for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme })
+        await page.locator('.doc-tab-bar').screenshot({ path: process.env.PELOTA_TAB_SHOTS + '-' + colorScheme + '.png' })
+      }
+      await page.emulateMedia({ colorScheme: null })
+    }
+    await page.mouse.up()
+    check(await fileTabs.last().textContent() === names[1] && await fileTabs.last().getAttribute('aria-selected') === 'true', 'the dragged tab stays selected in its new position')
+    await fileTabs.first().click()
+    await fileTabs.first().press('Shift+ArrowRight')
+    check(await fileTabs.last().textContent() === names[0] && await fileTabs.last().getAttribute('aria-selected') === 'true', 'Shift+Right moves the active tab')
+    check(await page.locator('.doc-tab.is-current').evaluate(el => getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)'), 'the active tab has no background at rest')
+    const activePanel = page.locator('.doc-content:not([hidden])')
+    await activePanel.getByRole('button', { name: 'Preview', exact: true }).click()
+    await page.keyboard.press('Meta+f')
+    const word = activePanel.getByLabel('Find', { exact: true })
+    await word.fill('Test')
+    const sourceText = activePanel.locator('textarea.doc-editor')
+    check(await sourceText.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)) === 'Test', 'Command F finds text from Markdown preview')
+    await activePanel.getByLabel('Replacement').fill('Example')
+    if (process.env.PELOTA_TAB_SHOTS) {
+      for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme })
+        const panel = await page.locator('.doc-panel').boundingBox()
+        await page.screenshot({ clip: { ...panel, height: 230 }, path: process.env.PELOTA_TAB_SHOTS + '-find-' + colorScheme + '.png' })
+      }
+      await page.emulateMedia({ colorScheme: null })
+    }
+    await activePanel.getByLabel('Replacement').press('Enter')
+    check(await sourceText.inputValue() === '# Example', 'Replace edits the active Markdown source')
+    await activePanel.getByLabel('Replacement').press('Meta+s')
+    await activePanel.locator('.save-status', { hasText: 'Saved' }).waitFor()
+    check(!(await fileTabs.last().textContent()).includes('•'), 'a saved board document clears the edit dot')
+    await word.press('Escape')
+    const savedFile = diskNodes().find(n => n.type === 'file' && n.data.name === names[0])
+    check(readFileSync(join(diskBox(savedFile.parentId).data.folder, 'pelota', 'documents', names[0]), 'utf8') === '# Example', 'the saved document has the replacement on disk')
+    const savedCard = page.locator(`.react-flow__node[data-id="${savedFile.id}"] .file-preview`)
+    check(await until(async () => await savedCard.textContent() === 'Example'), 'the card reflects the saved replacement')
+    await activePanel.getByRole('button', { name: 'Preview', exact: true }).click()
+    await activePanel.locator('.doc-preview h1', { hasText: 'Example' }).waitFor()
+    await activePanel.getByRole('button', { name: 'Source', exact: true }).click()
+    await page.keyboard.press('Meta+w')
+    await page.locator('.doc-tabs [role=tab]').nth(1).waitFor({ state: 'detached' })
+    await openDocument(names[0])
+    check(await until(async () => await sourceText.inputValue() === '# Example'), 'reopening the document reads the saved replacement')
+    await sourceText.fill('# Test')
+    await sourceText.press('Meta+f')
+    await word.waitFor()
+    await word.press('Escape')
     await page.keyboard.press('Meta+w')
     check(await until(() => fileTabs.count().then(n => n === 1)) && await fileTabs.first().textContent() === names[1], 'close tab returns to the kept document')
     await page.evaluate(() => window.dispatchEvent(new Event('pelota-close-tab', { cancelable: true })))

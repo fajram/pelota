@@ -1091,18 +1091,26 @@ form.source .source-hint { margin: -2px 0 0; font-size: 12px; letter-spacing: 0.
   #root:has(.doc-panel:not([inert])) .board { bottom: 48%; }
   #root:has(.doc-panel:not([inert])) :is(.zoom, .feedback) { bottom: calc(48% + 16px); }
 }
-.project-save { flex: none; padding: 4px 0; color: var(--ink-2); font-size: 12px; line-height: 16px; letter-spacing: 0.32px; font-weight: 400; white-space: nowrap; }
+.save-status, .project-save { flex: none; padding: 4px 0; color: var(--ink-2); font-size: 12px; line-height: 16px; letter-spacing: 0.32px; font-weight: 400; white-space: nowrap; }
 .project-save:hover:enabled { color: var(--ink); }
 .project-save:disabled { color: var(--ink-3); cursor: default; }
 .project-warning { margin: 10px 20px; font-size: 14px; color: var(--ink-2); }
 
-.code-editor { position: relative; flex: 1; min-height: 0; }
+.code-editor { --code-inset: 20px; position: relative; flex: 1; min-height: 0; }
 .modal.doc .code-editor :is(pre, textarea, .code-lines) {
-  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 16px 20px 16px var(--code-indent, 20px);
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 16px var(--code-inset) 16px var(--code-indent, var(--code-inset));
   font: var(--code-large);
   font-variant-ligatures: none; letter-spacing: 0; tab-size: 2;
   white-space: pre-wrap; overflow-wrap: break-word; overflow: auto; overscroll-behavior: contain;
 }
+.modal.doc .code-editor[data-wrap=off] :is(pre, textarea, .code-lines) {
+  white-space: pre; overflow-wrap: normal;
+}
+.modal.doc .code-editor[data-wrap=off] :is(pre, textarea) {
+  left: var(--code-indent, var(--code-inset)); right: var(--code-inset);
+  width: calc(100% - var(--code-indent, var(--code-inset)) - var(--code-inset)); padding-inline: 0;
+}
+.code-lines.scrolled i { display: none; }
 .code-lines { visibility: hidden; }
 .code-lines > div { position: relative; }
 .code-editor:focus-within .code-lines:not(.has-selection) > .is-active::after {
@@ -1122,7 +1130,7 @@ form.source .source-hint { margin: -2px 0 0; font-size: 12px; letter-spacing: 0.
 .code-editor:focus-within .code-lines > .is-active::before { color: var(--ink); opacity: 1; }
 .modal.doc .code-editor :is(pre, .code-lines) { overflow: hidden; pointer-events: none; user-select: none; }
 .code-editor pre + textarea { color: transparent; caret-color: var(--ink); -webkit-text-fill-color: transparent; }
-.code-editor pre + textarea::selection { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.code-editor textarea::selection { background: light-dark(rgb(70 100 255 / 19%), rgb(95 130 255 / 35%)); }
 .code-editor :is(.hljs-keyword,.hljs-tag,.hljs-selector-tag,.hljs-meta) { color: light-dark(#a33d65,#ff96b3); }
 .code-editor :is(.hljs-string,.hljs-regexp,.hljs-addition) { color: light-dark(#207154,#85d7b0); }
 .code-editor :is(.hljs-title,.hljs-built_in,.hljs-selector-class) { color: light-dark(#7247b2,#c6a8ff); }
@@ -1130,6 +1138,7 @@ form.source .source-hint { margin: -2px 0 0; font-size: 12px; letter-spacing: 0.
 .code-editor :is(.hljs-comment,.hljs-quote) { color: var(--ink-2); }
 @media (forced-colors: active) {
   .code-editor pre { display: none; }
+  .code-editor textarea::selection { background: Highlight; color: HighlightText; }
   .code-editor pre + textarea { color: CanvasText; -webkit-text-fill-color: currentColor; }
 }
 
@@ -1149,12 +1158,24 @@ textarea.file-title { resize: none; overflow-wrap: anywhere; max-height: 5em; }
 }
 .doc-tab { position: relative; display: flex; flex: none; align-items: center; height: 38px; gap: 2px; color: var(--ink-3); }
 .doc-tab + .doc-tab::before { content: ''; position: absolute; left: -6px; width: 1px; height: 16px; background: var(--line); }
+.doc-tab [role=tab] { touch-action: none; user-select: none; -webkit-user-select: none; }
+.doc-tab.is-sliding { z-index: 1; background: light-dark(#fff, var(--bg)); }
+.doc-tab.is-sliding::before { display: none; }
+.doc-tab.is-sliding [role=tab] { cursor: grabbing; }
+@media (prefers-reduced-motion: no-preference) {
+  .doc-tabs:has(.is-sliding) .doc-tab:not(.is-sliding) { transition: transform 130ms ease-out; }
+}
 .doc-tab.is-current { color: var(--ink); box-shadow: inset 0 -1px currentColor; }
+.doc-tab [role=tab]:has(.tab-edited) { position: relative; padding-right: 15px; }
+.doc-tab .tab-edited {
+  position: absolute; right: 3px; top: calc(50% - 3px); width: 6px; height: 6px;
+  background: #b8b8b8; border-radius: 50%; font-size: 0;
+}
 .doc-tab button { border: 0; background: transparent; color: inherit; padding: 0; }
 .doc-tab [role=tab] { font-size: 12px; font-weight: 400; line-height: 16px; letter-spacing: 0.32px; height: 100%; max-width: 164px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; }
 .doc-tab [role=tab]:hover { color: var(--ink); }
-.doc-tab button + button { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: var(--ink-3); }
-.doc-tab button + button:hover { background: var(--hover); color: var(--ink); }
+.doc-tab button + button, .code-find button.find-icon { padding: 0; flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: var(--ink-3); }
+.doc-tab button + button:hover, .code-find button.find-icon:hover:enabled { background: var(--hover); color: var(--ink); }
 @media (hover: hover) {
   .doc-tab:not(.is-current, :hover, :focus-within) button + button { opacity: 0; pointer-events: none; }
 }
@@ -1171,7 +1192,13 @@ textarea.file-title { resize: none; overflow-wrap: anywhere; max-height: 5em; }
 .code-find { padding: 6px 16px 10px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
 .code-find > div { display: flex; align-items: center; gap: 6px; }
 .code-find > div + div { margin-top: 4px; }
-.code-find input { flex: 0 1 calc(100% - 130px); margin-right: auto; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--ink); font: inherit; }
+.code-find input { flex: 0 1 calc(100% - 130px); margin-right: auto; min-width: 0; padding: 5px 12px 6px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink); font: inherit; }
+.code-find input::placeholder { color: var(--ink-3); opacity: 1; }
+.code-find input:focus { outline: none; border-color: transparent; box-shadow: var(--selection-ring); }
+@media (forced-colors: active) {
+  .code-find input:focus { outline: 1px solid Highlight; }
+}
 .code-find button { background: none; border: none; color: inherit; font: inherit; padding: 4px 6px; cursor: pointer; }
-.code-find button:hover { color: var(--ink); }
-.code-find button:disabled { opacity: .45; cursor: default; }
+.code-find button:hover:enabled { color: var(--ink); }
+.code-find button:disabled { color: inherit; opacity: .45; cursor: default; pointer-events: none; }
+.code-find .find-icon :is(.octicon-chevron-up, .octicon-chevron-down) { stroke: currentColor; stroke-width: .45; }

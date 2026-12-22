@@ -1,3 +1,4 @@
+import { UnwrapIcon, WrapIcon } from '@primer/octicons-react'
 import { trackBrackets } from '../brackets'
 import { CodeFind } from './CodeFind'
 import { revealText } from '../revealText'
@@ -5,6 +6,14 @@ import { updateTab, useTabs } from '../tabs'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { isCodeFile } from '../util'
 import { codeKeyDown } from '../codeKeyDown'
+
+export function WrapButton({ wrapped, toggle }: { wrapped: boolean; toggle: () => void }) {
+  const Icon = wrapped ? UnwrapIcon : WrapIcon
+  const label = wrapped ? 'Unwrap lines' : 'Wrap lines'
+  return <button className="icon-button" aria-label={label} onClick={toggle}>
+    <Icon size={16} /><span className="tip">{label}</span>
+  </button>
+}
 
 const aliases: Record<string, string> = {
   tsx: 'typescript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript', jsonc: 'json',
@@ -53,20 +62,23 @@ export function CodeEditor({ loading, plain, tabId, file, value, ...props }: Pro
 
   useLayoutEffect(() => {
     const input = wrapper.current?.querySelector('textarea')
-    if (!input || !visible || !file) return
+    if (!input || !visible) return
     const sync = () => {
       const width = input.clientWidth + 'px'
       for (const layer of [gutter.current, paint.current]) {
         if (!layer) continue
-        layer.style.width = width
+        layer.style.width = layer === gutter.current && props.wrap === 'off' ? '100%' : width
+        layer.style.height = input.clientHeight + 'px'
+        if (layer === paint.current) layer.scrollLeft = input.scrollLeft
         layer.scrollTop = input.scrollTop
       }
     }
+    if (props.wrap !== 'off') input.scrollLeft = 0
     sync()
     const resize = new ResizeObserver(sync)
     resize.observe(input)
     return () => resize.disconnect()
-  }, [html, lines, visible, file])
+  }, [html, lines, visible, find, props.hidden, props.wrap])
 
   useLayoutEffect(() => {
     const input = wrapper.current?.querySelector('textarea')
@@ -102,35 +114,44 @@ export function CodeEditor({ loading, plain, tabId, file, value, ...props }: Pro
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return
       if (document.querySelector('dialog[open]') || (e.target instanceof HTMLElement && e.target.closest('input,textarea,[contenteditable]') && !e.target.closest('.doc-panel'))) return
       e.preventDefault()
-      if (find) document.querySelector<HTMLInputElement>('.code-find input')?.select()
+      if (props.hidden && tabId) updateTab(tabId, { source: true })
+      if (find && !props.hidden) document.querySelector<HTMLInputElement>('.code-find input')?.select()
       else if (input) setFind(input)
     }
     window.addEventListener('keydown', shortcut, true)
     return () => window.removeEventListener('keydown', shortcut, true)
-  }, [visible, file, find])
+  }, [visible, find, props.hidden, tabId])
 
   useLayoutEffect(() => {
     const input = wrapper.current?.querySelector('textarea')
     const layer = paint.current
-    if (!input || !layer || !visible) return
+    if (!input || !layer || !visible || !file) return
     return trackBrackets(input, layer, gutter.current)
-  }, [visible, html, value, lines])
+  }, [visible, html, value, lines, file])
 
-  if (!file) return <textarea {...props} value={value} />
+  const finding = visible && !props.hidden && find
   return (
     <>
-    {visible && find && <CodeFind html={html} input={find} value={value} close={() => setFind(undefined)} />}
-    <div className="code-editor" ref={wrapper} style={lines ? { '--code-indent': String(lines.length).length * 9 + 36 + 'px' } as React.CSSProperties : undefined}>
+    {finding && <CodeFind html={html} input={finding} value={value} close={() => setFind(undefined)} />}
+    <div className="code-editor" data-wrap={props.wrap} hidden={props.hidden} ref={wrapper} style={lines ? { '--code-indent': String(lines.length).length * 9 + 36 + 'px' } as React.CSSProperties : undefined}>
       {/* Mirror the textarea's wrap width so only the first visual row gets a number. */}
       {visible && lines && <div aria-hidden="true" className="code-lines" ref={gutter}>
         {lines.map((line, i) => <div key={i} data-number={i + 1}>{line || '\u200b'}</div>)}
       </div>}
-      {highlight && !html && <pre aria-hidden="true" ref={paint}>{value + '\u200b'}</pre>}
+      {(highlight || finding) && !html && <pre aria-hidden="true" ref={paint}>{value + '\u200b'}</pre>}
       {html && <pre aria-hidden="true" ref={paint} dangerouslySetInnerHTML={{ __html: html + '\u200b' }} />}
-      <textarea {...props} value={value} wrap="soft" spellCheck={false} autoCapitalize="off" autoCorrect="off"
-        onKeyDown={codeKeyDown} onScroll={e => {
-          if (paint.current) paint.current.scrollTop = e.currentTarget.scrollTop
-          if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop
+      <textarea {...props} value={value} wrap={props.wrap ?? 'soft'} spellCheck={file ? false : props.spellCheck}
+        autoCapitalize={file ? 'off' : props.autoCapitalize} autoCorrect={file ? 'off' : props.autoCorrect}
+        onKeyDown={file ? codeKeyDown : props.onKeyDown} onScroll={e => {
+          const { scrollTop, scrollLeft } = e.currentTarget
+          if (paint.current) {
+            paint.current.scrollTop = scrollTop
+            paint.current.scrollLeft = scrollLeft
+          }
+          if (gutter.current) {
+            gutter.current.scrollTop = scrollTop
+            gutter.current.classList.toggle('scrolled', scrollLeft > 0)
+          }
         }} />
     </div>
     </>

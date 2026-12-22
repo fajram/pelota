@@ -31,7 +31,7 @@ import { startsAtLogin, takeAutoNotice } from './login.ts'
 import { prepareCopies, pathOf, putFile, readBytes, renameFile, writeText } from './files.ts'
 import { extOf, IMAGE_MIME } from './folders.ts'
 import { projectSource } from './projectSource.ts'
-import { noteLinks, pickedFile, searchProject } from './links.ts'
+import { matchCodeFile, noteLinks, pickedFile, searchProject } from './links.ts'
 import { activeEditors } from './editorAccess.ts'
 import { applyPatch, boardOp, findBox, PrimerError } from './ops.ts'
 import { bringBack, archivedOn, archiveCards } from './archive.ts'
@@ -273,6 +273,10 @@ export const handler: Connect.NextHandleFunction = async (req, res, next) => {
         const hits = await searchProject(readState(scope), op.box, op.query, controller.signal)
         if (!res.destroyed) send(res, 200, hits)
         return
+      }
+      if (path === '/links' && body && typeof body === 'object' && 'codeName' in body) {
+        const op = z.object({ box: z.string(), codeName: z.string().max(1024), text: z.string().max(1024 * 1024) }).parse(body)
+        return send(res, 200, { path: await matchCodeFile(readState(scope), op.box, op.codeName, op.text) })
       }
       if (path === '/links') {
         const op = z.object({ box: z.string(), files: z.array(z.string().max(4096)).max(4096).optional() }).parse(body)

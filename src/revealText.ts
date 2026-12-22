@@ -11,6 +11,11 @@ export function revealText(el: HTMLTextAreaElement, start: number, end: number) 
   measure.textContent = el.value.slice(0, start) + '\u200b'
   el.parentElement!.append(measure)
   el.scrollTop = measure.offsetHeight - 16 - el.clientHeight / 2
+  if (el.wrap === 'off') {
+    const caret = document.createElement('span')
+    measure.append(caret)
+    el.scrollLeft = Math.max(0, caret.offsetLeft - el.clientWidth / 3)
+  }
   measure.remove()
 }
 

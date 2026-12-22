@@ -59,6 +59,16 @@ export function updateTab(id: string, change: Partial<Pick<Tab, 'dirty' | 'savin
   useTabs.setState({ tabs: tabs.map(t => t === tab ? { ...t, ...change } : t) })
 }
 
+export function moveTab(id: string, to: number) {
+  const { tabs } = useTabs.getState()
+  const from = tabs.findIndex(t => t.id === id)
+  if (from < 0 || from === to || to < 0 || to >= tabs.length) return
+  const next = tabs.slice()
+  next.splice(from, 1)
+  next.splice(to, 0, tabs[from]!)
+  useTabs.setState({ tabs: next })
+}
+
 export function selectTab(id: string) {
   useTabs.setState(s => ({ collapsed: false, active: id, tabs: s.tabs.map(t => t.id === id ? { ...t, visited: true } : t) }))
 }

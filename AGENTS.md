@@ -100,15 +100,15 @@ no content (see Storage). It has:
    panel beside the canvas (below it on narrow windows). Images open over the canvas.
    Links to board cards select them without changing the panel. Double-click a text card
    to open it in a tab. Each canvas remembers tab references and the
-   active tab and collapsed state locally (src/tabs.ts). Reopen with the sidebar icon or
+   active tab, tab order and collapsed state locally (src/tabs.ts). Drag a tab horizontally to select and slide it or use Shift+Left/Right on the focused tab to reorder. Reopen with the sidebar icon or
    by opening a file. Resize up to 70% of the window. Project drafts stay in memory and block canvas
    switching and a clean quit until saved or discarded. The Mac app routes ⌘W to
    the active tab first. Closing the last tab returns the space to the canvas.
-   Code file cards use the same source editor with Tab indentation, auto-indent and
-   soft wrapping. CodeEditor highlights supported languages up to 100,000 characters.
+   Dropped code files link to one project file matched by name and contents. Missing or ambiguous matches create nothing. Code file cards use the same source editor with Tab indentation, auto-indent and
+   optional soft wrapping. Project files and code cards start unwrapped. The Wrap button toggles the current tab. Returning to a clean project tab refreshes it from disk. CodeEditor highlights supported languages up to 100,000 characters.
    ⌘⇧F searches the active project or selected board by filename, path and saved text, including post-its. Project files require an
    explicit save. Board files autosave. Cmd/Ctrl+S saves either immediately.
-   ⌘F finds and replaces text in code. Matching brackets highlight in the syntax layer.
+   ⌘F searches the active document in Source and offers Replace for editable files. Matching brackets highlight in the syntax layer.
 5. **Sketches** (`type: 'drawing'`): `pelota/sketches/*.svg` with
    `data-pelota-sketch` (or the older `data-primer-sketch`) on the root (any other SVG is an image).
 6. **Conversations** open read-only in Preview by default. Source shows the raw Markdown. The last choice is stored separately in `pelota.conversationView`. Files live in `pelota/conversations/*.md` (gitignored by a

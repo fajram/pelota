@@ -1,3 +1,4 @@
+import { ChevronDownIcon, ChevronUpIcon, XIcon } from '@primer/octicons-react'
 import { revealText, textRange } from '../revealText'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 
@@ -37,6 +38,8 @@ export function CodeFind({ input, value, html, close }: {
     search.current?.focus()
   }
   return <div className="code-find" onKeyDown={e => {
+    // Let the enclosing editor handle Save from either field.
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') return
     e.stopPropagation()
     if (e.nativeEvent.isComposing) return
     if (e.key === 'Escape') { close(); input.focus({ preventScroll: true }) }
@@ -45,9 +48,9 @@ export function CodeFind({ input, value, html, close }: {
     <div>
       <input ref={search} aria-label="Find" placeholder="Find" value={query} onChange={e => { setQuery(e.target.value); setFrom(0) }} />
       <span>{query && (start === undefined ? '0' : (index + 1) + '/' + matches.length)}</span>
-      <button aria-label="Previous match" disabled={!matches.length} onClick={() => move(-1)}>↑</button>
-      <button aria-label="Next match" disabled={!matches.length} onClick={() => move(1)}>↓</button>
-      <button aria-label="Close find" onClick={() => { close(); input.focus() }}>×</button>
+      <button className="find-icon" aria-label="Previous match" disabled={!matches.length} onClick={() => move(-1)}><ChevronUpIcon size={10} /></button>
+      <button className="find-icon" aria-label="Next match" disabled={!matches.length} onClick={() => move(1)}><ChevronDownIcon size={10} /></button>
+      <button className="find-icon" aria-label="Close find" onClick={() => { close(); input.focus() }}><XIcon size={10} /></button>
     </div>
     {!input.readOnly && <div>
       <input aria-label="Replacement" placeholder="Replace" value={replacement} onChange={e => setReplacement(e.target.value)}

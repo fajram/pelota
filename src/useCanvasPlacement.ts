@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
 import { useReactFlow, type XYPosition, type ReactFlowInstance } from '@xyflow/react'
 import { BOX_HEADER, CARD_PAD, DEFAULT_SIZE, useStore } from './store'
-import { addFile, dropFolder } from './sync'
+import { isCodeFile, markdownLink } from './noteRefs'
+import { addFile, api, dropFolder } from './sync'
 import type { AppNode } from './types'
 
 const NO_BOARD = 'Cards live on a board: add one first (B)'
@@ -127,6 +128,18 @@ function createPlacement({ screenToFlowPosition, getInternalNode }: Pick<ReactFl
       const spot = placeAt({ x: screen.x + i * 28, y: screen.y + i * 28 }, 'file')
       const position = spot.parentId === box ? spot.position : undefined
       try {
+        if (isCodeFile(f.name)) {
+          if (f.size > 1024 * 1024) throw new Error('Open files over 1 MB in your external editor.')
+          const { path } = await api<{ path: string | null }>('/links', { box, codeName: f.name, text: await f.text() })
+          if (!path) throw new Error(`Couldn’t match ${f.name} to one project file. Use project search to choose a file.`)
+          const current = useStore.getState()
+          if (current.boardId !== store.boardId || !current.nodes.some(n => n.id === box)) return
+          const link = markdownLink(path, '../../' + path.split('/').map(encodeURIComponent).join('/'))
+          const id = current.addIdea(position ?? { x: CARD_PAD, y: BOX_HEADER }, box)
+          current.updateIdea(id, link)
+          current.setEditing(null)
+          continue
+        }
         if (f.type.startsWith('image/')) {
           // The server sizes the card from the image itself (an SVG's own width or viewBox too).
           const base64 = await readBase64(f)

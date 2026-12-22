@@ -102,6 +102,20 @@ async function searchText(root: string, file: string, limit: number) {
   }
 }
 
+// A browser drop supplies a basename and bytes, never an authoritative project path.
+export async function matchCodeFile(state: PrimerState, boxId: string, name: string, text: string) {
+  const root = await realpath(findBox(state, boxId).box.data.folder)
+  const matches: string[] = []
+  for (const file of await projectPaths(root)) {
+    if (file.split('/').pop() !== name || !isCodeFile(file) || /[:\\\r\n]/.test(file)) continue
+    const content = await searchText(root, file, 1024 * 1024).catch(() => undefined)
+    if (content !== text) continue
+    matches.push(file)
+    if (matches.length > 1) break
+  }
+  return matches.length === 1 ? matches[0] : null
+}
+
 export async function searchProject(state: PrimerState, boxId: string, query: string, signal: AbortSignal) {
   const { box, board } = findBox(state, boxId)
   const root = realpathSync(box.data.folder)
