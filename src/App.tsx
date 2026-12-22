@@ -8,7 +8,7 @@ import {
   ReactFlowProvider,
   useNodesInitialized,
   useReactFlow,
-  useStore as useViewportStore,
+  useViewportStore, useOptionsStore,
   type NodeTypes,
   type Viewport,
 } from '@xyflow/react'
@@ -112,7 +112,7 @@ function useCanvasView(key: string, populated: boolean) {
 // Keep the ring at 1.5 screen pixels without rerendering the board on zoom.
 function SelectionRing() {
   const zoom = useViewportStore(s => s.transform[2])
-  const root = useViewportStore(s => s.domNode)
+  const root = useOptionsStore(s => s.domNode)
   useLayoutEffect(() => {
     root?.style.setProperty('--selection-width', 1.5 / zoom + 'px')
   }, [root, zoom])
