@@ -1,6 +1,5 @@
 :root {
   color-scheme: light dark;
-  --selection-ring: 0 0 0 1.5px var(--accent);
   --meta-size: 12px;
   /* tldraw's tokens (packages/editor/editor.css, light theme) */
   --bg: #fafafa;
@@ -83,6 +82,12 @@ button { cursor: pointer; line-height: 18px; }
   --xy-node-boxshadow-selected: none;
 }
 .react-flow__node { font-size: 14px; }
+.react-flow {
+  --selection-width: 1.5px;
+  --selection-ring: 0 0 0 var(--selection-width) var(--accent);
+}
+.react-flow :is(.is-selected, .is-editing) { transition-property: none; }
+
 /* Several cards selected: each keeps its own highlight, with no box drawn around them all */
 .react-flow__nodesselection-rect { display: none; }
 
@@ -755,7 +760,7 @@ input.board-name { width: 0; min-width: 100%; outline: 0; box-shadow: 0 0 0 2px 
 
 /* Boxes: like tldraw frames — a crisp 1px outline, small radius, no drop shadow */
 .primer { border-radius: var(--r-shape); border: 1px solid var(--line-2); box-shadow: none; background: var(--idea-bg); }
-.primer.is-selected { border-color: var(--accent); box-shadow: 0 0 0 0.5px var(--accent); } /* 1.5px in all, like a selected card */
+.primer.is-selected { border-color: var(--accent); box-shadow: 0 0 0 calc(var(--selection-width) - 1px) var(--accent); }
 .primer-title, .primer-title-input { font-size: 14px; font-weight: 600; }
 
 /* Post-its: tldraw notes — square, tiny radius, soft lift, handwritten text */

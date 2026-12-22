@@ -8,10 +8,11 @@ import {
   ReactFlowProvider,
   useNodesInitialized,
   useReactFlow,
+  useStore as useViewportStore,
   type NodeTypes,
   type Viewport,
 } from '@xyflow/react'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BoardBar } from './components/BoardBar'
 import { FileViewer } from './components/DocumentPanel'
 import { ZoomControl } from './components/ZoomControl'
@@ -106,6 +107,16 @@ function useCanvasView(key: string, populated: boolean) {
   }, [key, populated, remember])
   const track = useCallback((v: Viewport) => { latest.current = v }, [])
   return { defaultViewport: initial, fitView: !initial, onViewportChange: populated ? track : undefined, onMoveEnd: remember }
+}
+
+// Keep the ring at 1.5 screen pixels without rerendering the board on zoom.
+function SelectionRing() {
+  const zoom = useViewportStore(s => s.transform[2])
+  const root = useViewportStore(s => s.domNode)
+  useLayoutEffect(() => {
+    root?.style.setProperty('--selection-width', 1.5 / zoom + 'px')
+  }, [root, zoom])
+  return null
 }
 
 function Board() {
@@ -258,6 +269,7 @@ function Board() {
         onMove={(event) => { if (event) canvasMoved() }}
         fitViewOptions={{ padding: 0.3, maxZoom: 1 }}
       >
+        <SelectionRing />
         <TidyBar />
       </ReactFlow>
       {pencil && <PencilLayer ref={pencilHistory} onDone={commitSketch} />}

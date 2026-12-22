@@ -2262,6 +2262,10 @@ try {
   await page.locator('.zoom button[aria-label="Zoom out"]').click()
   await page.locator('.zoom button[aria-label="Zoom out"]').click()
   check(await until(() => page.locator('.zoom-pct .zoom-value').textContent().then((t) => t !== '100%')), 'zoom out changes the percentage')
+  check(await page.evaluate(() => {
+    const width = getComputedStyle(document.querySelector('.react-flow')).getPropertyValue('--selection-width')
+    return Math.abs(parseFloat(width) * window.primerView.getViewport().zoom - 1.5) < 0.001
+  }), 'selection outlines stay 1.5 screen pixels wide when zoomed out')
   await page.locator('.zoom-pct').click()
   check(await until(() => page.locator('.zoom-pct .zoom-value').textContent().then((t) => t === '100%')), 'clicking the percentage zooms to 100%')
   check(await page.locator('.zoom button[aria-label="Zoom in"]').isDisabled(), 'zoom in is disabled at 100%')
