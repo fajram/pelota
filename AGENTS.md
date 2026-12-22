@@ -108,7 +108,7 @@ no content (see Storage). It has:
    optional soft wrapping. Project files and code cards start unwrapped. The Wrap button toggles the current tab. Returning to a clean project tab refreshes it from disk. CodeEditor highlights supported languages up to 100,000 characters.
    ⌘⇧F searches the active project or selected board by filename, path and saved text, including post-its. Project files require an
    explicit save. Board files autosave. Cmd/Ctrl+S saves either immediately.
-   ⌘F searches the active document in Source and offers Replace for editable files. Matching brackets highlight in the syntax layer.
+   ⌘F searches the active document in Source and closes when the panel collapses. Enter and Shift+Enter step through matches. Editable files show both fields. Find options (⋯) offers Replace and Replace All. Matching brackets highlight in the syntax layer.
 5. **Sketches** (`type: 'drawing'`): `pelota/sketches/*.svg` with
    `data-pelota-sketch` (or the older `data-primer-sketch`) on the root (any other SVG is an image).
 6. **Conversations** open read-only in Preview by default. Source shows the raw Markdown. The last choice is stored separately in `pelota.conversationView`. Files live in `pelota/conversations/*.md` (gitignored by a

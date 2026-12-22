@@ -1540,6 +1540,40 @@ try {
     check(await page.locator('.doc-panel').getByRole('button', { name: /add (to )?post-it/i }).count() === 0, 'selecting code offers no post-it action')
     await project.press('Meta+f')
     const findCode = page.locator('.code-find input').first()
+    const options = page.getByRole('button', { name: 'Find options' })
+    const findAction = async name => {
+      await options.click()
+      await page.locator('.find-options .menu button', { hasText: name }).click()
+    }
+    const fields = page.locator('.code-find .find-field')
+    check(await page.locator('.code-find button').count() === 1 && await fields.evaluateAll(els =>
+      els.length === 2 && els[0].offsetWidth === els[1].offsetWidth && els[0].offsetLeft === els[1].offsetLeft), 'Find and Replace line up with a single options button')
+    if (process.env.PELOTA_EDITOR_SHOTS) {
+      await findCode.fill('')
+      for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme })
+        await page.locator('.code-find').screenshot({ path: process.env.PELOTA_EDITOR_SHOTS + '-empty-' + colorScheme + '.png' })
+      }
+    }
+    await findCode.fill('wrap')
+    await findAction('Next match')
+    check(await page.locator('.find-field [role=status]').innerText().then(s => s === '2 of 902'), 'Next match advances from the Find menu')
+    await findCode.press('Shift+Enter')
+    check(await page.locator('.find-field [role=status]').innerText().then(s => s === '1 of 902'), 'Shift Enter returns to the previous match')
+    if (process.env.PELOTA_EDITOR_SHOTS) {
+      const bounds = await page.locator('.doc-panel').boundingBox()
+      for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme })
+        await page.screenshot({ clip: { ...bounds, height: 320 }, path: process.env.PELOTA_EDITOR_SHOTS + '-find-' + colorScheme + '.png' })
+        await options.click()
+        await page.screenshot({ clip: { ...bounds, height: 320 }, path: process.env.PELOTA_EDITOR_SHOTS + '-menu-' + colorScheme + '.png' })
+        await page.keyboard.press('Escape')
+      }
+    }
+    await page.getByRole('button', { name: 'Collapse panel' }).click()
+    await page.getByRole('button', { name: 'Expand panel' }).click()
+    check(!await page.locator('.code-find').count() && await project.isVisible(), 'collapsing dismisses Find and Replace and keeps the editor')
+    await project.press('Meta+f')
     await findCode.fill('cart')
     await page.getByLabel('Replacement', { exact: true }).fill('basket')
     check(await page.evaluate(() => CSS.highlights.get('code-match')?.size === 1), 'the current match stays highlighted while typing')
@@ -1549,7 +1583,7 @@ try {
         await page.locator('.doc-panel').screenshot({ path: process.env.PELOTA_EDITOR_SHOTS + '-' + colorScheme + '.png' })
       }
     }
-    await page.locator('.code-find button', { hasText: 'Replace' }).click()
+    await findAction(/^Replace$/)
     check((await project.inputValue()).includes('(basket)') && readFileSync(source, 'utf8') === checkout, 'replace keeps project edits in the draft')
     await findCode.press('Escape')
     await project.press('Meta+z')
@@ -3154,7 +3188,8 @@ try {
       }
       await page.emulateMedia({ colorScheme: null })
     }
-    await activePanel.getByLabel('Replacement').press('Enter')
+    await activePanel.getByRole('button', { name: 'Find options' }).click()
+    await activePanel.getByRole('button', { name: 'Replace All' }).click()
     check(await sourceText.inputValue() === '# Example', 'Replace edits the active Markdown source')
     await activePanel.getByLabel('Replacement').press('Meta+s')
     await activePanel.locator('.save-status', { hasText: 'Saved' }).waitFor()

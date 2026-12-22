@@ -1,11 +1,26 @@
-import { ChevronDownIcon, ChevronUpIcon, XIcon } from '@primer/octicons-react'
+import { MoreIcon } from './MoreIcon'
 import { revealText, textRange } from '../revealText'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 export function CodeFind({ input, value, html, close }: {
   input: HTMLTextAreaElement; value: string; html?: string; close: () => void
 }) {
   const search = useRef<HTMLInputElement>(null)
+  const options = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  useEffect(() => {
+    if (!expanded) return
+    const dismiss = (e: Event) => {
+      if (!options.current?.contains(e.target as Node)) setExpanded(false)
+    }
+    document.addEventListener('pointerdown', dismiss, true)
+    document.addEventListener('focusin', dismiss)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss, true)
+      document.removeEventListener('focusin', dismiss)
+    }
+  }, [expanded])
   const [query, setQuery] = useState(() => input.value.slice(input.selectionStart, input.selectionEnd).split('\n')[0] ?? '')
   const [replacement, setReplacement] = useState('')
   const [from, setFrom] = useState(input.selectionStart)
@@ -42,21 +57,37 @@ export function CodeFind({ input, value, html, close }: {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') return
     e.stopPropagation()
     if (e.nativeEvent.isComposing) return
-    if (e.key === 'Escape') { close(); input.focus({ preventScroll: true }) }
+    if (e.key === 'Escape') {
+      if (expanded) {
+        setExpanded(false)
+        trigger.current?.focus()
+      } else {
+        close()
+        input.focus({ preventScroll: true })
+      }
+    }
     if (e.key === 'Enter' && e.target === search.current) move(e.shiftKey ? -1 : 1)
   }}>
-    <div>
+    <label className="find-field">
       <input ref={search} aria-label="Find" placeholder="Find" value={query} onChange={e => { setQuery(e.target.value); setFrom(0) }} />
-      <span>{query && (start === undefined ? '0' : (index + 1) + '/' + matches.length)}</span>
-      <button className="find-icon" aria-label="Previous match" disabled={!matches.length} onClick={() => move(-1)}><ChevronUpIcon size={10} /></button>
-      <button className="find-icon" aria-label="Next match" disabled={!matches.length} onClick={() => move(1)}><ChevronDownIcon size={10} /></button>
-      <button className="find-icon" aria-label="Close find" onClick={() => { close(); input.focus() }}><XIcon size={10} /></button>
-    </div>
-    {!input.readOnly && <div>
+      {query && <span role="status">{start === undefined ? 0 : index + 1} of {matches.length}</span>}
+    </label>
+    {!input.readOnly && <label className="find-field">
       <input aria-label="Replacement" placeholder="Replace" value={replacement} onChange={e => setReplacement(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) replace(false) }} />
-      <button disabled={!matches.length} onClick={() => replace(false)}>Replace</button>
-      <button disabled={!matches.length} onClick={() => replace(true)}>All</button>
-    </div>}
+    </label>}
+    <div className="find-options" ref={options}>
+      <button ref={trigger} className="find-icon" aria-label="Find options" aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}><MoreIcon /></button>
+      {expanded && <div className="menu" onClick={() => setExpanded(false)}>
+        <button disabled={!matches.length} onClick={() => { move(1); search.current?.focus() }}>Next match <kbd>Enter</kbd></button>
+        <button disabled={!matches.length} onClick={() => { move(-1); search.current?.focus() }}>Previous match <kbd>Shift+Enter</kbd></button>
+        {!input.readOnly && <>
+          <button disabled={!matches.length} onClick={() => replace(false)}>Replace</button>
+          <button disabled={!matches.length} onClick={() => replace(true)}>Replace All</button>
+        </>}
+        <button onClick={() => { close(); input.focus({ preventScroll: true }) }}>Close Find <kbd>Esc</kbd></button>
+      </div>}
+    </div>
   </div>
 }

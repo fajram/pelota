@@ -27,9 +27,11 @@ type Props = ComponentProps<'textarea'> & { loading?: boolean; plain?: boolean; 
 // behind it when the grammar is ready and the document is small enough.
 export function CodeEditor({ loading, plain, tabId, file, value, ...props }: Props) {
   // Keep the native buffer and undo stack, but only render the visible tab's overlays.
-  const visible = useTabs(s => !s.collapsed && s.active === tabId)
+  const collapsed = useTabs(s => s.collapsed)
+  const visible = useTabs(s => s.active === tabId) && !collapsed
   const highlight = !plain && visible && !!file && !!value && value.length <= 100_000
   const [find, setFind] = useState<HTMLTextAreaElement>()
+  if (collapsed && find) setFind(undefined)
   const wrapper = useRef<HTMLDivElement>(null)
   const search = useTabs(s => visible ? s.tabs.find(t => t.id === tabId)?.search : undefined)
   useEffect(() => {
