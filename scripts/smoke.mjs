@@ -786,7 +786,12 @@ try {
   const heading = page.locator('.heading')
   const ink = await heading.evaluate((el) => getComputedStyle(el).color)
   await heading.click()
-  check(await heading.evaluate((el, color) => el.classList.contains('is-selected') && getComputedStyle(el).color === color && getComputedStyle(el).boxShadow.includes('1.5px') && !!el.querySelector('.heading-grip'), ink), 'selected heading keeps its ink and has the same 1.5px ring as a post-it and a width grip')
+  check(await heading.evaluate((el, color) => {
+    const style = getComputedStyle(el)
+    const spread = parseFloat(style.boxShadow.match(/([\d.]+)px$/)?.[1])
+    return el.classList.contains('is-selected') && style.color === color &&
+      Math.abs(spread * window.primerView.getViewport().zoom - 1.5) < 0.001 && !!el.querySelector('.heading-grip')
+  }, ink), 'selected heading keeps its ink and has the same 1.5px ring as a post-it and a width grip')
   if (process.env.PELOTA_HEADING_SHOTS) {
     for (const colorScheme of ['dark', 'light']) {
       await page.emulateMedia({ colorScheme })
