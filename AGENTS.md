@@ -104,7 +104,7 @@ no content (see Storage). It has:
    by opening a file. Resize up to 70% of the window. Project drafts stay in memory and block canvas
    switching and a clean quit until saved or discarded. The Mac app routes ⌘W to
    the active tab first. Closing the last tab returns the space to the canvas.
-   Dropped code files link to one project file matched by name and contents. Missing or ambiguous matches create nothing. Code file cards use the same source editor with Tab indentation, auto-indent and
+   Dropped code files link to one project file matched by name and contents. Explicit drops can link ignored code files inside the project. Only that path is remembered locally, outside search. Missing or ambiguous matches create nothing. Code file cards use the same source editor with Tab indentation, auto-indent and
    optional soft wrapping. Project files and code cards start unwrapped. The Wrap button toggles the current tab. Returning to a clean project tab refreshes it from disk. CodeEditor highlights supported languages up to 100,000 characters.
    ⌘⇧F searches the active project or selected board by filename, path and saved text, including post-its. Project files require an
    explicit save. Board files autosave. Cmd/Ctrl+S saves either immediately.

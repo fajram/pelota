@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process'
-import { constants, realpathSync, statSync } from 'node:fs'
-import { open, readdir, realpath } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { pelotaHome } from './home.ts'
+import { constants, existsSync, realpathSync, statSync } from 'node:fs'
+import { mkdir, open, readdir, realpath } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { isCodeFile } from '../src/noteRefs.ts'
@@ -46,10 +48,21 @@ async function projectPaths(root: string, signal?: AbortSignal) {
   }
 }
 
+// Remember only explicitly dropped paths locally. A shared note alone cannot
+// grant access to an ignored file, and search still uses the ordinary Git list.
+function dropMarker(root: string, file: string) {
+  const key = createHash('sha256').update(JSON.stringify([root, file])).digest('hex')
+  return join(pelotaHome(), 'dropped-code', key)
+}
+
+function available(root: string, file: string, listed: boolean) {
+  return (listed || existsSync(dropMarker(root, file))) && projectFile(root, file) === join(root, file)
+}
+
 // Recheck the picker list on every open and save. Never follow a symlink to an unlisted file.
 export async function pickedFile(folder: string, pick: string) {
   const root = realpathSync(folder)
-  if ((await projectPaths(root)).includes(pick) && projectFile(root, pick) === join(root, pick)) return { file: pick }
+  if (available(root, pick, (await projectPaths(root)).includes(pick))) return { file: pick }
   throw new PrimerError('This file is no longer available in the project.')
 }
 
@@ -72,7 +85,7 @@ export async function noteLinks(state: PrimerState, boxId: string, files?: strin
       if (!root) return targets
       const listed = new Set(await projectPaths(root).catch(() => []))
       for (const file of pending) {
-        if (listed.has(file) && projectFile(root, file) === join(root, file)) targets.push({ file })
+        if (available(root, file, listed.has(file))) targets.push({ file })
       }
     }
     return targets
@@ -105,15 +118,33 @@ async function searchText(root: string, file: string, limit: number) {
 // A browser drop supplies a basename and bytes, never an authoritative project path.
 export async function matchCodeFile(state: PrimerState, boxId: string, name: string, text: string) {
   const root = await realpath(findBox(state, boxId).box.data.folder)
+  if (!isCodeFile(name) || /[/:\\\0\r\n]/.test(name)) return null
+  const listed = new Set(await projectPaths(root))
+  const candidates = new Set(listed)
+  // Ask Git for this basename only, including locally excluded example folders.
+  const literal = name.replace(/[?*[\]]/g, '\\$&')
+  try {
+    const { stdout } = await promisify(execFile)('git', [
+      'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', ':(glob)**/' + literal,
+    ], { cwd: root, timeout: 2500, maxBuffer: 4_000_000 })
+    for (const file of stdout.split('\0')) {
+      if (file && !file.split('/').some(part => part.startsWith('.') || part === 'node_modules' || part === 'pelota')) candidates.add(file)
+    }
+  } catch (error) {
+    if ((error as { code?: number }).code !== 128) throw error
+  }
   const matches: string[] = []
-  for (const file of await projectPaths(root)) {
+  for (const file of candidates) {
     if (file.split('/').pop() !== name || !isCodeFile(file) || /[:\\\r\n]/.test(file)) continue
     const content = await searchText(root, file, 1024 * 1024).catch(() => undefined)
     if (content !== text) continue
     matches.push(file)
     if (matches.length > 1) break
   }
-  return matches.length === 1 ? matches[0] : null
+  const match = matches[0]
+  if (!match || matches.length !== 1) return null
+  if (!listed.has(match)) await mkdir(dropMarker(root, match), { recursive: true })
+  return match
 }
 
 export async function searchProject(state: PrimerState, boxId: string, query: string, signal: AbortSignal) {

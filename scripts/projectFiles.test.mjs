@@ -84,3 +84,44 @@ test('post-it file links follow exact project paths and disappear on removal', a
   unlinkSync(join(dir, 'src/player.js'))
   assert.deepEqual(await noteLinks(state, 'box', files), [guide])
 })
+
+test('a drop links one locally excluded source file without exposing its siblings or making a copy', async t => {
+  const { matchCodeFile, pickedFile, noteLinks, searchProject } = await import('../server/links.ts')
+  const { projectSource } = await import('../server/projectSource.ts')
+  const { execFileSync } = await import('node:child_process')
+  const { mkdirSync, readFileSync, unlinkSync } = await import('node:fs')
+  const dir = mkdtempSync(join(tmpdir(), 'pelota-drop-'))
+  const home = process.env.PELOTA_HOME
+  process.env.PELOTA_HOME = join(dir, '.local')
+  t.after(() => {
+    if (home === undefined) delete process.env.PELOTA_HOME
+    else process.env.PELOTA_HOME = home
+    rmSync(dir, { recursive: true, force: true })
+  })
+  execFileSync('git', ['init', '-q'], { cwd: dir })
+  const file = 'examples/music-player/waveform.js'
+  const other = 'examples/music-player/other.js'
+  mkdirSync(join(dir, 'examples/music-player'), { recursive: true })
+  writeFileSync(join(dir, '.git/info/exclude'), '/examples/music-player/\n')
+  writeFileSync(join(dir, file), 'render()')
+  writeFileSync(join(dir, other), 'private()')
+  const state = { boards: [{ nodes: [{ type: 'primer', id: 'box', data: { folder: dir } }] }] }
+  const drop = text => matchCodeFile(state, 'box', 'waveform.js', text)
+  assert.equal(await drop('wrong()'), null)
+  writeFileSync(join(dir, 'waveform.js'), 'render()')
+  assert.equal(await drop('render()'), null)
+  unlinkSync(join(dir, 'waveform.js'))
+  await assert.rejects(pickedFile(dir, file))
+  assert.equal(await drop('render()'), file)
+  assert.deepEqual(await noteLinks(state, 'box', [file, other]), [{ file }])
+  await assert.rejects(pickedFile(dir, other))
+  assert.deepEqual(await searchProject(state, 'box', 'waveform', new AbortController().signal), [])
+  const ref = await pickedFile(dir, file)
+  const { version } = projectSource(dir, ref)
+  projectSource(dir, ref, { version, text: 'updated()' })
+  assert.equal(readFileSync(join(dir, file), 'utf8'), 'updated()')
+  assert.deepEqual(await pickedFile(dir, file), ref)
+  unlinkSync(join(dir, file))
+  symlinkSync('other.js', join(dir, file))
+  await assert.rejects(pickedFile(dir, file))
+})

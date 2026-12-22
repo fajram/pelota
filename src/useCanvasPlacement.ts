@@ -131,7 +131,7 @@ function createPlacement({ screenToFlowPosition, getInternalNode }: Pick<ReactFl
         if (isCodeFile(f.name)) {
           if (f.size > 1024 * 1024) throw new Error('Open files over 1 MB in your external editor.')
           const { path } = await api<{ path: string | null }>('/links', { box, codeName: f.name, text: await f.text() })
-          if (!path) throw new Error(`Couldn’t match ${f.name} to one project file. Use project search to choose a file.`)
+          if (!path) throw new Error(`Couldn’t match ${f.name} to one project file. Drop it on the board for its project folder.`)
           const current = useStore.getState()
           if (current.boardId !== store.boardId || !current.nodes.some(n => n.id === box)) return
           const link = markdownLink(path, '../../' + path.split('/').map(encodeURIComponent).join('/'))
